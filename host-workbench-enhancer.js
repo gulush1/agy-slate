@@ -42,6 +42,7 @@
     es: 'Contraer|Expandir|L|Esquema| turnos|Contraer pasos|Contraído ||Todo limpio|Filtrar preguntas...|Sin coincidencias|Capítulo|Preguntas',
     fr: 'Replier|Déplier|L|Plan| tours|Replier étapes|Replié ||Tout est clair|Filtrer les requêtes...|Aucun résultat|Chapitre|Requêtes',
     de: 'Einklappen|Ausklappen|Z|Gliederung| Runden|Schritte einklappen|Eingeklappt ||Bereinigt|Prompts filtern...|Keine Treffer|Kapitel|Prompts',
+    ru: 'Свернуть|Развернуть| стр.|Оглавление| сообщ.|Свернуть шаги|Свёрнуто: ||Уже свёрнуто|Фильтр запросов...|Ничего не найдено|Раздел|Запросы',
   };
   const UI_STRINGS = {};
   for (const k in UI_RAW) {
@@ -75,6 +76,7 @@
     if (/^es/.test(l) || l === 'spanish') return 'es';
     if (/^fr/.test(l) || l === 'french') return 'fr';
     if (/^de/.test(l) || l === 'german') return 'de';
+    if (/^ru(?:$|-)/.test(l) || l === 'russian' || l === 'русский') return 'ru';
     return 'en';
   }
 
@@ -343,8 +345,6 @@
     const ovSecAnimRafs = new Set();
     let scrollGlideRaf = 0;
     let scrollGlideCleanup = null;
-    let sidebarMoreExpanded = false;
-    let sidebarMoreBtn = null;
 
     const stats = {
       postMessageCount: 0,
@@ -357,19 +357,6 @@
 
     function getStrings() {
       return resolveLocalePack(getLang());
-    }
-
-    const SIDEBAR_MORE_FB = {
-      sidebarMoreLabel: { 'zh-CN': '更多', 'zh-TW': '更多', en: 'More', ja: 'その他', ko: '더보기', es: 'Más', fr: 'Plus', de: 'Mehr' },
-      sidebarLessLabel: { 'zh-CN': '收起', 'zh-TW': '收起', en: 'Less', ja: '折りたたむ', ko: '접기', es: 'Menos', fr: 'Moins', de: 'Weniger' },
-    };
-    function getUiText(key, fallback) {
-      if (tFn) {
-        const v = tFn(key);
-        if (typeof v === 'string' && v && v !== key) return v;
-      }
-      const nl = normEnhLang(getLang());
-      return SIDEBAR_MORE_FB[key]?.[nl] || SIDEBAR_MORE_FB[key]?.en || fallback || key;
     }
 
     function mkSvgIcon(kind, size = 14) {
@@ -395,13 +382,7 @@
         for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
         svg.appendChild(n);
       };
-      if (kind === 'chevDown') {
-        addNode('polyline', { points: '6 9 12 15 18 9' });
-      } else if (kind === 'moreDots') {
-        addNode('circle', { cx: '6', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
-        addNode('circle', { cx: '12', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
-        addNode('circle', { cx: '18', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
-      } else if (kind === 'menu') {
+      if (kind === 'menu') {
         addNode('path', { d: 'M1.5 2.5H10.5M1.5 6H10.5M1.5 9.5H10.5' });
       }
       return svg;
@@ -708,6 +689,9 @@
       refreshCodeFoldLabels();
       refreshOutlineLocaleTexts();
       syncSidebarOverflowTools();
+      mut(() => {
+        for (const p of qa(doc, '[data-testid="overview-panel"]')) paintOverviewNativeSections(p, true);
+      });
       try {
         win?.__agPrismInlineDiff?.sync?.(getConfig(), {
           t: tFn,
@@ -1585,8 +1569,8 @@
     }
 
     const OV_EMBED_SPECS = [
-      { key: 'context', label: 'Context', defaultOpen: true },
-      { key: 'swarm', label: 'Swarm', defaultOpen: false },
+      { key: 'context', label: 'Context', labelRu: 'Контекст', defaultOpen: true },
+      { key: 'swarm', label: 'Swarm', labelRu: 'Рой', defaultOpen: false },
     ];
     const OV_EMBED_BTN_CLS =
       'flex w-full items-center gap-1.5 rounded-lg border-none text-left outline-none focus-visible:ring-1 focus-visible:ring-ring bg-transparent py-1 pl-2 pr-1.5 group cursor-pointer';
@@ -1725,12 +1709,13 @@
       const metaEl = qs(secEl, '.ag-ov-embed-meta');
       const bodyEl = qs(secEl, '.ag-ov-embed-body');
       if (!bodyEl) return;
+      const isRu = normEnhLang(getLang()) === 'ru';
       if (!data) {
         if (metaEl) metaEl.textContent = '…';
         bodyEl.replaceChildren();
         const emp = doc.createElement('div');
         emp.className = 'ag-ov-embed-empty';
-        emp.textContent = 'Loading context…';
+        emp.textContent = isRu ? 'Загрузка контекста…' : 'Loading context…';
         bodyEl.appendChild(emp);
         return;
       }
@@ -1754,10 +1739,10 @@
       const freePct = Math.max(0, 100 - msgPct - toolPct - sysPct);
 
       const rows = [
-        { label: 'Messages', tok: msgTok, pct: msgPct, color: '#2589ff', inBar: true },
-        { label: 'Tool output', tok: toolTok, pct: toolPct, color: '#60a5fa', inBar: true },
-        { label: 'System & rules', tok: sysTok, pct: sysPct, color: '#93c5fd', inBar: true },
-        { label: 'Free space', tok: freeTok, pct: freePct, color: '#52525b', inBar: false },
+        { label: isRu ? 'Сообщения' : 'Messages', tok: msgTok, pct: msgPct, color: '#2589ff', inBar: true },
+        { label: isRu ? 'Вывод инструментов' : 'Tool output', tok: toolTok, pct: toolPct, color: '#60a5fa', inBar: true },
+        { label: isRu ? 'Система и правила' : 'System & rules', tok: sysTok, pct: sysPct, color: '#93c5fd', inBar: true },
+        { label: isRu ? 'Свободно' : 'Free space', tok: freeTok, pct: freePct, color: '#52525b', inBar: false },
       ];
 
       const frag = doc.createDocumentFragment();
@@ -1811,15 +1796,15 @@
       return s.replace(/^gemini-[\d.]+-/, '').slice(0, 12);
     }
 
-    function cleanSwarmAct(m) {
-      if (m.status === 'waiting_on' && m.waitingOn) return `Waiting on @${m.waitingOn}`;
+    function cleanSwarmAct(m, isRu) {
+      if (m.status === 'waiting_on' && m.waitingOn) return `${isRu ? 'Ожидает' : 'Waiting on'} @${m.waitingOn}`;
       let txt = String(m.live || m.now || '').replace(/\s+/g, ' ').trim();
       if (/^Project root:\s*\S+/i.test(txt)) {
         const rest = txt.replace(/^Project root:\s*\S+\s*/i, '').trim();
         if (rest) txt = rest;
       }
       if (/^ROLE:\s*/i.test(txt)) txt = txt.replace(/^ROLE:\s*/i, '').trim();
-      if (!txt) return m.status === 'working' ? 'Working…' : 'Waiting on board';
+      if (!txt) return m.status === 'working' ? (isRu ? 'Работает…' : 'Working…') : (isRu ? 'Ожидает на доске' : 'Waiting on board');
       return txt.length > 76 ? `${txt.slice(0, 75).trimEnd()}…` : txt;
     }
 
@@ -1827,29 +1812,34 @@
       const metaEl = qs(secEl, '.ag-ov-embed-meta');
       const bodyEl = qs(secEl, '.ag-ov-embed-body');
       if (!bodyEl) return;
+      const isRu = normEnhLang(getLang()) === 'ru';
       const sw = swmData?.swarm || null;
       if (!sw) {
         if (metaEl) metaEl.textContent = '';
         bodyEl.replaceChildren();
         const emp = doc.createElement('div');
         emp.className = 'ag-ov-embed-empty';
-        emp.textContent = 'No active swarm in this chat';
+        emp.textContent = isRu ? 'В этом чате нет активного роя' : 'No active swarm in this chat';
         bodyEl.appendChild(emp);
         return;
       }
       const c = sw.counts || { done: 0, running: 0, blocked: 0, queued: 0, total: 0 };
-      if (metaEl) metaEl.textContent = c.total > 0 ? `${c.done}/${c.total}` : sw.anyWorking ? 'Live' : '';
+      if (metaEl) metaEl.textContent = c.total > 0 ? `${c.done}/${c.total}` : sw.anyWorking ? (isRu ? 'Активен' : 'Live') : '';
 
       const frag = doc.createDocumentFragment();
       const head = doc.createElement('div');
       head.className = 'ag-ov-swm-head';
       const title = doc.createElement('span');
       title.className = 'ag-ov-swm-title';
-      title.textContent = sw.title || 'Swarm';
+      title.textContent = sw.title || (isRu ? 'Рой' : 'Swarm');
       const pill = doc.createElement('span');
       pill.className = 'ag-ov-swm-pill';
       if (sw.anyWorking) setA(pill, 'data-live', '1');
-      pill.textContent = sw.anyWorking ? `${sw.activeWorkers || 1} live` : sw.finished ? 'Done' : 'Idle';
+      pill.textContent = sw.anyWorking
+        ? (isRu ? `${sw.activeWorkers || 1} в работе` : `${sw.activeWorkers || 1} live`)
+        : sw.finished
+        ? (isRu ? 'Готово' : 'Done')
+        : (isRu ? 'Ожидание' : 'Idle');
       head.appendChild(title);
       head.appendChild(pill);
       frag.appendChild(head);
@@ -1879,7 +1869,7 @@
         for (const att of sw.attention.slice(0, 2)) {
           const al = doc.createElement('div');
           al.className = 'ag-ov-swm-alert';
-          al.textContent = att.title || att.detail || 'Needs attention';
+          al.textContent = att.title || att.detail || (isRu ? 'Требует внимания' : 'Needs attention');
           frag.appendChild(al);
         }
       }
@@ -1921,12 +1911,17 @@
           const tag = doc.createElement('span');
           tag.className = 'ag-ov-swm-tag';
           const mod = shortSwarmModel(m.model);
-          tag.textContent = m.status === 'working' ? (mod || 'working') : m.status === 'waiting' ? 'waiting' : m.status;
+          tag.textContent =
+            m.status === 'working'
+              ? (mod || (isRu ? 'в работе' : 'working'))
+              : m.status === 'waiting'
+              ? (isRu ? 'ожидает' : 'waiting')
+              : m.status;
           top.appendChild(nm);
           top.appendChild(tag);
           const act = doc.createElement('div');
           act.className = 'ag-ov-swm-act';
-          const actText = cleanSwarmAct(m);
+          const actText = cleanSwarmAct(m, isRu);
           act.textContent = actText;
           act.title = String(m.live || m.now || '');
           card.appendChild(top);
@@ -1945,10 +1940,10 @@
           setA(st, 'data-st', 'done');
           const nm = doc.createElement('span');
           nm.className = 'ag-ov-swm-name';
-          nm.textContent = dt.id || dt.title || 'Task';
+          nm.textContent = dt.id || dt.title || (isRu ? 'Задача' : 'Task');
           const cnt = doc.createElement('span');
           cnt.className = 'ag-ov-swm-cnt';
-          cnt.textContent = 'done';
+          cnt.textContent = isRu ? 'готово' : 'done';
           item.appendChild(st);
           item.appendChild(nm);
           item.appendChild(cnt);
@@ -1989,7 +1984,7 @@
       openBtn.type = 'button';
       openBtn.className = 'ag-ov-swm-open';
       const oLbl = doc.createElement('span');
-      oLbl.textContent = 'Open Swarm Board';
+      oLbl.textContent = isRu ? 'Открыть доску роя' : 'Open Swarm Board';
       const oArr = doc.createElement('span');
       oArr.textContent = '↗';
       openBtn.appendChild(oLbl);
@@ -2004,10 +1999,18 @@
     }
 
     function paintOverviewNativeSections(ovPanel, force = false) {
+      const lang = normEnhLang(getLang());
+      const isRu = lang === 'ru';
+      for (const spec of OV_EMBED_SPECS) {
+        const sec = qs(ovPanel, `[data-ag-ov-embed="${spec.key}"]`);
+        const lbl = sec && qs(sec, '.agy-hover-label');
+        const txt = isRu ? spec.labelRu : spec.label;
+        if (lbl && lbl.textContent !== txt) lbl.textContent = txt;
+      }
       const ctxSec = qs(ovPanel, '[data-ag-ov-embed="context"]');
       const swmSec = qs(ovPanel, '[data-ag-ov-embed="swarm"]');
-      const ctxKey = `${ovNativeCache.cid}|${ovNativeCache.ctxEtag}|${ovNativeCache.ctx ? 1 : 0}`;
-      const swmKey = `${ovNativeCache.cid}|${ovNativeCache.swmEtag}|${ovNativeCache.swm ? 1 : 0}`;
+      const ctxKey = `${lang}|${ovNativeCache.cid}|${ovNativeCache.ctxEtag}|${ovNativeCache.ctx ? 1 : 0}`;
+      const swmKey = `${lang}|${ovNativeCache.cid}|${ovNativeCache.swmEtag}|${ovNativeCache.swm ? 1 : 0}`;
       if (ctxSec && (force || ctxSec.dataset.agRenderKey !== ctxKey)) {
         ctxSec.dataset.agRenderKey = ctxKey;
         renderNativeContextBody(ctxSec, ovNativeCache.ctx);
@@ -2125,7 +2128,7 @@
           setA(btn, 'aria-expanded', isOpen ? 'true' : 'false');
           const lbl = doc.createElement('span');
           lbl.className = OV_EMBED_LBL_CLS;
-          lbl.textContent = spec.label;
+          lbl.textContent = normEnhLang(getLang()) === 'ru' ? spec.labelRu : spec.label;
           const meta = doc.createElement('span');
           meta.className = 'ag-ov-embed-meta';
           const chev = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -2311,74 +2314,18 @@
       const nav = qs(doc, '[data-testid="sidebar-navigation-items"]');
       if (!nav) return;
       const items = Array.from(nav.children || []).filter((ch) => isElementLike(ch) && !ch.classList?.contains('ag-cs-sb-more-wrap'));
-      const cfg = getConfig() || {};
-      const on = cfg.sidebarRestyle !== false && cfg.sidebarNavFold === 'on',
-        ov = on ? items.slice(1) : [];
       const AH = 'data-ag-sb-more-hidden',
         AI = 'data-ag-sb-more-item';
-      if (!on || !ov.length) {
-        const old = qs(nav, '.ag-cs-sb-more-wrap');
-        if (old || items.some((x) => ha(x, AH) || ha(x, AI))) {
-          mut(() => {
-            for (const x of items) {
-              if (ha(x, AH)) ra(x, AH);
-              if (ha(x, AI)) ra(x, AI);
-            }
-            old?.remove();
-          });
-        }
-        sidebarMoreBtn = null;
-        if (!on) sidebarMoreExpanded = false;
-        return;
+      const old = qs(nav, '.ag-cs-sb-more-wrap');
+      if (old || items.some((x) => ha(x, AH) || ha(x, AI))) {
+        mut(() => {
+          for (const x of items) {
+            if (ha(x, AH)) ra(x, AH);
+            if (ha(x, AI)) ra(x, AI);
+          }
+          old?.remove();
+        });
       }
-      mut(() => {
-        for (let i = 0; i < items.length; i++) {
-          const x = items[i];
-          if (i === 0) {
-            if (ha(x, AH)) ra(x, AH);
-            if (ha(x, AI)) ra(x, AI);
-          } else if (sidebarMoreExpanded) {
-            if (ha(x, AH)) ra(x, AH);
-            setA(x, AI, '1');
-          } else {
-            setA(x, AH, '1');
-            if (ha(x, AI)) ra(x, AI);
-          }
-        }
-        let wrap = qs(nav, '.ag-cs-sb-more-wrap');
-        if (!wrap) {
-          const btn = mk(
-            'button',
-            'ag-cs-sb-more-btn',
-            null,
-            mk('span', 'ag-cs-sb-more-lead', null, mkSvgIcon('moreDots', 14), mk('span', 'ag-cs-sb-more-lbl')),
-            mk('span', 'ag-cs-sb-more-chev', null, mkSvgIcon('chevDown', 13))
-          );
-          btn.type = 'button';
-          sa(btn, 'data-testid', 'ag-sidebar-more-toggle');
-          btn.addEventListener('click', (e) => {
-            e.preventDefault?.();
-            e.stopPropagation?.();
-            sidebarMoreExpanded = !sidebarMoreExpanded;
-            syncSidebarOverflowTools();
-          });
-          wrap = markNoTr(mk('div', 'ag-cs-sb-more-wrap', null, btn));
-          sa(wrap, 'data-ag-no-i18n', '');
-          sa(wrap, 'data-ag-owned', '1');
-          nav.appendChild(wrap);
-          sidebarMoreBtn = btn;
-        } else {
-          sidebarMoreBtn = qs(wrap, '.ag-cs-sb-more-btn');
-        }
-        if (sidebarMoreBtn) {
-          setA(sidebarMoreBtn, 'aria-expanded', sidebarMoreExpanded ? 'true' : 'false');
-          const lbl = qs(sidebarMoreBtn, '.ag-cs-sb-more-lbl');
-          if (lbl) {
-            const txt = sidebarMoreExpanded ? getUiText('sidebarLessLabel', 'Less') : `${getUiText('sidebarMoreLabel', 'More')} (${ov.length})`;
-            if (lbl.textContent !== txt) lbl.textContent = txt;
-          }
-        }
-      });
     }
 
     function shouldAnimateNonDiff() {
@@ -2681,6 +2628,9 @@
       if (langChanged) {
         refreshCodeFoldLabels();
         refreshOutlineLocaleTexts();
+        mut(() => {
+          for (const p of qa(doc, '[data-testid="overview-panel"]')) paintOverviewNativeSections(p, true);
+        });
       }
     }
 
@@ -2776,8 +2726,6 @@
       outlineListEl = null;
       outlineTitleEl = null;
       outlineFoldBtn = null;
-      sidebarMoreBtn = null;
-      sidebarMoreExpanded = false;
       activeNavRail = null;
       cachedConvView = null;
       outlineOpen = false;
@@ -2802,7 +2750,6 @@
         inlineDiffToggleCount: win?.__agPrismInlineDiff?.getDebugState?.()?.inlineDiffToggleCount ?? 0,
         outlineOpen,
         lastCascadeId,
-        sidebarMoreExpanded,
         cachedThemeSig: cachedThemeSample?.sig || null,
       }),
       destroy,

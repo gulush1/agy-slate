@@ -1,16 +1,14 @@
 // Stop watch/daemon processes and remove Obsidian Prism from every open Antigravity window.
-// Passing --purge-data additionally removes Prism user configs, caches (including usage rollup cache), and telemetry safely.
+// Passing --purge-data additionally removes Prism user configs, rollup caches, and telemetry safely.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {
   PID_FILE,
   REMOVE_EXPRESSION,
-  SWARM_I18N_REMOVE_EXPRESSION,
   redactSensitiveUrl,
   readPort,
   listPages,
-  listSwarmTargets,
   CdpSession,
   readPidFromLockFile,
   isExpectedDaemonProcess,
@@ -24,14 +22,7 @@ const REDLINE_DIR_SEGMENTS = new Set([
 ]);
 const PURGE_EXACT_FILES = [
   'obsidian-prism-config.backup.json',
-  'obsidian-prism-thought.json',
-  'obsidian-prism-thought-cache.json',
   USAGE_ROLLUP_CACHE_FILENAME,
-  'obsidian-prism-sidebar.json',
-  'obsidian-prism-sidebar.json.lock',
-  'obsidian-prism-wallpaper.json',
-  'obsidian-prism-suggester.json',
-  'obsidian-prism-storage-guard-state.json',
 ];
 
 function parseCliArgs(argv = process.argv.slice(2)) {
@@ -170,7 +161,6 @@ function resolveSafeAddonsDir(hostConfigDir, geminiRoot, envAddonsDir) {
 }
 
 function purgeUserPluginData(opts = {}) {
-  // 绝对红线：严禁触碰 conversations_archive、Antigravity-Spark、prism-knowledge-space
   const purgedPaths = [];
   const hostConfigDir = resolveHostConfigDir(opts);
   const geminiRoot = hostConfigDir ? path.dirname(hostConfigDir) : null;
@@ -182,13 +172,6 @@ function purgeUserPluginData(opts = {}) {
         for (const name of PURGE_EXACT_FILES) {
           const fp = path.join(hostConfigDir, name);
           if (safeUnlinkNoSymlink(fp)) purgedPaths.push(fp);
-        }
-        for (const entry of fs.readdirSync(hostConfigDir, { withFileTypes: true })) {
-          if (entry.isSymbolicLink() || !entry.isFile()) continue;
-          if (/^obsidian-prism-sidebar\.json\.v1.*\.bak$/i.test(entry.name)) {
-            const fp = path.join(hostConfigDir, entry.name);
-            if (safeUnlinkNoSymlink(fp)) purgedPaths.push(fp);
-          }
         }
       }
     } catch {}
@@ -246,7 +229,6 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// 发送 SIGTERM 后轮询等待守护彻底退出（超时则升级 SIGKILL 再短等），防止退出中临终 flush 复活已清理的缓存文件
 async function terminatePidAndWait(pid, opts = {}) {
   const num = Number(pid);
   if (!Number.isInteger(num) || num <= 0 || num === process.pid) {
@@ -318,12 +300,12 @@ async function stopPidFile(filePath, label, opts = {}) {
         const res = await terminatePidAndWait(pid, opts);
         if (res.signaled) {
           stoppedPid = pid;
-          console.log(`[✓] 已停止${label} (PID ${pid})`);
+          console.log(`[✓] Stopped ${label} (PID ${pid})`);
         } else {
-          console.log(`[i] ${label}未在运行`);
+          console.log(`[i] ${label} is not running`);
         }
       } catch {
-        console.log(`[i] ${label}未在运行`);
+        console.log(`[i] ${label} is not running`);
       }
     }
     try {
@@ -336,8 +318,8 @@ async function stopPidFile(filePath, label, opts = {}) {
 async function stopWatcher(opts = {}) {
   const watchPidFile = opts.watchPidFile || PID_FILE;
   const daemonPidFile = opts.daemonPidFile || path.join(__dirname, '.daemon.pid');
-  const stoppedWatchPid = await stopPidFile(watchPidFile, '守护进程', opts);
-  const stoppedDaemonPid = await stopPidFile(daemonPidFile, 'Sidecar 守护进程', opts);
+  const stoppedWatchPid = await stopPidFile(watchPidFile, 'watch process', opts);
+  const stoppedDaemonPid = await stopPidFile(daemonPidFile, 'sidecar daemon', opts);
   return { stoppedWatchPid, stoppedDaemonPid };
 }
 
@@ -346,13 +328,13 @@ async function main(argv = process.argv.slice(2), opts = {}) {
   await stopWatcher(opts);
   const port = opts.noCdp ? null : readPort();
   if (!port) {
-    console.log('[i] Antigravity 未运行，无需清理窗口');
+    console.log('[i] Antigravity is not running; no live windows to clean');
   } else {
     let pages = null;
     try {
       pages = await listPages(port);
     } catch {
-      console.log(`[i] 端口 ${port} 无响应，无需清理窗口`);
+      console.log(`[i] Port ${port} unreachable; no live windows to clean`);
     }
     if (Array.isArray(pages)) {
       for (const page of pages) {
@@ -360,27 +342,9 @@ async function main(argv = process.argv.slice(2), opts = {}) {
         try {
           const res = await session.evaluate(REMOVE_EXPRESSION);
           const safeTitle = redactSensitiveUrl(page.title || page.url || '');
-          console.log(`[✓] 已恢复原生界面: ${safeTitle} (清理节点 ${res?.removed ?? 0})`);
+          console.log(`[✓] Restored native UI: ${safeTitle} (removed ${res?.removed ?? 0} node(s))`);
         } finally {
           session.close();
-        }
-      }
-    }
-    let swarmTargets = [];
-    try {
-      swarmTargets = await listSwarmTargets(port);
-    } catch {}
-    if (Array.isArray(swarmTargets) && swarmTargets.length > 0) {
-      for (const target of swarmTargets) {
-        let session = null;
-        try {
-          session = await CdpSession.connect(target.webSocketDebuggerUrl, 2000);
-          await session.evaluate(SWARM_I18N_REMOVE_EXPRESSION);
-          const safeTitle = redactSensitiveUrl(target.title || target.url || 'Swarm');
-          console.log(`[✓] 已恢复原生 Swarm 面板: ${safeTitle}`);
-        } catch {
-        } finally {
-          if (session) session.close();
         }
       }
     }
@@ -388,7 +352,7 @@ async function main(argv = process.argv.slice(2), opts = {}) {
 
   if (cli.purgeData) {
     const purged = purgeUserPluginData(opts);
-    console.log(`[✓] 已彻底清理用户插件配置与缓存 (${purged.length} 项)`);
+    console.log(`[✓] Purged user plugin configs & caches (${purged.length} item(s))`);
   }
 }
 

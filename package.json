@@ -1,7 +1,7 @@
 {
   "name": "obsidian-prism",
   "version": "1.0.8-beta.2",
-  "description": "Obsidian Prism (黑曜棱镜) — Optical UI & Motion Suite for Antigravity. Unified 4-tier spring choreography, daylight crystal themes, 512K telemetry vial, reasoning effort slider, and dual-mode thought translator.",
+  "description": "Obsidian Prism — Modular Optical UI & Workbench Suite for Antigravity. Daylight Crystal & Smoked Obsidian palettes, 512K telemetry vial, reasoning effort slider, inline diff, Omni file viewer, and Studio dashboard.",
   "license": "GPL-3.0-only",
   "author": "RMvdesi",
   "private": false,
@@ -20,22 +20,18 @@
     "antigravity",
     "theme",
     "optical-ui",
-    "spring-motion",
-    "webgl2",
     "telemetry",
-    "thought-translator"
+    "inline-diff",
+    "omni-viewer"
   ],
   "scripts": {
+    "build:css": "node tools/build-css.cjs",
     "test": "node --test test/*.test.mjs",
-    "workbench": "node workbench/server.cjs",
     "inject": "node inject.js",
     "watch": "node inject.js --watch",
     "daemon": "node sidecars/daemon/main.mjs",
     "remove": "node remove.js",
     "install:plugin": "node tools/install-plugin.cjs --install",
-    "archive:conversations": "node sidecars/daemon/conversation-archive.mjs",
-    "clean:legacy": "node tools/patch-asar.cjs --clean-legacy",
-    "build:installer": "node scripts/build-installer.mjs --out dist/obsidian-prism-installer.exe",
-    "build:macos": "node scripts/build-macos.mjs"
+    "clean:legacy": "node tools/patch-asar.cjs --clean-legacy"
   }
 }

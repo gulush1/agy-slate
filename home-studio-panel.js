@@ -14,7 +14,7 @@
   }
 
   const STUDIO_HEAD_CSS = '.ag-cs-home-panel-head{flex-wrap:wrap;row-gap:8px}';
-  const STUDIO_EXTRA_CSS = STUDIO_HEAD_CSS + '.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.86;padding-top:8px;border-top:var(--_b)}';
+  const STUDIO_EXTRA_CSS = STUDIO_HEAD_CSS + '.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.86;padding-top:8px;border-top:var(--_b)}';
 
   const REMOTE_TITLE_RE = /\[(SSH|WSL|Dev Container|Codespaces|Tunnel|Remote):\s*([^\]]+)\]/i;
   const decUri = (v) => { const s = String(v || '').trim(); if (!s) return ''; try { return decodeURIComponent(s); } catch { return s; } };
@@ -58,21 +58,24 @@ ja|サブエージェント|トークン||入力|出力|残枠少|残り少な�
 ko|서브에이전트|토큰||입력|출력|할당량 부족|잔여량 적음|여유|다음은 무엇을 할까요|||보관 포함|현재만|현재|보관|로컬만|로컬 저장 세션만 집계 (클라우드 제외)
 es|subagentes|tokens||entr.|sal.|Cuota baja|Casi agotada|Óptima|¿Qué hacemos ahora|||Todo|Actuales|Activas|Archiv.|Solo local|Solo sesiones locales guardadas (sin nube)
 fr|sous-agents|tokens||entr.|sort.|Quota bas|Presque épuisé|Optimal|Que faisons-nous ensuite|| ?|Tout|Actuelles|Actives|Archiv.|Local|Sessions locales enregistrées uniquement (hors cloud)
-de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als Nächstes an|||Alle|Aktuell|Aktiv|Archiv.|Nur lokal|Nur lokal gespeicherte Sitzungen (ohne Cloud)`.split('\n').map((s) => { const a = s.split('|'); return [a[0], [a[1], a[2], a[3] || 'Swarm', a[4], a[5], a[6], a[7], a[8], a[9], a[10] || ', ', a[11] || '?', ...a.slice(12)]]; })
+de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als Nächstes an|||Alle|Aktuell|Aktiv|Archiv.|Nur lokal|Nur lokal gespeicherte Sitzungen (ohne Cloud)
+ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|На исходе|В норме|Чем займёмся|||Все|Текущие|Активных|В архиве|Локально|Учитываются только локально сохранённые сессии`.split('\n').map((s) => { const a = s.split('|'); return [a[0], [a[1], a[2], a[3] || 'Swarm', a[4], a[5], a[6], a[7], a[8], a[9], a[10] || ', ', a[11] || '?', ...a.slice(12)]]; })
   );
   const normStudioLang = (l) => {
     const c = G.__agCsI18nCore?.normalizeLanguage;
     if (isFn(c)) return c(l, 'en');
     const s = String(l || '').trim();
     if (STUDIO_FB[s]) return s;
-    const lo = s.toLowerCase();
+    const lo = s.toLowerCase().replace(/_/g, '-');
     if (/^(?:zh|yue)/.test(lo)) return /[-_](?:tw|hant|hk|mo)/.test(lo) ? 'zh-TW' : 'zh-CN';
+    if (/^ru(?:$|-)/.test(lo) || lo === 'russian' || lo === 'русский') return 'ru';
     return lo.match(/^(ja|ko|es|fr|de)/)?.[1] || 'en';
   };
   const HOME_KPI_COPY = {
     'zh-CN': ['当前连续', '最长连续', '高峰时段', ' 天'],
     'zh-TW': ['當前連續', '最長連續', '尖峰時段', ' 天'],
     en: ['Current streak', 'Longest streak', 'Peak hour', 'd'],
+    ru: ['Текущая серия', 'Лучшая серия', 'Пиковый час', 'д'],
     ja: ['現在の連続', '最長連続', 'ピーク時間', '日'],
     ko: ['현재 연속', '최장 연속', '피크 시간', '일'],
     es: ['Racha actual', 'Mejor racha', 'Hora pico', 'd'],
@@ -118,8 +121,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     let lastUsageFetchAt = 0;
     let lastQuotaFetchAt = 0;
     let lastQuotaFailAt = 0;
-    let lastQuotaTabTriggerAt = 0;
-    let lastManualRefreshAt = 0;
     let lastOfflineWaitAt = 0;
     let quotaEpoch = 0;
     let quotaBindingSeq = 0;
@@ -159,7 +160,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const sp = (c, t, a) => mk('span', c, t, a);
     const dv = (c, t, a) => mk('div', c, t, a);
     const HC = 'ag-cs-home-';
-    const QC = 'ag-cs-quota-';
     const bt = (c, t, fn, a) => { const e = mk('button', c, t, a); e.type = 'button'; e.addEventListener('click', fn); return e; };
     const ap = (p, ...cs) => { for (const c of cs) if (c) p.appendChild(c); return p; };
     const mkSv = (d, t, a) => { const n = d.createElementNS('http://www.w3.org/2000/svg', t); for (let i = 0; i < a.length; i += 2) n.setAttribute(a[i], a[i + 1]); return n; };
@@ -346,7 +346,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (!win) return null;
       const telemetryOff = (getDoc() || win.document)?.documentElement?.getAttribute?.('data-ag-cs-telemetry') === 'off';
       quotaLoading = true;
-      if (activeTab === 'quotas') renderHomePanel();
       return (quotaPending = (async () => {
         try {
           const req = { conversationId: null, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force), selectLatest: false };
@@ -370,7 +369,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           return liveQuotaSnap;
         } finally {
           quotaLoading = false; quotaPending = null;
-          if (!isDestroyed() && activeTab === 'quotas') renderHomePanel();
         }
       })());
     };
@@ -709,47 +707,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
 
     const dAct = (k, v, on) => (on ? { [k]: v, 'data-active': '' } : { [k]: v });
 
-    const renderQuotasView = (panel, lang, ui) => {
-      const fmtTok = usageCore.formatCompactTokens, qWin = usageCore.quotaWindows, wrap = dv(QC + 'wrap');
-      const refreshBtn = bt(QC + 'refresh', quotaLoading ? ui.thinkingEllipsis || 'Loading…' : ui.refreshBtnTitle || 'Refresh', () => {
-        const now = Date.now();
-        if (quotaLoading || inCooldown(lastManualRefreshAt, 5000, now)) return;
-        lastManualRefreshAt = lastQuotaTabTriggerAt = now;
-        void refreshLiveTelemetrySnapshot(true);
-      });
-      refreshBtn.disabled = quotaLoading;
-      ap(wrap, ap(dv(QC + 'toolbar'), sp('', ui.quotaPoolsTitle || 'Model Quota Pools Remaining'), refreshBtn));
-
-      const groups = Array.isArray(liveQuotaSnap?.groups) ? liveQuotaSnap.groups.filter((g) => g && (!qWin || qWin(g).length > 0)) : [];
-      if (!groups.length) { ap(panel, ap(wrap, dv(HC + 'models-empty', quotaLoading ? ui.quotaLoading || 'Loading…' : ui.quotaEmptyHint || 'Waiting for live quota snapshot…'))); return; }
-
-      const grid = dv(QC + 'grid'), qUsage = liveQuotaSnap?.usage?.quotaWindows, qFb = studioFb(lang);
-      const badge = (r) => (!(r >= 0 && r <= 1) ? ['idle', '—'] : r <= 0.15 ? ['low', ui.quotaLow || qFb[5]] : r <= 0.35 ? ['tight', ui.quotaTight || qFb[6]] : ['ok', ui.quotaHealthy || qFb[7]]);
-      for (const grp of groups) {
-        const card = dv(QC + 'card', { 'data-quota-kind': usageCore.quotaGroupKind?.(grp) || 'other' }), wins = [];
-        let minRem = 2;
-        for (const [wk, bucket] of qWin ? qWin(grp) : []) {
-          const fc = usageCore.quotaForecast?.(bucket, wk);
-          if (!fc) continue;
-          const rem = isFin(fc.remaining) ? Math.max(0, Math.min(1, fc.remaining)) : 0;
-          if (rem < minRem) minRem = rem;
-          wins.push([wk, fc, rem]);
-        }
-        const [bs, bl] = badge(minRem <= 1 ? minRem : -1);
-        ap(card, ap(dv(QC + 'card-head'), sp(QC + 'name', usageCore.quotaGroupLabel?.(grp, lang) || grp.name || grp.id), sp(QC + 'pace', bl, { 'data-pace': bs })));
-        for (const [wk, fc, rem] of wins) {
-          const eta = fc.resetInMs > 0 && usageCore.shortEta ? ` · ${usageCore.shortEta(fc.resetInMs, lang)}` : '';
-          const solid = mk('i', 'ag-cs-qbar-solid');
-          solid.style.width = `${(rem * 100).toFixed(1)}%`;
-          ap(card, ap(dv(QC + 'win', rem <= 0.15 ? { 'data-warn': '2' } : rem <= 0.35 ? { 'data-warn': '1' } : null), ap(dv(QC + 'win-row'), sp(QC + 'win-lbl', wk === 'weekly' ? ui.weeklyLabel || 'Weekly' : ui.fiveHourLabel || '5h'), sp(QC + 'win-val', `${Math.round(rem * 100)}%${eta}`)), ap(dv(QC + 'bar'), solid)));
-        }
-        const tok = qUsage?.[grp.id]?.totalTokens;
-        if (tok > 0) ap(card, dv(QC + 'foot', `${fmtTok(tok)} tok`));
-        ap(grid, card);
-      }
-      ap(panel, ap(wrap, grid));
-    };
-
     const renderHomePanel = (force = false) => {
       if (isDestroyed() || !usageCore) return;
       const panel = ensurePanelSeat();
@@ -772,8 +729,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
         activeWorkspace = 'all';
         return renderHomePanel(true);
       }
-      const isQuotasTab = activeTab === 'quotas';
-      if (isQuotasTab) activeTab = 'overview';
       const arch = toNum(data.archivedSessions);
       const hasArch = !!(data.hasArchived || arch > 0);
       const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.activeDays, data.currentStreak || 0, data.longestStreak || 0, data.peakHour || '', data.model || '', todayKey].join('|');

@@ -18,15 +18,16 @@
     return Number.isFinite(n) ? n : 0;
   }
 
-  const L8 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'];
+  const L8 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'ru'];
   function resolveLang(langOrZh) {
     if (langOrZh === true) return 'zh-CN';
     if (!langOrZh) return 'en';
-    const lo = String(langOrZh).trim().toLowerCase();
+    const lo = String(langOrZh).trim().toLowerCase().replace(/_/g, '-');
     if (!lo) return 'en';
-    if (/^yue(?:$|[-_])/.test(lo)) return 'zh-CN';
-    if (/^zh(?:$|[-_])/.test(lo)) return /tw|hk|mo|hant/.test(lo) ? 'zh-TW' : 'zh-CN';
-    const m = lo.match(/^(en|ja|ko|es|fr|de)(?:$|[-_])/);
+    if (/^yue(?:$|-)/.test(lo)) return 'zh-CN';
+    if (/^zh(?:$|-)/.test(lo)) return /tw|hk|mo|hant/.test(lo) ? 'zh-TW' : 'zh-CN';
+    if (/^ru(?:$|-)/.test(lo) || lo === 'russian' || lo === 'русский') return 'ru';
+    const m = lo.match(/^(en|ja|ko|es|fr|de)(?:$|-)/);
     return m ? m[1] : 'en';
   }
 
@@ -37,80 +38,81 @@
 
   const mkLbls = (a) => Object.fromEntries(L8.map((k, i) => [k, a[i]]));
   const HOME_RANGES = [
-    ['all', 0, ['全部', '全部', 'All', '全期間', '전체', 'Todo', 'Tout', 'Alle']],
-    ['30d', 30, ['30 天', '30 天', '30d', '30日間', '30일', '30d', '30j', '30T']],
-    ['7d', 7, ['7 天', '7 天', '7d', '7日間', '7일', '7d', '7j', '7T']],
+    ['all', 0, ['全部', '全部', 'All', '全期間', '전체', 'Todo', 'Tout', 'Alle', 'Всё']],
+    ['30d', 30, ['30 天', '30 天', '30d', '30日間', '30일', '30d', '30j', '30T', '30д']],
+    ['7d', 7, ['7 天', '7 天', '7d', '7日間', '7일', '7d', '7j', '7T', '7д']],
   ].map(([id, days, a]) => ({ id, days, labelZh: a[0], labelEn: a[2], labels: mkLbls(a) }));
 
   const wrapTitle = (s, l, r) => (s[0] === l ? s : l + s + r);
-  const HOME_BOOKS = `tao|7607|道德经|道德經|老子（道徳経）|Tao Te Ching
-yellow|7778|黄色壁纸|黃色壁紙|黄色い壁紙|The Yellow Wallpaper
-meta|27557|变形记|變形記|変身|Metamorphosis
-jekyll|34713|化身博士||ジーキル博士とハイド氏|The Strange Case of Dr Jekyll and Mr Hyde
-alice|37248|爱丽丝漫游奇境|愛麗絲夢遊仙境|不思議の国のアリス|Alice's Adventures in Wonderland
-animal|39000|动物农场|動物農莊|動物農場|Animal Farm
-carol|40306|圣诞颂歌|小氣財神|クリスマス・キャロル|A Christmas Carol
-wild|42383|野性的呼唤|野性的呼喚|野生の呼び声|The Call of the Wild
-time|42817|时间机器|時間機器|タイム・マシン|The Time Machine
-oz|51004|绿野仙踪|綠野仙蹤|オズの魔法使い|The Wonderful Wizard of Oz
-darkness|52163|黑暗之心||闇の奥|Heart of Darkness
-faust|53930|浮士德||ファウスト|Faust
-screw|57484|螺丝在拧紧|碧廬冤孽|ねじの回転|The Turn of the Screw
-aesop|60707|伊索寓言||イソップ寓話|Aesop's Fables
-peter|63821|彼得·潘|小飛俠彼得潘|ピーター・パン|Peter Pan
-gatsby|65763|了不起的盖茨比|大亨小傳|グレート・ギャツビー|The Great Gatsby
-prince|66670|君主论|君王論|君主論|The Prince
-invisible|68163|隐形人|隱形人|透明人間|The Invisible Man
-andersen|73931|安徒生童话|安徒生童話|アンデルセン童話集|Andersen's Fairy Tales
-worlds|80168|世界大战|世界大戰|宇宙戦争|The War of the Worlds
-beyond|89836|善恶的彼岸|善惡的彼岸|善悪の彼岸|Beyond Good and Evil
-whitefang|96418|白牙||白い牙|White Fang
-meditations|96973|沉思录|沉思錄|自省録|Meditations
-frankenstein|97886|弗兰肯斯坦|科學怪人|フランケンシュタイン|Frankenstein
-stone|100000|哈利·波特与魔法石|哈利波特：神秘的魔法石|ハリー・ポッターと賢者の石|Harry Potter and the Philosopher's Stone
-dorian|106339|道林·格雷的画像|格雷的畫像|ドリアン・グレイの肖像|The Picture of Dorian Gray
-tolive|115000|活着|活著|生きる|To Live
-hobbit|123000|霍比特人|哈比人歷險記|ホビットの冒険|The Hobbit
-grimm|132467|格林童话|格林童話|グリム童話集|Grimms' Fairy Tales
-1984|136278|一九八四||1984年|Nineteen Eighty-Four
-sherlock|138725|福尔摩斯冒险史|福爾摩斯冒險史|シャーロック・ホームズの冒険|The Adventures of Sherlock Holmes
-gulliver|138958|格列佛游记|格列佛遊記|ガリヴァー旅行記|Gulliver's Travels
-walden|152659|瓦尔登湖|湖濱散記|ウォールデン 森の生活|Walden
-crusoe|153596|鲁滨逊漂流记|魯賓遜漂流記|ロビンソン・クルーソー|Robinson Crusoe
-huck|154263|哈克贝利·费恩历险记|頑童歷險記|ハックルベリー・フィンの冒険|Adventures of Huckleberry Finn
-divine|157765|神曲||神曲|The Divine Comedy
-bovary|159575|包法利夫人||ボヴァリー夫人|Madame Bovary
-zarathustra|161488|查拉图斯特拉如是说|查拉圖斯特拉如是說|ツァラトゥストラはこう語った|Thus Spoke Zarathustra
-pride|171701|傲慢与偏见|傲慢與偏見|高慢と偏見|Pride and Prejudice
-odyssey|173150|奥德赛|奧德賽|オデュッセイア|The Odyssey
-twocities|187333|双城记|雙城記|二都物語|A Tale of Two Cities
-threebody|202000|三体|三體|三体|The Three-Body Problem
-dracula|213648|德古拉||ドラキュラ|Dracula
-expectations|252176|远大前程|孤星血淚|大いなる遺産|Great Expectations
-janeeyre|256179|简·爱|簡·愛|ジェイン・エア|Jane Eyre
-republic|279539|理想国|理想國|国家|The Republic
-crime|285009|罪与罚|罪與罰|罪と罰|Crime and Punishment
-leviathan|304696|利维坦|利維坦|リヴァイアサン|Leviathan
-moby|306522|白鲸|白鯨記|白鯨|Moby-Dick
-darkforest|307000|三体Ⅱ·黑暗森林|三體Ⅱ·黑暗森林|三体II 黒暗森林|The Dark Forest
-deathsend|336000|三体Ⅲ·死神永生|三體Ⅲ·死神永生|三体III 死神永生|Death's End
-anna|481659|安娜·卡列尼娜||アンナ・カレーニナ|Anna Karenina
-karamazov|487590|卡拉马佐夫兄弟|卡拉馬佐夫兄弟|カラマーゾフの兄弟|The Brothers Karamazov
-quixote|574243|堂吉诃德|唐吉訶德|ドン・キホーテ|Don Quixote
-lotr|625000|魔戒||指輪物語|The Lord of the Rings
-kingdoms|638009|三国演义|三國演義|三国志演義|Romance of the Three Kingdoms
-montecristo|651128|基督山伯爵|基督山恩仇記|モンテ・クリスト伯|The Count of Monte Cristo
-warpeace|769001|战争与和平|戰爭與和平|戦争と平和|War and Peace
-journeywest|783200|西游记|西遊記|西遊記|Journey to the West
-miserables|801791|悲惨世界|悲慘世界|レ・ミゼラブル|Les Misérables
-redchamber|903956|红楼梦|紅樓夢|紅楼夢|Dream of the Red Chamber
-watermargin|958242|水浒传|水滸傳|水滸伝|Water Margin
-ordinary|998000|平凡的世界||平凡な世界|Ordinary World
-harrypotter|1409000|《哈利·波特》全集|《哈利波特》全集|『ハリー・ポッター』全巻|the entire Harry Potter series
-losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求めて|In Search of Lost Time`.split('\n').map((row) => {
-    const [key, tk, z0, t0, j0, en] = row.split('|');
+  const HOME_BOOKS = `tao|7607|道德经|道德經|老子（道徳経）|Tao Te Ching|Дао дэ цзин
+yellow|7778|黄色壁纸|黃色壁紙|黄色い壁紙|The Yellow Wallpaper|Жёлтые обои
+meta|27557|变形记|變形記|変身|Metamorphosis|Превращение
+jekyll|34713|化身博士||ジーキル博士とハイド氏|The Strange Case of Dr Jekyll and Mr Hyde|Странная история доктора Джекила и мистера Хайда
+alice|37248|爱丽丝漫游奇境|愛麗絲夢遊仙境|不思議の国のアリス|Alice's Adventures in Wonderland|Алиса в Стране чудес
+animal|39000|动物农场|動物農莊|動物農場|Animal Farm|Скотный двор
+carol|40306|圣诞颂歌|小氣財神|クリスマス・キャロル|A Christmas Carol|Рождественская песнь
+wild|42383|野性的呼唤|野性的呼喚|野生の呼び声|The Call of the Wild|Зов предков
+time|42817|时间机器|時間機器|タイム・マシン|The Time Machine|Машина времени
+oz|51004|绿野仙踪|綠野仙蹤|オズの魔法使い|The Wonderful Wizard of Oz|Волшебник страны Оз
+darkness|52163|黑暗之心||闇の奥|Heart of Darkness|Сердце тьмы
+faust|53930|浮士德||ファウスト|Faust|Фауст
+screw|57484|螺丝在拧紧|碧廬冤孽|ねじの回転|The Turn of the Screw|Поворот винта
+aesop|60707|伊索寓言||イソップ寓話|Aesop's Fables|Басни Эзопа
+peter|63821|彼得·潘|小飛俠彼得潘|ピーター・パン|Peter Pan|Питер Пэн
+gatsby|65763|了不起的盖茨比|大亨小傳|グレート・ギャツビー|The Great Gatsby|Великий Гэтсби
+prince|66670|君主论|君王論|君主論|The Prince|Государь
+invisible|68163|隐形人|隱形人|透明人間|The Invisible Man|Человек-невидимка
+andersen|73931|安徒生童话|安徒生童話|アンデルセン童話集|Andersen's Fairy Tales|Сказки Андерсена
+worlds|80168|世界大战|世界大戰|宇宙戦争|The War of the Worlds|Война миров
+beyond|89836|善恶的彼岸|善惡的彼岸|善悪の彼岸|Beyond Good and Evil|По ту сторону добра и зла
+whitefang|96418|白牙||白い牙|White Fang|Белый Клык
+meditations|96973|沉思录|沉思錄|自省録|Meditations|Размышления
+frankenstein|97886|弗兰肯斯坦|科學怪人|フランケンシュタイン|Frankenstein|Франкенштейн
+stone|100000|哈利·波特与魔法石|哈利波特：神秘的魔法石|ハリー・ポッターと賢者の石|Harry Potter and the Philosopher's Stone|Гарри Поттер и философский камень
+dorian|106339|道林·格雷的画像|格雷的畫像|ドリアン・グレイの肖像|The Picture of Dorian Gray|Портрет Дориана Грея
+tolive|115000|活着|活著|生きる|To Live|Жить
+hobbit|123000|霍比特人|哈比人歷險記|ホビットの冒険|The Hobbit|Хоббит
+grimm|132467|格林童话|格林童話|グリム童話集|Grimms' Fairy Tales|Сказки братьев Гримм
+1984|136278|一九八四||1984年|Nineteen Eighty-Four|1984
+sherlock|138725|福尔摩斯冒险史|福爾摩斯冒險史|シャーロック・ホームズの冒険|The Adventures of Sherlock Holmes|Приключения Шерлока Холмса
+gulliver|138958|格列佛游记|格列佛遊記|ガリヴァー旅行記|Gulliver's Travels|Путешествия Гулливера
+walden|152659|瓦尔登湖|湖濱散記|ウォールデン 森の生活|Walden|Уолден, или Жизнь в лесу
+crusoe|153596|鲁滨逊漂流记|魯賓遜漂流記|ロビンソン・クルーソー|Robinson Crusoe|Робинзон Крузо
+huck|154263|哈克贝利·费恩历险记|頑童歷險記|ハックルベリー・フィンの冒険|Adventures of Huckleberry Finn|Приключения Гекльберри Финна
+divine|157765|神曲||神曲|The Divine Comedy|Божественная комедия
+bovary|159575|包法利夫人||ボヴァリー夫人|Madame Bovary|Госпожа Бовари
+zarathustra|161488|查拉图斯特拉如是说|查拉圖斯特拉如是說|ツァラトゥストラはこう語った|Thus Spoke Zarathustra|Так говорил Заратустра
+pride|171701|傲慢与偏见|傲慢與偏見|高慢と偏見|Pride and Prejudice|Гордость и предубеждение
+odyssey|173150|奥德赛|奧德賽|オデュッセイア|The Odyssey|Одиссея
+twocities|187333|双城记|雙城記|二都物語|A Tale of Two Cities|Повесть о двух городах
+threebody|202000|三体|三體|三体|The Three-Body Problem|Задача трёх тел
+dracula|213648|德古拉||ドラキュラ|Dracula|Дракула
+expectations|252176|远大前程|孤星血淚|大いなる遺産|Great Expectations|Большие надежды
+janeeyre|256179|简·爱|簡·愛|ジェイン・エア|Jane Eyre|Джейн Эйр
+republic|279539|理想国|理想國|国家|The Republic|Государство
+crime|285009|罪与罚|罪與罰|罪と罰|Crime and Punishment|Преступление и наказание
+leviathan|304696|利维坦|利維坦|リヴァイアサン|Leviathan|Левиафан
+moby|306522|白鲸|白鯨記|白鯨|Moby-Dick|Моби Дик
+darkforest|307000|三体Ⅱ·黑暗森林|三體Ⅱ·黑暗森林|三体II 黒暗森林|The Dark Forest|Тёмный лес
+deathsend|336000|三体Ⅲ·死神永生|三體Ⅲ·死神永生|三体III 死神永生|Death's End|Вечная жизнь Смерти
+anna|481659|安娜·卡列尼娜||アンナ・カレーニナ|Anna Karenina|Анна Каренина
+karamazov|487590|卡拉马佐夫兄弟|卡拉馬佐夫兄弟|カラマーゾフの兄弟|The Brothers Karamazov|Братья Карамазовы
+quixote|574243|堂吉诃德|唐吉訶德|ドン・キホーテ|Don Quixote|Дон Кихот
+lotr|625000|魔戒||指輪物語|The Lord of the Rings|Властелин колец
+kingdoms|638009|三国演义|三國演義|三国志演義|Romance of the Three Kingdoms|Троецарствие
+montecristo|651128|基督山伯爵|基督山恩仇記|モンテ・クリスト伯|The Count of Monte Cristo|Граф Монте-Кристо
+warpeace|769001|战争与和平|戰爭與和平|戦争と平和|War and Peace|Война и мир
+journeywest|783200|西游记|西遊記|西遊記|Journey to the West|Путешествие на Запад
+miserables|801791|悲惨世界|悲慘世界|レ・ミゼラブル|Les Misérables|Отверженные
+redchamber|903956|红楼梦|紅樓夢|紅楼夢|Dream of the Red Chamber|Сон в красном тереме
+watermargin|958242|水浒传|水滸傳|水滸伝|Water Margin|Речные заводи
+ordinary|998000|平凡的世界||平凡な世界|Ordinary World|Обыкновенный мир
+harrypotter|1409000|《哈利·波特》全集|《哈利波特》全集|『ハリー・ポッター』全巻|the entire Harry Potter series|всей серии «Гарри Поттер»
+losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求めて|In Search of Lost Time|В поисках утраченного времени`.split('\n').map((row) => {
+    const [key, tk, z0, t0, j0, en, r0] = row.split('|');
     const zh = wrapTitle(z0, '《', '》');
-    return { key, tokens: +tk, zh, zhTW: t0 ? wrapTitle(t0, '《', '》') : zh, ja: wrapTitle(j0, '『', '』'), en };
+    const ru = r0 ? (r0.includes('«') ? r0 : wrapTitle(r0, '«', '»')) : en;
+    return { key, tokens: +tk, zh, zhTW: t0 ? wrapTitle(t0, '《', '》') : zh, ja: wrapTitle(j0, '『', '』'), en, ru };
   });
 
   function homeBookTitle(book, langOrZh) {
@@ -119,6 +121,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     if (l === 'zh-CN') return book.zh;
     if (l === 'zh-TW') return book.zhTW || book.zh;
     if (l === 'ja') return book.ja || book.en;
+    if (l === 'ru') return book.ru || book.en;
     return book.en;
   }
 
@@ -172,13 +175,14 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     if (l === 'fr') return h + 'h';
     if (l === 'de') return h + ' Uhr';
     if (l === 'es') return h + ':00';
+    if (l === 'ru') return pad2(h) + ':00';
     if (l === 'en') return h12 + (pm ? ' PM' : ' AM');
     const [a, b, s] = pick8(['上午 |下午 | 点', '上午 |下午 | 點', '', '午前 |午後 | 時', '오전 |오후 |시'], l).split('|');
     return (pm ? b : a) + h12 + s;
   }
 
   function homeShortDateFormat(langOrZh) {
-    return new Intl.DateTimeFormat(pick8('zh-CN,zh-TW,en-US,ja-JP,ko-KR,es-ES,fr-FR,de-DE'.split(','), langOrZh), { month: 'short', day: 'numeric' });
+    return new Intl.DateTimeFormat(pick8('zh-CN,zh-TW,en-US,ja-JP,ko-KR,es-ES,fr-FR,de-DE,ru-RU'.split(','), langOrZh), { month: 'short', day: 'numeric' });
   }
 
   function homeShortDate(format, day) {
@@ -553,6 +557,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
           `Has usado ~${cntStr}× los tokens de ${title}.`,
           `Vous avez utilisé ~${cntStr}× les tokens de ${title}.`,
           `Verbraucht: ~${cntStr}× die Token von ${title}.`,
+          `Использовано токенов: ~${cntStr}× от объёма ${title}.`,
         ], l);
       }
     }
@@ -603,12 +608,6 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     return 'other';
   }
 
-  const Q_KIND_LBL = { 'gemini-argon': 'Gemini (Argon)', claude: 'Claude / GPT', gemini: 'Gemini' };
-  const Q_POOL_FB = '模型配额|模型配額|Quota Pool|クォータ|할당량 풀|Cuota|Quota|Kontingent'.split('|');
-  function quotaGroupLabel(group, langOrZh) {
-    return Q_KIND_LBL[quotaGroupKind(group)] || String(group?.name || group?.id || '').trim() || pick8(Q_POOL_FB, langOrZh);
-  }
-
   function quotaRemaining(bucket) {
     if (!bucket || typeof bucket !== 'object' || bucket.available === false || bucket.disabled === true) return null;
     if (bucket.expired === true) return 1;
@@ -641,9 +640,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     return pick || list.find((g) => quotaWindows(g).length > 0) || list[0];
   }
 
-  const REFRESHING_L = '即将刷新|即將重設|Refreshing|間もなく更新|곧 초기화|Actualizando|Actualisation|Aktualisiert'.split('|');
+  const REFRESHING_L = '即将刷新|即將重設|Refreshing|間もなく更新|곧 초기화|Actualizando|Actualisation|Aktualisiert|Обновляется'.split('|');
 
-  const ETA_U = ['天|小时|分|分钟|', '天|小時|分|分鐘|', 'd|h|m|m| ', '日|時間|分|分|', '일|시간|분|분| ', 'd|h|m|m| ', 'j|h|m|m| ', 'T|Std|m|m| '];
+  const ETA_U = ['天|小时|分|分钟|', '天|小時|分|分鐘|', 'd|h|m|m| ', '日|時間|分|分|', '일|시간|분|분| ', 'd|h|m|m| ', 'j|h|m|m| ', 'T|Std|m|m| ', 'д|ч|м| мин| '];
   function fmtEtaSec(totalSec, l) {
     const d = Math.floor(totalSec / 86400);
     const h = Math.floor((totalSec % 86400) / 3600);
@@ -704,10 +703,10 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
   }
 
   const Q_LBL = {
-    exhaust: '提前耗尽|提前耗盡|Depleting early|早期枯渇予測|조기 소진 예상|Se agota pronto|Épuisement rapide|Bald erschöpft'.split('|'),
-    tight: '配速偏紧|配速偏緊|Burning fast|消費やや速め|소모 빠름|Consumo rápido|Conso rapide|Hoher Verbrauch'.split('|'),
-    ok: '配额充裕|配額充裕|On track|ペース良好|정상 페이스|En rango|Dans les temps|Im Plan'.split('|'),
-    idle: '待命充裕|待命充裕|Standby|待機中|대기 중|En espera|En veille|Bereit'.split('|'),
+    exhaust: '提前耗尽|提前耗盡|Depleting early|早期枯渇予測|조기 소진 예상|Se agota pronto|Épuisement rapide|Bald erschöpft|Скоро закончится'.split('|'),
+    tight: '配速偏紧|配速偏緊|Burning fast|消費やや速め|소모 빠름|Consumo rápido|Conso rapide|Hoher Verbrauch|Высокий расход'.split('|'),
+    ok: '配额充裕|配額充裕|On track|ペース良好|정상 페이스|En rango|Dans les temps|Im Plan|В норме'.split('|'),
+    idle: '待命充裕|待命充裕|Standby|待機中|대기 중|En espera|En veille|Bereit|Ожидание'.split('|'),
   };
   function groupQuotaPace(group, langOrZh, nowMs = Date.now()) {
     const l = resolveLang(langOrZh);
@@ -723,11 +722,11 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     if (primary) {
       if (primary.willExhaust && primary.exhaustInMs !== null) {
         const eta = shortEta(primary.exhaustInMs, l);
-        detail = pick8([`预计 ${eta}后耗尽`, `預計 ${eta}後耗盡`, `Est. empty in ${eta}`, `約${eta}で枯渇予測`, `약 ${eta} 후 소진`, `Se agota en ~${eta}`, `Vide dans ~${eta}`, `Leer in ~${eta}`], l);
+        detail = pick8([`预计 ${eta}后耗尽`, `預計 ${eta}後耗盡`, `Est. empty in ${eta}`, `約${eta}で枯渇予測`, `약 ${eta} 후 소진`, `Se agota en ~${eta}`, `Vide dans ~${eta}`, `Leer in ~${eta}`, `Закончится ~через ${eta}`], l);
       } else if (primary.resetInMs > 0) {
         const eta = shortEta(primary.resetInMs, l);
         const endPct = Math.round(primary.endRemaining * 100);
-        detail = pick8([`${eta}后重置 · 预计结余 ${endPct}%`, `${eta}後重設 · 預計結餘 ${endPct}%`, `Resets in ${eta} · Est. ${endPct}% left`, `${eta}後に更新 · 予測残 ${endPct}%`, `${eta} 후 초기화 · 예상 잔여 ${endPct}%`, `Reinicio en ${eta} · Est. ${endPct}%`, `Reset dans ${eta} · Est. ${endPct}%`, `Reset in ${eta} · Ca. ${endPct}%`], l);
+        detail = pick8([`${eta}后重置 · 预计结余 ${endPct}%`, `${eta}後重設 · 預計結餘 ${endPct}%`, `Resets in ${eta} · Est. ${endPct}% left`, `${eta}後に更新 · 予測残 ${endPct}%`, `${eta} 후 초기화 · 예상 잔여 ${endPct}%`, `Reinicio en ${eta} · Est. ${endPct}%`, `Reset dans ${eta} · Est. ${endPct}%`, `Reset in ${eta} · Ca. ${endPct}%`, `Сброс через ${eta} · Останется ~${endPct}%`], l);
       }
     }
     return { status, label, detail, primary, forecasts };
@@ -846,13 +845,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     mergeUsageRecordDelta,
     homeHeatGrid,
     aggregateUsageRollup,
-    quotaGroupKind,
-    quotaGroupLabel,
     quotaRemaining,
     quotaWindows,
     chooseQuotaGroup,
-    shortEta,
-    quotaForecast,
     groupQuotaPace,
     axisMax,
     homeChartTicks,

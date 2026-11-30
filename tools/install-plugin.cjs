@@ -16,11 +16,16 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const zlib = require("node:zlib");
+const { buildCss } = require("./build-css.cjs");
 const { spawnBreakawayNodeProcess, isPidAlive } = require("./patch-asar.cjs");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const {
   SYNC_ROOT_FILES,
+  SYNC_DIRS,
+  PRESERVED_TARGET_ENTRIES,
+} = require(path.join(ROOT_DIR, "lib", "manifest.cjs"));
+const {
   readPidFromLockFile,
   isExpectedDaemonProcess,
   ensureAntigravityShortcutsCdpFlag,
@@ -485,11 +490,6 @@ function syncHostPluginRegistry(configDir, enable) {
           }
         }
       }
-    }
-    const cachePath = path.join(configDir, "obsidian-prism-thought-cache.json");
-    const cacheStat = assertNotSymbolicLink(cachePath, "thought cache file");
-    if (cacheStat && cacheStat.isFile()) {
-      try { fs.unlinkSync(cachePath); } catch {}
     }
     return true;
   } catch {
@@ -1315,11 +1315,17 @@ function removeLinuxLosslessLauncher(opts = {}) {
   };
 }
 
-const DIRS_TO_SYNC = [
-  "assets",
-  "vendor",
-  "sidecars",
-];
+const DIRS_TO_SYNC = SYNC_DIRS;
+
+const INTERNAL_PRESERVED_STATE_FILES = Object.freeze([
+  ".patched-shortcuts.json",
+  ".relaunch-prompt-state.json",
+]);
+
+function normalizeEntryName(name, platform = process.platform) {
+  const s = String(name || "");
+  return platform === "win32" ? s.toLowerCase() : s;
+}
 
 function shouldSkipSyncEntry(name) {
   if (name === "__pycache__" || name === ".DS_Store" || name === ".daemon.pid") return true;
@@ -1356,6 +1362,101 @@ function copyDirRecursiveSync(srcDir, dstDir) {
     }
   }
   return copied;
+}
+
+function safeRemoveStaleTargetEntrySync(entryPath, preservedSet) {
+  if (!entryPath || isProtectedUserDataPath(entryPath)) return false;
+  const baseNorm = normalizeEntryName(path.basename(entryPath));
+  if (preservedSet.has(baseNorm)) return false;
+  let st = null;
+  try {
+    st = fs.lstatSync(entryPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return false;
+    return false;
+  }
+  if (!st || st.isSymbolicLink()) return false;
+  try {
+    if (st.isDirectory()) {
+      fs.rmSync(entryPath, { recursive: true, force: true });
+      return !fs.existsSync(entryPath);
+    }
+    if (st.isFile()) {
+      clearReadOnlyIfRegularFile(entryPath, "stale target file");
+      fs.unlinkSync(entryPath);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function pruneMirroredSubdirSync(srcSub, dstSub, preservedSet) {
+  if (!dstSub || isProtectedUserDataPath(dstSub)) return 0;
+  const dstStat = assertNotSymbolicLink(dstSub, "target directory");
+  if (!dstStat || !dstStat.isDirectory()) return 0;
+  const srcStat = assertNotSymbolicLink(srcSub, "source directory");
+  const srcMap = new Map();
+  if (srcStat && srcStat.isDirectory()) {
+    for (const ent of fs.readdirSync(srcSub, { withFileTypes: true })) {
+      if (shouldSkipSyncEntry(ent.name) || ent.isSymbolicLink()) continue;
+      srcMap.set(normalizeEntryName(ent.name), ent);
+    }
+  }
+  let pruned = 0;
+  for (const dstEnt of fs.readdirSync(dstSub, { withFileTypes: true })) {
+    const norm = normalizeEntryName(dstEnt.name);
+    if (preservedSet.has(norm) || dstEnt.isSymbolicLink()) continue;
+    const dstChild = path.join(dstSub, dstEnt.name);
+    if (isProtectedUserDataPath(dstChild)) continue;
+    const srcEnt = srcMap.get(norm);
+    if (!srcEnt || Boolean(srcEnt.isDirectory()) !== Boolean(dstEnt.isDirectory())) {
+      if (safeRemoveStaleTargetEntrySync(dstChild, preservedSet)) {
+        pruned += 1;
+      }
+    } else if (dstEnt.isDirectory()) {
+      pruned += pruneMirroredSubdirSync(path.join(srcSub, srcEnt.name), dstChild, preservedSet);
+    }
+  }
+  return pruned;
+}
+
+function pruneStaleTargetEntriesSync(sourceDir, targetDir) {
+  if (!sourceDir || !targetDir) return 0;
+  if (pathsEqual(sourceDir, targetDir) || isProtectedUserDataPath(targetDir)) return 0;
+  const targetStat = assertNotSymbolicLink(targetDir, "target directory");
+  if (!targetStat || !targetStat.isDirectory()) return 0;
+
+  const preservedSet = new Set(
+    [...PRESERVED_TARGET_ENTRIES, ...INTERNAL_PRESERVED_STATE_FILES, "antigravity-spark"].map((n) =>
+      normalizeEntryName(n)
+    )
+  );
+  const allowedRootSet = new Set(
+    [
+      ...ROOT_FILES_TO_SYNC,
+      ...DIRS_TO_SYNC,
+      ...PRESERVED_TARGET_ENTRIES,
+      ...INTERNAL_PRESERVED_STATE_FILES,
+    ].map((n) => normalizeEntryName(n))
+  );
+
+  let pruned = 0;
+  for (const ent of fs.readdirSync(targetDir, { withFileTypes: true })) {
+    const norm = normalizeEntryName(ent.name);
+    if (allowedRootSet.has(norm) || preservedSet.has(norm) || ent.isSymbolicLink()) continue;
+    const fullPath = path.join(targetDir, ent.name);
+    if (safeRemoveStaleTargetEntrySync(fullPath, preservedSet)) {
+      pruned += 1;
+    }
+  }
+  for (const dirName of DIRS_TO_SYNC) {
+    pruned += pruneMirroredSubdirSync(
+      path.join(sourceDir, dirName),
+      path.join(targetDir, dirName),
+      preservedSet
+    );
+  }
+  return pruned;
 }
 
 const DAEMON_STOP_POLL_MS = 30;
@@ -1469,8 +1570,8 @@ async function verifyLiveWindowAttach(targetCdp, portOverride = null) {
       const state = await session.evaluate(
         `(() => ({
         hasPrism: Boolean(window.__agPrism),
-        hasRepoBridge: Boolean(window.__agPrismRepoBridge),
-        hasSidebarBridge: Boolean(window.__agPrismSidebarBridge),
+        hasUsageBridge: Boolean(window.__agPrismUsageBridge),
+        hasOmniBridge: Boolean(window.__agPrismOmniBridge),
         version: document.documentElement?.getAttribute('data-ag-prism') || null,
         hasStyle: Boolean(document.getElementById('ag-prism-css')),
       }))()`,
@@ -1487,8 +1588,8 @@ async function verifyLiveWindowAttach(targetCdp, portOverride = null) {
           id: page.id,
           title: safeTitle,
           version: state.version,
-          hasRepoBridge: state.hasRepoBridge,
-          hasSidebarBridge: state.hasSidebarBridge,
+          hasUsageBridge: state.hasUsageBridge,
+          hasOmniBridge: state.hasOmniBridge,
         });
       }
     } catch {
@@ -1534,6 +1635,15 @@ async function installPlugin(opts = {}) {
 
   const stoppedOldPid = await stopExistingDaemonInDir(targetDir, opts.daemonStopOpts);
 
+  const cssSrcDir = path.join(sourceDir, "src", "styles");
+  if (opts.buildCss !== false && fs.existsSync(cssSrcDir)) {
+    buildCss({
+      rootDir: sourceDir,
+      srcDir: cssSrcDir,
+      outFile: path.join(sourceDir, "style.css"),
+    });
+  }
+
   let copiedFiles = 0;
   const missingOptional = [];
   for (const rel of ROOT_FILES_TO_SYNC) {
@@ -1554,7 +1664,10 @@ async function installPlugin(opts = {}) {
     copiedFiles += copyDirRecursiveSync(srcSub, dstSub);
   }
 
-  // Record linked Git repository metadata so Sidecar can inspect/pull source repo
+  const prunedEntries =
+    opts.pruneTarget === false ? 0 : pruneStaleTargetEntriesSync(sourceDir, targetDir);
+
+  // Record linked Git repository metadata
   const repoMetaPath = path.join(targetDir, "repo-meta.json");
   assertNotSymbolicLink(repoMetaPath, "repo-meta.json");
   try {
@@ -1604,26 +1717,6 @@ async function installPlugin(opts = {}) {
         }
       }
     }
-  }
-
-  // If installing into default host plugin dir and user already configured obsidian-prism-thought.json
-  // with no explicit `thoughtTranslate` preference yet, default to 'ai'.
-  if (!opts.targetDir && fs.existsSync(targetCfg)) {
-    try {
-      assertNotSymbolicLink(targetCfg, "target config.json");
-      const parsedCfg = JSON.parse(fs.readFileSync(targetCfg, "utf8"));
-      if (parsedCfg && typeof parsedCfg === "object" && parsedCfg.thoughtTranslate === undefined) {
-        const prismThoughtCfg = path.join(os.homedir(), ".gemini", "config", "obsidian-prism-thought.json");
-        if (fs.existsSync(prismThoughtCfg)) {
-          parsedCfg.thoughtTranslate = "ai";
-          parsedCfg.thoughtTrigger = parsedCfg.thoughtTrigger || "preload";
-          atomicWriteFileSync(targetCfg, JSON.stringify(parsedCfg, null, 2) + "\n", {
-            encoding: "utf8",
-            mode: 0o600,
-          });
-        }
-      }
-    } catch {}
   }
 
   // Ensure ~/.gemini/config/config.json (including 0-byte empty file) registers `obsidian-prism` cleanly
@@ -1807,11 +1900,6 @@ async function installPlugin(opts = {}) {
     } catch {}
   }
 
-  const sidebarStudio = {
-    hasService: fs.existsSync(path.join(targetDir, "vendor", "sidebar-studio", "sidebar-service.mjs")),
-    hasClient: fs.existsSync(path.join(targetDir, "vendor", "sidebar-studio", "sidebar-client.js")),
-  };
-
   const statusSnap = getPluginInstallStatus({
     targetDir,
     hostProbe: opts.hostProbe,
@@ -1823,12 +1911,11 @@ async function installPlugin(opts = {}) {
   });
 
   const selfCheck = {
-    hasThoughtTranslator: statusSnap.hasThoughtTranslator,
-    hasWallpaperChannel: statusSnap.hasWallpaperChannel,
+    hasManifest: statusSnap.hasManifest,
+    hasOmniViewer: statusSnap.hasOmniViewer,
+    hasInlineDiff: statusSnap.hasInlineDiff,
     bareAntigravityRunning: statusSnap.bareAntigravityRunning,
     watcherInstalled: statusSnap.watcherInstalled,
-    thoughtTranslateMode: statusSnap.thoughtTranslateMode,
-    thoughtTranslateDefaultOff: statusSnap.thoughtTranslateMode === "off",
     needsHostRelaunch: Boolean(
       statusSnap.bareAntigravityRunning ||
         (liveCheck && liveCheck.unreachable) ||
@@ -1841,6 +1928,7 @@ async function installPlugin(opts = {}) {
     targetDir,
     cleanedLegacyPluginDir,
     copiedFiles,
+    prunedEntries,
     missingOptional,
     preservedConfig,
     restoredFromBackup,
@@ -1848,7 +1936,6 @@ async function installPlugin(opts = {}) {
     shortcuts,
     launcher,
     deferredRelaunchHost,
-    sidebarStudio,
     selfCheck,
     daemon: daemonInfo,
     live: liveCheck,
@@ -1891,19 +1978,6 @@ async function uninstallPlugin(opts = {}) {
           } catch {
           } finally {
             if (s) s.close();
-          }
-        }
-        if (typeof cdp.listSwarmTargets === "function" && cdp.SWARM_I18N_REMOVE_EXPRESSION) {
-          const swarmTargets = await cdp.listSwarmTargets(port).catch(() => []);
-          for (const st of swarmTargets) {
-            let s = null;
-            try {
-              s = await cdp.CdpSession.connect(st.webSocketDebuggerUrl, 2000);
-              await s.evaluate(cdp.SWARM_I18N_REMOVE_EXPRESSION);
-            } catch {
-            } finally {
-              if (s) s.close();
-            }
           }
         }
       }
@@ -2137,27 +2211,14 @@ function detectBareAntigravityRunningSync(opts = {}) {
   }
 }
 
-function readThoughtTranslateMode(targetDir) {
-  try {
-    const cfgPath = path.join(targetDir, "config.json");
-    if (!fs.existsSync(cfgPath)) return "off";
-    const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
-    const raw = typeof parsed?.thoughtTranslate === "string" ? parsed.thoughtTranslate.trim().toLowerCase() : "";
-    return raw || "off";
-  } catch {
-    return "off";
-  }
-}
-
 function getPluginInstallStatus(opts = {}) {
   const targetDir = path.resolve(opts.targetDir || getDefaultPluginTargetDir());
   const pluginJsonPath = path.join(targetDir, "plugin.json");
+  const manifestPath = path.join(targetDir, "lib", "manifest.cjs");
   const sidecarJsonPath = path.join(targetDir, "sidecars", "daemon", "sidecar.json");
   const logoPath = path.join(targetDir, "assets", "logo.svg");
-  const sidebarServicePath = path.join(targetDir, "vendor", "sidebar-studio", "sidebar-service.mjs");
-  const sidebarClientPath = path.join(targetDir, "vendor", "sidebar-studio", "sidebar-client.js");
-  const thoughtServicePath = path.join(targetDir, "vendor", "thought-translator", "translator-service.mjs");
-  const wallpaperServicePath = path.join(targetDir, "vendor", "wallpaper", "wallpaper-service.mjs");
+  const omniServerPath = path.join(targetDir, "vendor", "omni-viewer", "omni-server.mjs");
+  const inlineDiffClientPath = path.join(targetDir, "vendor", "inline-diff", "inline-diff-client.js");
   const pidFile = path.join(targetDir, ".daemon.pid");
 
   let daemonPid = null;
@@ -2170,24 +2231,19 @@ function getPluginInstallStatus(opts = {}) {
     } catch {}
   }
 
-  const hasThoughtTranslator = fs.existsSync(thoughtServicePath);
-  const hasWallpaperChannel = fs.existsSync(wallpaperServicePath);
   const bareAntigravityRunning = detectBareAntigravityRunningSync(opts);
   const watcherInstalled = isStandaloneWatcherInstalled(opts);
-  const thoughtTranslateMode = readThoughtTranslateMode(targetDir);
 
   return {
     installed: fs.existsSync(pluginJsonPath) && fs.existsSync(sidecarJsonPath),
     targetDir,
+    hasManifest: fs.existsSync(manifestPath),
     hasLogo: fs.existsSync(logoPath),
     hasSidecar: fs.existsSync(sidecarJsonPath),
-    hasSidebarService: fs.existsSync(sidebarServicePath),
-    hasSidebarClient: fs.existsSync(sidebarClientPath),
-    hasThoughtTranslator,
-    hasWallpaperChannel,
+    hasOmniViewer: fs.existsSync(omniServerPath),
+    hasInlineDiff: fs.existsSync(inlineDiffClientPath),
     bareAntigravityRunning,
     watcherInstalled,
-    thoughtTranslateMode,
     daemonPid,
     daemonAlive,
   };
@@ -2201,59 +2257,35 @@ function formatInstallSelfCheckSummary(res) {
   const skippedCount = Array.isArray(res?.shortcuts?.skipped) ? res.shortcuts.skipped.length : 0;
   const shadowCount = Array.isArray(res?.shortcuts?.shadowCreated) ? res.shortcuts.shadowCreated.length : 0;
   const attachedCount = Array.isArray(res?.live?.attachedPages) ? res.live.attachedPages.length : 0;
-  const thoughtMode = sc.thoughtTranslateMode || "off";
+  const prunedCount = Number(res?.prunedEntries || 0);
   const isLinuxLauncher = Boolean(res?.launcher?.desktopPath);
   const launcherPath = res?.launcher?.desktopPath || res?.launcher?.appPath || null;
   const lines = [
     "",
-    "================ Obsidian Prism 安装自检摘要 / Self-Check Summary ================",
-    `[中文] 插件目录: ${res?.targetDir || getDefaultPluginTargetDir()}`,
-    `[中文] 后台守护: ${daemonAlive ? "运行中 (PID " + (res?.daemon?.pid || "?") + ")" : "未启动"} | 已连接窗口: ${attachedCount} | 思考翻译模块: ${sc.hasThoughtTranslator ? "已就绪" : "缺失"} | 壁纸通道(Ch7): ${sc.hasWallpaperChannel ? "已就绪" : "缺失"} | 独立Watcher: ${sc.watcherInstalled ? "已安装" : "未安装(原生Sidecar/源码模式)"}`,
-    `[中文] 快捷方式 --remote-debugging-port=0: 本次新补齐 ${patchedCount} 个，已就绪 ${alreadySetCount} 个${shadowCount > 0 ? `（含 ${shadowCount} 个 XDG 影子覆写，零 root 权限，卸载自动撤回）` : ""}${skippedCount > 0 ? `，权限不足跳过 ${skippedCount} 个（系统目录需管理员权限或安全拦截）` : ""}。`,
+    "================ Obsidian Prism Install Self-Check Summary ================",
+    `Plugin Dir: ${res?.targetDir || getDefaultPluginTargetDir()} (copied ${res?.copiedFiles || 0}, pruned ${prunedCount})`,
+    `Daemon: ${daemonAlive ? "alive (PID " + (res?.daemon?.pid || "?") + ")" : "stopped"} | Attached Windows: ${attachedCount} | Manifest: ${sc.hasManifest ? "ready" : "missing"} | Omni(Ch2): ${sc.hasOmniViewer ? "ready" : "missing"} | InlineDiff(Ch6): ${sc.hasInlineDiff ? "ready" : "missing"} | Watcher: ${sc.watcherInstalled ? "installed" : "not-installed"}`,
+    `Shortcuts --remote-debugging-port=0: patched ${patchedCount}, already set ${alreadySetCount}${shadowCount > 0 ? ` (${shadowCount} XDG shadow override)` : ""}${skippedCount > 0 ? `, skipped ${skippedCount}` : ""}.`,
     ...(res?.registrySynced === false
-      ? ["[中文] 提示: 未能自动写入 ~/.gemini/config/config.json（目标可能为符号链接或只读），请确认 plugins[\"obsidian-prism\"].enabled 为 true。"]
+      ? ["Note: Could not update ~/.gemini/config/config.json automatically; verify plugins[\"obsidian-prism\"].enabled is true."]
       : []),
     ...(res?.shortcuts?.error
-      ? [`[中文] 快捷方式维护提示（非致命）: ${res.shortcuts.error}`]
+      ? [`Shortcut note (non-fatal): ${res.shortcuts.error}`]
       : []),
     ...(res?.launcher?.created && launcherPath
       ? [
           isLinuxLauncher
-            ? `[中文] Linux 无损桌面启动器已就绪: ${launcherPath}（可从应用菜单一键带参启动，零修改 Antigravity 本体与 app.asar）。`
-            : `[中文] macOS 无损启动器已就绪: ${launcherPath}（可拖进 Dock 一键带参启动，零修改 Antigravity.app 本体）。`,
+            ? `Linux lossless launcher ready: ${launcherPath}`
+            : `macOS lossless launcher ready: ${launcherPath}`,
         ]
       : []),
     ...(res?.launcher?.error
-      ? [`[中文] ${isLinuxLauncher ? "Linux" : "macOS"} 无损启动器提示（非致命）: ${res.launcher.error}`]
+      ? [`${isLinuxLauncher ? "Linux" : "macOS"} launcher note (non-fatal): ${res.launcher.error}`]
       : []),
-    thoughtMode === "off"
-      ? "[中文] 提示: 思考过程翻译默认处于关闭态 (off, 0 B 注入)，请打开 Antigravity「设置 -> 外观 -> Obsidian Prism」手动开启「机器翻译」或「AI 流式转译」。"
-      : `[中文] 思考过程翻译当前模式: ${thoughtMode}（如翻译异常，可在设置卡片点击「一键诊断」排查）。`,
     sc.bareAntigravityRunning || sc.needsHostRelaunch
-      ? "[中文] 重要提醒: 检测到当前 Antigravity 为无调试端口裸启实例（常见于客户端在线更新后），请关闭并通过已修补的桌面/应用菜单快捷方式重新打开 Antigravity 一次即可自动激活！"
-      : "[中文] 当前未检测到裸启冲突；随时可运行 `node tools/install-plugin.cjs --status` 复核插件状态。",
-    `[EN] Plugin Dir: ${res?.targetDir || getDefaultPluginTargetDir()}`,
-    `[EN] Daemon: ${daemonAlive ? "alive (PID " + (res?.daemon?.pid || "?") + ")" : "stopped"} | Attached Windows: ${attachedCount} | ThoughtTranslator: ${sc.hasThoughtTranslator ? "ready" : "missing"} | Wallpaper(Ch7): ${sc.hasWallpaperChannel ? "ready" : "missing"} | Watcher: ${sc.watcherInstalled ? "installed" : "not-installed"}`,
-    ...(shadowCount > 0
-      ? [`[EN] XDG Shadow Override: created ${shadowCount} user-level override(s) in ~/.local/share/applications (rootless, fully reverted on uninstall).`]
-      : []),
-    thoughtMode === "off"
-      ? "[EN] Note: Thought Translator is OFF by default (0 B injected). Enable Machine or AI streaming mode in Settings -> Appearance -> Obsidian Prism."
-      : `[EN] Thought Translator mode: ${thoughtMode} (use the 1-click Diagnose bar in Settings if translation fails).`,
-    sc.bareAntigravityRunning || sc.needsHostRelaunch
-      ? "[EN] Action Required: Antigravity is currently running bare without --remote-debugging-port=0 (common after an in-app update). Close and relaunch Antigravity once via a patched shortcut or launcher to activate."
-      : "[EN] Status healthy. Run `node tools/install-plugin.cjs --status` anytime to verify.",
-    ...(res?.launcher?.created && launcherPath
-      ? [
-          isLinuxLauncher
-            ? `[EN] Linux lossless launcher ready: ${launcherPath} (1-click XDG launch without modifying Antigravity or app.asar).`
-            : `[EN] macOS lossless launcher ready: ${launcherPath} (pin to Dock for 1-click launch without modifying Antigravity.app).`,
-        ]
-      : []),
-    ...(res?.launcher?.error
-      ? [`[EN] ${isLinuxLauncher ? "Linux" : "macOS"} launcher note (non-fatal): ${res.launcher.error}`]
-      : []),
-    "==================================================================================",
+      ? "Action Required: Antigravity is running without --remote-debugging-port=0. Close and relaunch Antigravity once via a patched shortcut or launcher to activate."
+      : "Status healthy. Run `node tools/install-plugin.cjs --status` anytime to verify.",
+    "===========================================================================",
   ];
   return lines.join("\n");
 }
@@ -2363,6 +2395,7 @@ module.exports = {
   clearReadOnlyIfRegularFile,
   atomicWriteFileSync,
   copyDirRecursiveSync,
+  pruneStaleTargetEntriesSync,
   getDefaultMacosLauncherDir,
   getMacosLauncherAppPath,
   normalizeMacosAntigravityAppPath,

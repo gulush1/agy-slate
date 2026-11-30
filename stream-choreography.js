@@ -1,27 +1,19 @@
-// Obsidian Prism — Route Choreography, Velvet Stream Feathering, Auto-Unfold & Lens Module (stream-choreography.js)
+// Obsidian Prism — Route Choreography, Thinking Sparks, Auto-Unfold & Lens Module (stream-choreography.js)
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : window);
   if (!G) return;
 
-  const STREAM_BATCH_MS = 52;
-  const STREAM_FADE_MS = 300;
-  const STREAM_FADE_STEP_MS = 60;
-  const MAX_FADE_RANGES = 48;
   const SIDEBAR_RUN_HOLD_MS = 450;
   const STOP_TID_RE = /(?:^|[^a-z])(?:stop|cancel|abort)(?:[^a-z]|$)/i;
   const STOP_CAMEL_RE = /(?:^|[^a-zA-Z])(?:stop|cancel|abort)(?=[A-Z])|(?:Stop|Cancel|Abort)(?:[A-Z0-9_-]|$)/;
   const STOP_LABEL_RE = /(?:^|\b)(?:stop|cancel|abort)(?:\b|$)|停止|取消|中止/i;
   const NON_STOP_RE =
     /取消置顶|取消固定|取消收藏|unpin|\b(?:pin|menu|more|options|delete|trash|archive|rename|close|dismiss)\b|置顶|固定|更多|菜单|选项|删除|归档|重命名/i;
-  const HIGHLIGHT_NAMES = [0, 1, 2, 3, 4].map((i) => 'ag-stream-f' + i);
-  const TABLE_TAGS = new Set('TABLE|THEAD|TBODY|TFOOT|TR|TH|TD'.split('|'));
-  const INLINE_TAGS = new Set('SPAN|STRONG|EM|B|I|A|CODE|MARK|DEL|SUB|SUP'.split('|'));
   const K_PE = 'parentElement';
   const K_CL = 'classList';
   const K_IC = 'isConnected';
 
-  const isEl = (n) => Boolean(n && (n.nodeType === 1 || (n.nodeType === undefined && typeof n.tagName === 'string')));
   const tagOf = (n) => String(n?.tagName || '').toUpperCase();
   const peOf = (n) => n?.[K_PE] || null;
   const clHas = (e, c) => Boolean(e?.[K_CL]?.contains?.(c));
@@ -43,34 +35,23 @@
     if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
   };
   const ST = (fn, ms) => setTimeout(fn, ms);
-  const CT = (id) => clearTimeout(id), AF = Array.from, isFin = Number.isFinite;
+  const CT = (id) => clearTimeout(id), isFin = Number.isFinite;
 
   const createStreamChoreographyController = ({
-    motionEngine,
     isDestroyed,
     isMotionStandardOrUltra,
-    isMotionUltra,
     isConvRunning,
-    isThoughtIsolatedNode,
-    isThoughtMutationRecord,
-    isManagedThoughtPanel,
     setAttrIfChanged,
     runGuardedMut,
     cloneCachedSvgElement,
     buildBrandMarkSvg,
-    applySingleHostIcon,
-    rippleCtl,
-    convAuraCtl,
     notifyMascot,
   }) => {
     let hydrateRaf = 0;
     let sparkQueue = [];
-    let iconQueue = [];
     let unfoldQueue = [];
     let queuedSet = new WeakSet();
     let unfoldRaf = 0;
-    let streamDirty = false;
-    let wfClickTimer = 0;
     let convEntryTimer = 0;
     let convEntryRaf = 0;
     let convEntrySeq = 0;
@@ -85,255 +66,21 @@
       lastTriggerOrigin: null,
       lastGroupPress: null,
     };
-    let lastHomeRect = null;
-    let liftoffBubbleUntil = 0;
     let suppressEntryMotionUntil = 0;
     let runInit = false;
     let wasRunning = false;
     let runStartAt = 0;
     let lastVialHighNotifyAt = -600000;
-    let fiberTimer = 0;
     let sbInit = false;
     let sbIndex = -1;
     let sbCid = '';
-    let sbRect = null;
-    let sbRow = null;
-    let sbRunning = false;
     const runningCidMap = new Map();
     const runningRowMap = new WeakMap();
     let runHoldTimer = 0;
 
     const seenHeaders = new WeakSet();
     const seenOverlays = new WeakSet();
-
-    let streamObs = null;
-    const streamRoots = new Set();
-    const paneRunState = new WeakMap();
-    let streamMutating = false;
-    let lastCodeAt = -1000;
-    let scannedNodes = new WeakSet();
-    let seenBlocks = new WeakSet();
-    const textLenMap = new WeakMap();
-
-    const fadeItems = [];
-    let hlBuckets = null;
-    let fadeRaf = 0;
-    let fadeTimer = 0;
-    let nextFadeDueAt = 0;
     const doneSparkCache = new WeakMap();
-
-    const expirableClasses = new Map();
-    let sweepTimer = 0;
-
-    const canStreamMotion = () => {
-      const d = docOf();
-      if (ga(d?.documentElement, 'data-ag-cs-motion') === 'off') return false;
-      return typeof isMotionStandardOrUltra === 'function' ? Boolean(isMotionStandardOrUltra()) : Boolean(isMotionUltra());
-    };
-
-    const getHlBuckets = () => {
-      const cssObj = typeof CSS !== 'undefined' ? CSS : G.CSS;
-      const HlCtor = typeof Highlight === 'function' ? Highlight : G.Highlight;
-      const d = docOf();
-      if (!cssObj?.highlights?.set || typeof HlCtor !== 'function' || typeof d?.createRange !== 'function') return null;
-      if (!hlBuckets) {
-        hlBuckets = HIGHLIGHT_NAMES.map((n) => {
-          const h = cssObj.highlights.get?.(n) || new HlCtor();
-          cssObj.highlights.set(n, h);
-          return h;
-        });
-      } else {
-        for (let i = 0; i < 5; i++) {
-          const n = HIGHLIGHT_NAMES[i];
-          const cur = cssObj.highlights.get?.(n);
-          if (cur && cur !== hlBuckets[i]) hlBuckets[i] = cur;
-          else if (!cur) cssObj.highlights.set(n, hlBuckets[i]);
-        }
-      }
-      return hlBuckets;
-    };
-
-    const dropBucketItem = (it) => {
-      if (hlBuckets && it.b >= 0 && it.b < 5) {
-        try {
-          hlBuckets[it.b].delete(it.r);
-        } catch {}
-      }
-      it.b = -1;
-    };
-
-    const clearFadeTimer = () => {
-      if (fadeTimer) {
-        CT(fadeTimer);
-        fadeTimer = 0;
-      }
-    };
-
-    const clearHighlightFade = () => {
-      clearFadeTimer();
-      cAF(fadeRaf);
-      fadeRaf = 0;
-      nextFadeDueAt = 0;
-      for (let i = 0; i < fadeItems.length; i++) dropBucketItem(fadeItems[i]);
-      fadeItems.length = 0;
-    };
-
-    const scheduleFadeStep = (now, useTimer) => {
-      if (isDestroyed() || fadeItems.length === 0) return;
-      if (docOf()?.hidden) {
-        clearHighlightFade();
-        return;
-      }
-      if (fadeRaf) return;
-      const delay = nextFadeDueAt > 0 ? nextFadeDueAt - now : 0;
-      if (useTimer && delay > 18 && typeof setTimeout === 'function') {
-        if (fadeTimer) return;
-        fadeTimer = ST(() => {
-          fadeTimer = 0;
-          if (isDestroyed() || !canStreamMotion() || fadeItems.length === 0 || docOf()?.hidden) {
-            clearHighlightFade();
-            return;
-          }
-          if (!fadeRaf) {
-            fadeRaf = rAF(stepHighlightFade);
-            if (!fadeRaf) clearHighlightFade();
-          }
-        }, Math.max(8, Math.round(delay - 6)));
-        return;
-      }
-      clearFadeTimer();
-      fadeRaf = rAF(stepHighlightFade);
-      if (!fadeRaf) clearHighlightFade();
-    };
-
-    function stepHighlightFade(ts) {
-      clearFadeTimer();
-      fadeRaf = 0;
-      if (isDestroyed() || !canStreamMotion() || fadeItems.length === 0 || docOf()?.hidden) {
-        clearHighlightFade();
-        return;
-      }
-      const now = typeof ts === 'number' && isFin(ts) ? ts : nowOf();
-      if (nextFadeDueAt > 0 && now < nextFadeDueAt - 1) {
-        scheduleFadeStep(now, true);
-        return;
-      }
-      const buckets = getHlBuckets();
-      if (!buckets) {
-        clearHighlightFade();
-        return;
-      }
-      let w = 0;
-      let earliestDue = Infinity;
-      for (let i = 0; i < fadeItems.length; i++) {
-        const it = fadeItems[i];
-        const tn = it.n;
-        const val = tn ? tn.data ?? tn.nodeValue ?? '' : '';
-        const age = Math.max(0, now - it.t);
-        if (!isConn(tn) || val.length < it.e || age >= STREAM_FADE_MS) {
-          dropBucketItem(it);
-          continue;
-        }
-        const nb = Math.min(4, (age / STREAM_FADE_STEP_MS) | 0);
-        if (it.b !== nb) {
-          dropBucketItem(it);
-          try {
-            buckets[nb].add(it.r);
-            it.b = nb;
-          } catch {
-            continue;
-          }
-        }
-        const due = it.t + (it.b + 1) * STREAM_FADE_STEP_MS;
-        if (due < earliestDue) earliestDue = due;
-        fadeItems[w++] = it;
-      }
-      fadeItems.length = w;
-      if (w > 0) {
-        nextFadeDueAt = isFin(earliestDue) ? earliestDue : 0;
-        scheduleFadeStep(now, false);
-      } else {
-        clearHighlightFade();
-      }
-    }
-
-    const enqueueFadeRange = (tn, sOff, eOff, now) => {
-      if (!tn || eOff <= sOff) return false;
-      const d = docOf();
-      if (!d || d.hidden) return false;
-      const buckets = getHlBuckets();
-      if (!buckets) return false;
-      const raw = tn.data ?? tn.nodeValue ?? '';
-      if (eOff > raw.length || !/\S/.test(raw.slice(sOff, eOff))) return false;
-
-      const prev = fadeItems.length > 0 ? fadeItems[fadeItems.length - 1] : null;
-      if (prev && prev.n === tn && prev.e === sOff && now - prev.t <= 64) {
-        try {
-          prev.r.setEnd(tn, eOff);
-          prev.e = eOff;
-          streamDirty = true;
-          return true;
-        } catch {}
-      }
-      if (fadeItems.length >= MAX_FADE_RANGES) {
-        const old = fadeItems.shift();
-        if (old) dropBucketItem(old);
-      }
-      try {
-        const r = d.createRange();
-        r.setStart(tn, sOff);
-        r.setEnd(tn, eOff);
-        buckets[0].add(r);
-        fadeItems.push({ n: tn, s: sOff, e: eOff, r, b: 0, t: now });
-        streamDirty = true;
-        const due = now + STREAM_FADE_STEP_MS;
-        const earlier = !nextFadeDueAt || due < nextFadeDueAt;
-        if (earlier) nextFadeDueAt = due;
-        if (earlier && fadeTimer) clearFadeTimer();
-        scheduleFadeStep(now, false);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    const snapTextLens = (node, limit = 24) => {
-      if (!node) return;
-      let c = 0;
-      const walk = (n) => {
-        if (!n || c >= limit) return;
-        if (n.nodeType === 3) {
-          textLenMap.set(n, (n.data ?? n.nodeValue ?? '').length);
-          c++;
-          return;
-        }
-        const ks = n.childNodes;
-        if (!ks) return;
-        for (let i = ks.length - 1; i >= 0 && c < limit; i--) walk(ks[i]);
-      };
-      walk(node);
-    };
-
-    const flushExpiredClasses = () => {
-      sweepTimer = 0;
-      if (expirableClasses.size === 0) return;
-      const now = Date.now();
-      let nextDue = Infinity;
-      runGuardedMut(() => {
-        for (const [el, map] of expirableClasses.entries()) {
-          for (const [cls, expAt] of map.entries()) {
-            if (now >= expAt - 2) {
-              clRm(el, cls);
-              map.delete(cls);
-            } else if (expAt < nextDue) nextDue = expAt;
-          }
-          if (map.size === 0) expirableClasses.delete(el);
-        }
-      });
-      if (!isDestroyed() && expirableClasses.size > 0 && isFin(nextDue)) {
-        sweepTimer = ST(flushExpiredClasses, Math.max(16, Math.ceil(nextDue - Date.now())));
-      }
-    };
 
     const scheduleTransient = (fn, ms) => {
       const id = ST(() => {
@@ -358,20 +105,11 @@
         cAF(convEntryRaf);
         convEntryRaf = 0;
       }
-      if (wfClickTimer) {
-        CT(wfClickTimer);
-        wfClickTimer = 0;
-      }
-      if (sweepTimer) {
-        CT(sweepTimer);
-        sweepTimer = 0;
-      }
       if (runHoldTimer) {
         CT(runHoldTimer);
         runHoldTimer = 0;
       }
       runningCidMap.clear();
-      expirableClasses.clear();
       for (const id of transientTimers) CT(id);
       transientTimers.clear();
     };
@@ -391,7 +129,6 @@
       cAF(unfoldRaf);
       unfoldRaf = 0;
       sparkQueue = [];
-      iconQueue = [];
       unfoldQueue = [];
       queuedSet = new WeakSet();
     };
@@ -433,18 +170,8 @@
           applySingleSpark(it.trig, it.brand, it.st);
           budget--;
         }
-        while (budget > 0 && iconQueue.length > 0) {
-          const it = iconQueue.pop();
-          if (!ga(it.btn, 'data-ag-cs-icon-injected')) applySingleHostIcon(it.btn, it.iconName, it.origSvg, it.size);
-          budget--;
-        }
       });
-      if (sparkQueue.length > 0 || iconQueue.length > 0) hydrateRaf = rAF(stepHydration);
-    };
-
-    const enqueueDeferredIcons = (items) => {
-      iconQueue = items;
-      if (!isDestroyed() && !hydrateRaf) hydrateRaf = rAF(stepHydration);
+      if (sparkQueue.length > 0) hydrateRaf = rAF(stepHydration);
     };
 
     const STREAM_THOUGHT_RE = /(?:\.\.\.|…)\s*$|正在思考|思考中/i;
@@ -643,8 +370,6 @@
       flushPendingUnfoldClicks(pendingClicks);
     };
 
-    const scheduleWorkedForClickSync = () => {};
-
     function findFormalConvViews() {
       const d = docOf(), out = [];
       for (const cv of qsa(d, '[data-testid="conversation-view"]')) {
@@ -663,37 +388,7 @@
       return actCv && views.includes(actCv) ? actCv : views[0];
     }
 
-    const sampleHomeComposerRect = () => {
-      const home = qs(docOf(), '.agy-home');
-      if (!home) return null;
-      const r = rectOf(qs(home, '[data-testid="agent-input-box"]') || qs(home, '.surface-composer-card'));
-      if (r && r.width > 0 && r.height > 0) {
-        lastHomeRect = { left: r.left, top: r.top, width: r.width, height: r.height };
-      }
-      return lastHomeRect;
-    };
-
-    const triggerHomeLiftoffRippleBurst = () => {
-      const home = qs(docOf(), '.agy-home');
-      if (!home) return;
-      const r = sampleHomeComposerRect();
-      if (isMotionUltra() && rippleCtl) rippleCtl.triggerLiftoffBurst(r);
-    };
-
-    const markLiftoffBubble = (conv) => {
-      const bubble = qs(conv, '[data-testid="user-message-bubble"]');
-      if (!bubble) return false;
-      streamDirty = true;
-      sa(bubble, 'data-ag-cs-liftoff-bubble', '1');
-      scheduleTransient(() => {
-        if (isConn(bubble)) ra(bubble, 'data-ag-cs-liftoff-bubble');
-      }, 500);
-      return true;
-    };
-
-    const triggerHeroALiftoff = () => {};
-
-    const triggerHeroBHomeReturn = () => {};
+    const sampleHomeComposerRect = () => null;
 
     const guardMut = (fn) => (typeof runGuardedMut === 'function' ? runGuardedMut(fn) : fn());
     const setAttrSafe = (el, k, v) =>
@@ -828,7 +523,6 @@
       pruneRunningCidMap(now);
       let selIdx = -1;
       let selRow = null;
-      let selRun = false;
       const states = [];
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
@@ -838,30 +532,11 @@
         if (selIdx < 0 && ga(r, 'data-selected') === 'true') {
           selIdx = i;
           selRow = r;
-          selRun = run;
         }
         states.push([r, run, unread, attn]);
       }
-      if (!selRow) return { e: false, i: -1, cid: '', r: null, rn: false, s: null, l: null, t: 0, st: states };
-      const curCid = getSidebarRowCid(selRow);
-      if (sbInit && curCid && curCid === sbCid) {
-        return { e: false, i: selIdx, cid: curCid, r: selRow, rn: selRun, s: sbRect, l: null, t: 0, st: states };
-      }
-      const list = closestOf(selRow, '[data-testid="conversation-list-sidebar"]');
-      const rr = rectOf(selRow);
-      const lr = list ? rectOf(list) : null;
-      const stTop = list ? list.scrollTop || 0 : 0;
-      const snap = rr
-        ? {
-            left: rr.left,
-            top: rr.top,
-            width: rr.width,
-            height: rr.height,
-            ry: lr ? rr.top - lr.top + stTop : rr.top,
-            rx: lr ? rr.left - lr.left : rr.left,
-          }
-        : null;
-      return { e: false, i: selIdx, cid: curCid, r: selRow, rn: selRun, s: snap, l: lr, t: stTop, st: states };
+      if (!selRow) return { e: false, i: -1, cid: '', r: null, st: states };
+      return { e: false, i: selIdx, cid: getSidebarRowCid(selRow), r: selRow, st: states };
     };
 
     const syncSidebarSelectionGlide = (snap) => {
@@ -884,9 +559,6 @@
         sbInit = false;
         sbIndex = -1;
         sbCid = '';
-        sbRect = null;
-        sbRow = null;
-        sbRunning = false;
         return;
       }
       if (snap.st) {
@@ -903,21 +575,14 @@
         sbInit = false;
         sbIndex = -1;
         sbCid = '';
-        sbRect = null;
-        sbRow = null;
-        sbRunning = false;
         return;
       }
-      const { i: selIdx, cid: curCid, r: selRow, rn: selRun, s: curSnap, l: listRect, t: scrollTop } = snap;
+      const { i: selIdx, cid: curCid, r: selRow } = snap;
       if (!selRow) return;
-      const targetRun = Boolean(selRun || ha(selRow, 'data-ag-cs-row-running'));
       if (!sbInit) {
         sbInit = true;
         sbIndex = selIdx;
         sbCid = curCid;
-        sbRect = curSnap;
-        sbRow = selRow;
-        sbRunning = targetRun;
         return;
       }
       const sessionChanged = curCid && sbCid ? curCid !== sbCid : selIdx !== sbIndex;
@@ -926,18 +591,6 @@
       }
       sbIndex = selIdx;
       sbCid = curCid;
-      if (curSnap) sbRect = curSnap;
-      sbRow = selRow;
-      sbRunning = targetRun;
-    };
-
-    const applyCaustic = (el) => {
-      if (!el || !isMotionUltra()) return;
-      streamDirty = true;
-      sa(el, 'data-ag-cs-caustic', '1');
-      scheduleTransient(() => {
-        if (isConn(el)) ra(el, 'data-ag-cs-caustic');
-      }, 920);
     };
 
     const measureVisibleChangedHeaders = () => {
@@ -970,37 +623,8 @@
         if (seenHeaders.has(hdr)) continue;
         seenHeaders.add(hdr);
         sawNew = true;
-        if (isMotionUltra()) applyCaustic(hdr);
       }
       if (sawNew) notifyMascot('files-changed');
-
-      const PANE_RUN_SEL = '[data-testid="input-cancel-button"],[data-testid="stop-button"],[data-testid="cancel-button"],[data-testid="agent-loading"],[data-testid="thinking-collapsible-trigger"][data-op-thought-state="streaming"]';
-      const views = findFormalConvViews();
-      let paneCausticHit = false;
-      if (views.length > 1) {
-        for (let i = 0; i < views.length; i++) {
-          const cv = views[i];
-          const runPane = Boolean(qs(cv, PANE_RUN_SEL));
-          const ps = paneRunState.get(cv);
-          if (!ps) {
-            paneRunState.set(cv, { wasRunning: runPane, startAt: runPane ? now : 0 });
-          } else if (runPane && !ps.wasRunning) {
-            ps.wasRunning = true;
-            ps.startAt = now;
-          } else if (!runPane && ps.wasRunning) {
-            ps.wasRunning = false;
-            const dur = ps.startAt > 0 ? now - ps.startAt : 0;
-            ps.startAt = 0;
-            if (dur >= 6000 && isMotionUltra()) {
-              const card = qs(cv, '[data-testid="agent-input-box"] .surface-composer-card');
-              if (card && !closestOf(card, '[data-testid="subagent-tab-conversation"]')) {
-                applyCaustic(card);
-                paneCausticHit = true;
-              }
-            }
-          }
-        }
-      }
 
       const runningNow = isConvRunning();
       if (!runInit) {
@@ -1014,22 +638,14 @@
         wasRunning = false;
         const elapsed = runStartAt > 0 ? now - runStartAt : 0;
         runStartAt = 0;
-        const auraPhase = convAuraCtl?.getInstance?.()?.phase || '';
         const errDom = qs(
           d,
           '[data-testid="conversation-view"] [data-testid="agent-error-banner"], [data-testid="conversation-view"] [data-testid="error-message"]'
         );
-        if (auraPhase === 'error-halted' || !!(errDom)) {
-          convAuraCtl?.triggerErrorHalted?.(now);
+        if (errDom) {
           notifyMascot('streamDone', { error: true, durationMs: elapsed });
         } else {
-          if (!paneCausticHit && elapsed >= 6000 && isMotionUltra()) {
-            for (const c of qsa(d, '[data-testid="agent-input-box"] .surface-composer-card')) {
-              if (!closestOf(c, '[data-testid="subagent-tab-conversation"]')) applyCaustic(c);
-            }
-          }
           if (elapsed >= 15000) {
-            convAuraCtl?.triggerLongTaskComplete?.(now);
             notifyMascot('aura-complete', { durationMs: elapsed });
           } else {
             notifyMascot('complete', { durationMs: elapsed });
@@ -1043,73 +659,11 @@
       }
     };
 
-    const triggerHeroDFiberPulse = (card, modelBtn, brand) => {
-      if (!card || !isMotionUltra()) return;
-      const camp = brand === 'antigravity' || brand === 'claude' || brand === 'openai' ? brand : 'gemini';
-      if (fiberTimer) {
-        CT(fiberTimer);
-        transientTimers.delete(fiberTimer);
-        fiberTimer = 0;
-      }
-      streamDirty = true;
-      sa(card, 'data-ag-cs-fiber-camp', camp);
-      fiberTimer = scheduleTransient(() => {
-        fiberTimer = 0;
-        if (isConn(card)) ra(card, 'data-ag-cs-fiber-camp');
-      }, 480);
-      const glyph = qs(modelBtn, '.ag-cs-model-glyph');
-      if (glyph && typeof motionEngine?.spring === 'function') {
-        try {
-          motionEngine.spring(
-            glyph,
-            [
-              { transform: 'scale(0.84) rotate(-8deg)' },
-              { transform: 'scale(1.12) rotate(3deg)' },
-              { transform: 'scale(1) rotate(0deg)' },
-            ],
-            { stiffness: 420, damping: 22, slot: 'fiber-focus' }
-          );
-        } catch {}
-      }
-    };
-
-    const triggerHeroESonar = (navTurn) => {
-      if (!navTurn || !isMotionUltra()) return;
-      const conv = closestOf(navTurn, '[data-testid="conversation-view"]') || findFormalConvView();
-      if (!conv) return;
-      let turns = qsa(conv, '[data-testid="user-input-step"]');
-      if (!turns.length) turns = qsa(conv, '[data-testid="conversation-turn"]');
-      if (!turns.length) turns = qsa(conv, '[data-testid="user-message-bubble"]');
-      if (!turns.length) return;
-
-      let idx = -1;
-      const rawAttr = ga(navTurn, 'data-turn-index') ?? ga(navTurn, 'data-index');
-      if (rawAttr != null && /^\d+$/.test(String(rawAttr).trim())) {
-        idx = parseInt(String(rawAttr).trim(), 10);
-      } else if (ga(navTurn, 'data-testid') === 'conversation-navigator-group') {
-        idx = 0;
-      } else {
-        const navRoot = closestOf(navTurn, '[data-testid="conversation-navigator"]') || peOf(navTurn);
-        if (navRoot) {
-          const sibs = AF(qsa(navRoot, '[data-testid="conversation-navigator-turn"]'));
-          const relIdx = sibs.indexOf(navTurn);
-          if (relIdx >= 0) idx = Math.min(turns.length - 1, Math.max(0, turns.length - sibs.length) + relIdx);
-        }
-      }
-      const target = idx >= 0 && idx < turns.length ? turns[idx] : null;
-      if (!target) return;
-      streamDirty = true;
-      sa(target, 'data-ag-cs-sonar', '1');
-      scheduleTransient(() => {
-        if (isConn(target)) ra(target, 'data-ag-cs-sonar');
-      }, 720);
-    };
-
     const syncHeroRouteChoreography = (measured) => {
       const d = docOf();
       const inHome = measured ? measured.inHome : Boolean(qs(d, '.agy-home'));
       const formalConv = measured ? measured.formalConv : !inHome ? findFormalConvView() : null;
-      const inFormalConv = !!(formalConv);
+      const inFormalConv = Boolean(formalConv);
 
       if (inHome) {
         const sheet = closestOf(qs(d, '.agy-home'), '.agy-sheet');
@@ -1124,382 +678,40 @@
         const vpP = peOf(vp);
         if (vpP && vpP !== cv) setAttrIfChanged(vpP, 'data-ag-cs-vp-wrap', '1');
       }
-      if (inHome && !measured?.homeComposerSampled) sampleHomeComposerRect();
 
       if (!heroState.routeInitialized) {
         heroState.routeInitialized = true;
-        heroState.wasInHome = inHome;
-        heroState.wasInFormalConv = inFormalConv;
-      } else {
-        if (!(suppressEntryMotionUntil > nowOf())) {
-          if (heroState.wasInHome && !inHome && inFormalConv) triggerHeroALiftoff(formalConv, measured?.convInputRect || null);
-          else if (heroState.wasInFormalConv && !heroState.wasInHome && inHome) triggerHeroBHomeReturn();
-        } else {
-          liftoffBubbleUntil = 0;
-        }
-        heroState.wasInHome = inHome;
-        heroState.wasInFormalConv = inFormalConv;
       }
+      heroState.wasInHome = inHome;
+      heroState.wasInFormalConv = inFormalConv;
 
-      if (liftoffBubbleUntil > 0 && formalConv) {
-        if (nowOf() <= liftoffBubbleUntil) {
-          if (markLiftoffBubble(formalConv)) liftoffBubbleUntil = 0;
-        } else liftoffBubbleUntil = 0;
-      }
       if (measured?.sidebarSnap) syncSidebarSelectionGlide(measured.sidebarSnap);
       if (!measured || measured.checkCaustics !== false) syncHeroCCaustics(measured?.visibleChangedHeaders);
     };
 
-    const isBlockCode = (el, stopAt) => {
-      if (!isEl(el)) return false;
-      const t = tagOf(el);
-      if (t === 'PRE' || clHas(el, 'code-block') || clHas(el, 'code-line')) return true;
-      if (t === 'CODE') {
-        let p = peOf(el);
-        while (p && p !== stopAt) {
-          if (tagOf(p) === 'PRE' || clHas(p, 'code-block')) return true;
-          p = peOf(p);
-        }
-      }
-      return false;
-    };
-
-    const insideCodeOrTable = (node, stopAt) => {
-      let cur = isEl(node) ? node : peOf(node);
-      while (cur && cur !== stopAt) {
-        if (TABLE_TAGS.has(tagOf(cur)) || isBlockCode(cur, stopAt)) return cur;
-        cur = peOf(cur);
-      }
-      return null;
-    };
-
-    const findRowAnc = (node, stopAt) => {
-      let cur = isEl(node) ? node : peOf(node);
-      while (cur && cur !== stopAt) {
-        if (tagOf(cur) === 'TR') return cur;
-        cur = peOf(cur);
-      }
-      return null;
-    };
-
-    const flushAllStreamArtifacts = (immediate = true) => {
-      streamDirty = false;
-      scannedNodes = new WeakSet();
-      seenBlocks = new WeakSet();
-      const force = immediate || !canStreamMotion() || isDestroyed();
-      if (force) {
-        clearHighlightFade();
-        if (sweepTimer) {
-          CT(sweepTimer);
-          sweepTimer = 0;
-        }
-      }
+    const flushAllStreamArtifacts = () => {
       runGuardedMut(() => {
         const d = docOf();
-        if (force) {
-          for (const [el, map] of expirableClasses.entries()) {
-            for (const cls of map.keys()) clRm(el, cls);
-          }
-          expirableClasses.clear();
-          if (d) {
-            for (const cls of ['ag-cs-stream-chunk', 'ag-cs-thought-chunk', 'ag-cs-code-scan']) {
-              for (const el of qsa(d, '.' + cls)) clRm(el, cls);
-            }
-          }
-        }
         if (!d) return;
-        for (const el of qsa(d, '[data-ag-cs-thought-streaming]')) ra(el, 'data-ag-cs-thought-streaming');
-        if (!isMotionUltra()) {
-          for (const el of qsa(d, '.ag-cs-liftoff-veil')) el.remove();
-          for (const attr of [
-            'data-ag-cs-liftoff-bubble',
-            'data-ag-cs-caustic',
-            'data-ag-cs-fiber-camp',
-            'data-ag-cs-stage-glide',
-            'data-ag-cs-glide-item',
-            'data-ag-cs-sonar',
-          ]) {
-            for (const el of qsa(d, `[${attr}]`)) ra(el, attr);
-          }
+        for (const cls of ['ag-cs-stream-chunk', 'ag-cs-thought-chunk', 'ag-cs-code-scan']) {
+          for (const el of qsa(d, '.' + cls)) clRm(el, cls);
         }
-        if (!isMotionStandardOrUltra()) {
-          for (const el of qsa(d, '.ag-cs-sidebar-glide-pill')) el.remove();
+        for (const el of qsa(d, '.ag-cs-liftoff-veil,.ag-cs-sidebar-glide-pill')) el.remove();
+        for (const attr of [
+          'data-ag-cs-thought-streaming',
+          'data-ag-cs-liftoff-bubble',
+          'data-ag-cs-caustic',
+          'data-ag-cs-fiber-camp',
+          'data-ag-cs-stage-glide',
+          'data-ag-cs-glide-item',
+          'data-ag-cs-sonar',
+        ]) {
+          for (const el of qsa(d, `[${attr}]`)) ra(el, attr);
         }
       });
     };
 
-    const PROSE_SEL = '[data-testid="planner-response-text"],[data-testid="agent-response"] [data-markdown-root]';
-
-    const findStreamingThoughtBody = (node) => {
-      const body = docOf()?.body;
-      let cur = isEl(node) ? node : peOf(node);
-      while (cur && cur !== body) {
-        if (ga(cur, 'data-ag-cs-thought-streaming') === '1') return cur;
-        const tid = ga(cur, 'data-testid');
-        if (
-          tid === 'planner-response-text' ||
-          tid === 'agent-response' ||
-          tid === 'background-task-command' ||
-          tid === 'tool-group-collapsible' ||
-          tid === 'conversation-view' ||
-          tid === 'autoscroll-viewport'
-        ) {
-          return null;
-        }
-        const prev = cur.previousElementSibling;
-        if (prev && ga(prev, 'data-testid') === 'thinking-collapsible-trigger' && ga(prev, 'aria-expanded') === 'true') return cur;
-        cur = peOf(cur);
-      }
-      return null;
-    };
-
-    const markStreamClass = (el, cls, dur = 300) => {
-      if (!el?.[K_CL] || clHas(el, cls)) return false;
-      streamDirty = true;
-      runGuardedMut(() => el[K_CL].add(cls));
-      let map = expirableClasses.get(el);
-      if (!map) {
-        map = new Map();
-        expirableClasses.set(el, map);
-      }
-      map.set(cls, Date.now() + dur);
-      if (!sweepTimer) sweepTimer = ST(flushExpiredClasses, dur);
-      return true;
-    };
-
-    const fadeLeafTexts = (node, now, max = 4) => {
-      if (!node || isThoughtIsolatedNode(node)) return;
-      let c = 0;
-      const walk = (cur) => {
-        if (!cur || c >= max || isThoughtIsolatedNode(cur)) return;
-        if (cur.nodeType === 3) {
-          const s = cur.data ?? cur.nodeValue ?? '';
-          textLenMap.set(cur, s.length);
-          if (s.length > 0) {
-            enqueueFadeRange(cur, 0, s.length, now);
-            c++;
-          }
-          return;
-        }
-        if (!isEl(cur) || !cur.childNodes) return;
-        for (let i = 0; i < cur.childNodes.length && c < max; i++) walk(cur.childNodes[i]);
-      };
-      walk(node);
-    };
-
-    const onStreamMutations = (mutations) => {
-      if (isDestroyed() || streamMutating || !canStreamMotion()) return;
-      const now = nowOf();
-      let newBlocks = 0;
-
-      for (const m of mutations) {
-        if (!m || isThoughtMutationRecord(m)) continue;
-        const target = m.target;
-        if (!target || isThoughtIsolatedNode(target)) continue;
-        const baseEl = isEl(target) ? target : peOf(target);
-        if (
-          !baseEl ||
-          closestOf(
-            baseEl,
-            '.ag-prism-thought-overlay, .ag-cs-smooth-caret, .ag-cs-crab, .ag-cs-conv-aura-host, [data-testid="agent-input-box"], script, style'
-          )
-        ) {
-          continue;
-        }
-
-        if (m.type === 'characterData') {
-          if (target.nodeType !== 3) continue;
-          const nLen = (target.data ?? target.nodeValue ?? '').length;
-          const pLen = textLenMap.get(target);
-          textLenMap.set(target, nLen);
-          if (pLen !== undefined ? nLen <= pLen : nLen <= 0 || nLen > 28) continue;
-          const tb = findStreamingThoughtBody(baseEl);
-          if (tb) {
-            if (isManagedThoughtPanel(tb)) continue;
-          } else if (!closestOf(baseEl, PROSE_SEL)) continue;
-          if (pLen !== undefined) enqueueFadeRange(target, pLen, nLen, now);
-          else enqueueFadeRange(target, 0, nLen, now);
-          continue;
-        }
-
-        if (m.type !== 'childList' || !m.addedNodes?.length) continue;
-
-        const inAnimBlock = Boolean(closestOf(baseEl, '.ag-cs-stream-chunk, .ag-cs-thought-chunk'));
-        const thoughtBody = findStreamingThoughtBody(target);
-        if (thoughtBody) {
-          if (isManagedThoughtPanel(thoughtBody)) continue;
-          for (const added of m.addedNodes) {
-            if (isThoughtIsolatedNode(added)) continue;
-            if (added.nodeType === 3) {
-              fadeLeafTexts(added, now, 1);
-            } else if (isEl(added)) {
-              if (inAnimBlock || INLINE_TAGS.has(tagOf(added))) fadeLeafTexts(added, now, 4);
-              else if (!seenBlocks.has(added) && newBlocks < 4) {
-                seenBlocks.add(added);
-                newBlocks++;
-                snapTextLens(added, 12);
-                markStreamClass(added, 'ag-cs-thought-chunk', 290);
-              }
-            }
-          };
-          continue;
-        }
-
-        const proseRoot = closestOf(baseEl, PROSE_SEL);
-        if (!proseRoot) continue;
-
-        const codeCtx = insideCodeOrTable(target, proseRoot);
-        if (codeCtx) {
-          if (TABLE_TAGS.has(tagOf(codeCtx))) {
-            for (const added of m.addedNodes) {
-              if (added.nodeType === 3) {
-                fadeLeafTexts(added, now, 1);
-                continue;
-              }
-              if (!isEl(added)) continue;
-              const tr = tagOf(added) === 'TR' ? added : findRowAnc(added, proseRoot) || findRowAnc(codeCtx, proseRoot);
-              if (tr && !scannedNodes.has(tr) && now - lastCodeAt >= STREAM_BATCH_MS) {
-                scannedNodes.add(tr);
-                lastCodeAt = now;
-                snapTextLens(tr, 12);
-                markStreamClass(tr, 'ag-cs-code-scan', 240);
-              } else fadeLeafTexts(added, now, 3);
-            }
-            continue;
-          }
-
-          for (const added of m.addedNodes) {
-            if (added.nodeType === 3) {
-              fadeLeafTexts(added, now, 1);
-              continue;
-            }
-            if (!isEl(added)) continue;
-            if (tagOf(added) === 'PRE' || clHas(added, 'code-block')) {
-              if (!scannedNodes.has(added)) {
-                scannedNodes.add(added);
-                lastCodeAt = now;
-                snapTextLens(added, 16);
-                markStreamClass(added, 'ag-cs-code-scan', 240);
-              }
-              continue;
-            }
-            const lineEl = clHas(added, 'code-line') ? added : closestOf(added, '.code-line') || added;
-            if (
-              lineEl &&
-              lineEl !== proseRoot &&
-              tagOf(lineEl) !== 'PRE' &&
-              !clHas(lineEl, 'code-block') &&
-              !scannedNodes.has(lineEl) &&
-              now - lastCodeAt >= STREAM_BATCH_MS
-            ) {
-              scannedNodes.add(lineEl);
-              lastCodeAt = now;
-              snapTextLens(lineEl, 8);
-              markStreamClass(lineEl, 'ag-cs-code-scan', 240);
-            } else fadeLeafTexts(added, now, 3);
-          }
-          continue;
-        }
-
-        for (const added of m.addedNodes) {
-          if (added.nodeType === 3) {
-            fadeLeafTexts(added, now, 1);
-            continue;
-          }
-          if (!isEl(added)) continue;
-          const tag = tagOf(added);
-          const isCodeOrTbl =
-            tag === 'PRE' ||
-            tag === 'TABLE' ||
-            clHas(added, 'code-block') ||
-            clHas(added, 'md-table-host') ||
-            clHas(added, 'md-table-frame') ||
-            Boolean(qs(added, 'pre, table, .code-block, .md-table-frame'));
-          if (isCodeOrTbl) {
-            if (!scannedNodes.has(added) && now - lastCodeAt >= STREAM_BATCH_MS) {
-              scannedNodes.add(added);
-              lastCodeAt = now;
-              snapTextLens(added, 16);
-              markStreamClass(added, 'ag-cs-code-scan', 240);
-            }
-          } else if (inAnimBlock || (INLINE_TAGS.has(tag) && baseEl !== proseRoot)) {
-            fadeLeafTexts(added, now, 4);
-          } else if (!seenBlocks.has(added) && newBlocks < 4) {
-            seenBlocks.add(added);
-            newBlocks++;
-            snapTextLens(added, 12);
-            markStreamClass(added, 'ag-cs-stream-chunk', 310);
-          } else {
-            fadeLeafTexts(added, now, 4);
-          }
-        }
-      }
-    };
-
-    const syncDualStreamEngine = () => {
-      if (streamObs) {
-        try { streamObs.disconnect(); } catch {}
-        streamRoots.clear();
-      }
-      if (streamDirty) flushAllStreamArtifacts(true);
-      return;
-      const active = canStreamMotion() && isConvRunning();
-      const views = active ? findFormalConvViews() : [];
-      if (!active || views.length === 0) {
-        if (streamObs) {
-          try {
-            streamObs.disconnect();
-          } catch {}
-          streamRoots.clear();
-        }
-        flushAllStreamArtifacts(!canStreamMotion());
-        return;
-      }
-
-      const trigByView = [];
-      for (let v = 0; v < views.length; v++) {
-        const conv = views[v];
-        const triggers = qsa(conv, '[data-testid="thinking-collapsible-trigger"]');
-        trigByView.push([conv, triggers]);
-        for (let i = 0; i < triggers.length; i++) {
-          const trig = triggers[i];
-          const bodyDiv = trig.nextElementSibling;
-          if (!bodyDiv || tagOf(bodyDiv) !== 'DIV') continue;
-          const streaming =
-            ga(trig, 'aria-expanded') === 'true' &&
-            isStreamingThoughtTrigger(trig, i === triggers.length - 1);
-          if (streaming) setAttrIfChanged(bodyDiv, 'data-ag-cs-thought-streaming', '1');
-          else if (ha(bodyDiv, 'data-ag-cs-thought-streaming')) ra(bodyDiv, 'data-ag-cs-thought-streaming');
-        }
-      }
-
-      if (!streamObs && typeof MutationObserver === 'function') streamObs = new MutationObserver(onStreamMutations);
-      if (streamObs) {
-        let changed = streamRoots.size !== views.length;
-        if (!changed) {
-          for (let v = 0; v < views.length; v++) {
-            if (!streamRoots.has(views[v])) { changed = true; break; }
-          }
-        }
-        if (changed) {
-          try {
-            streamObs.disconnect();
-            streamRoots.clear();
-            for (let v = 0; v < trigByView.length; v++) {
-              const [conv, triggers] = trigByView[v];
-              const resps = qsa(conv, PROSE_SEL);
-              if (resps.length > 0) snapTextLens(resps[resps.length - 1], 24);
-              if (triggers.length > 0) {
-                const lb = triggers[triggers.length - 1]?.nextElementSibling;
-                if (lb && !isManagedThoughtPanel(lb)) snapTextLens(lb, 16);
-              }
-              streamObs.observe(conv, { childList: true, characterData: true, subtree: true });
-              streamRoots.add(conv);
-            }
-          } catch {}
-        }
-      }
-    };
+    const syncDualStreamEngine = () => {};
 
     const isFreshTriggerOrigin = (trig) => {
       if (!trig || !isFin(trig.at)) return false;
@@ -1594,14 +806,17 @@
     };
 
     const disconnectStreamObserver = () => {
-      if (streamObs) {
-        try {
-          streamObs.disconnect();
-        } catch {}
-        streamObs = null;
-        streamRoots.clear();
-      }
-      flushAllStreamArtifacts(true);
+      flushAllStreamArtifacts();
+    };
+
+    const destroy = () => {
+      cancelDeferredHydration();
+      clearTransientTimers();
+      clearWorkedForAutoUnfoldAttrs();
+      flushAllStreamArtifacts();
+      sbInit = false;
+      sbIndex = -1;
+      sbCid = '';
     };
 
     return {
@@ -1609,17 +824,12 @@
       scheduleTransient,
       clearTransientTimers,
       cancelDeferredHydration,
-      enqueueDeferredIcons,
       syncThinkingSparks,
       clearWorkedForAutoUnfoldAttrs,
       syncWorkedForAutoUnfold,
-      scheduleWorkedForClickSync,
       findFormalConvView,
       findFormalConvViews,
       sampleHomeComposerRect,
-      triggerHomeLiftoffRippleBurst,
-      triggerHeroDFiberPulse,
-      triggerHeroESonar,
       isSidebarRowRunning,
       lockSidebarRowRunningOnPointerDown,
       stampSidebarRowRunningImmediate,
@@ -1630,7 +840,6 @@
       syncHeroCCaustics,
       syncHeroRouteChoreography,
       flushAllStreamArtifacts,
-      onStreamMutations,
       syncDualStreamEngine,
       disconnectStreamObserver,
       measureNewLensOverlays,
@@ -1638,24 +847,17 @@
       scheduleDeferredConvEntry,
       suppressEntryMotion(ms) {
         suppressEntryMotionUntil = Math.max(suppressEntryMotionUntil, nowOf() + Math.max(120, Number(ms) || 900));
-        liftoffBubbleUntil = 0;
         const d = docOf();
         if (d) for (const n of qsa(d, '.ag-cs-liftoff-veil,.ag-cs-sidebar-glide-pill')) n.remove();
       },
       isEntryMotionSuppressed: () => suppressEntryMotionUntil > nowOf(),
-      isStreamMutating: () => streamMutating,
-      hasStreamObserver: () => !!(streamObs && streamRoots.size > 0),
-      stepHighlightFade,
-      clearHighlightFade,
-      getHighlightFadeState: () => ({
-        activeCount: fadeItems.length,
-        rafActive: !!(fadeRaf || fadeTimer),
-        buckets: hlBuckets ? hlBuckets.map((h) => h.size ?? 0) : [],
-      }),
+      isStreamMutating: () => false,
+      hasStreamObserver: () => false,
+      destroy,
     };
   };
 
-  const api = { STREAM_BATCH_MS, STREAM_FADE_MS, SIDEBAR_RUN_HOLD_MS, HIGHLIGHT_NAMES, createStreamChoreographyController };
+  const api = { SIDEBAR_RUN_HOLD_MS, createStreamChoreographyController };
   if (typeof module === 'object' && module.exports) module.exports = api;
   G.__agPrismStreamChoreography = api;
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);

@@ -1,0 +1,440 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+const i18nCore = require('../i18n-core.js');
+const i18nLocales = require('../i18n-locales.js');
+const settingsPanel = require('../settings-panel.js');
+const usageCore = require('../usage-core.js');
+const pulseBridge = require('../pulse-vial-bridge.js');
+const contextMenuBtw = require('../context-menu-btw.js');
+const streamChoreo = require('../stream-choreography.js');
+const modelGlyphCrystal = require('../model-glyph-crystal.js');
+
+function createMiniDom() {
+  const attrs = (el) => el._attrs;
+  class MiniElement {
+    constructor(tagName) {
+      this.tagName = String(tagName || 'div').toUpperCase();
+      this._attrs = new Map();
+      this.children = [];
+      this.parentNode = null;
+      this.parentElement = null;
+      this.style = {
+        _props: new Map(),
+        setProperty: (k, v) => this.style._props.set(k, String(v)),
+        removeProperty: (k) => this.style._props.delete(k),
+      };
+      this.listeners = new Map();
+      this.hidden = false;
+      this.tabIndex = 0;
+      this.isConnected = false;
+      this._text = '';
+      this._innerHTML = '';
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => {
+          for (const c of cls) if (c) this.classList._set.add(c);
+          this._attrs.set('class', Array.from(this.classList._set).join(' '));
+        },
+        remove: (...cls) => {
+          for (const c of cls) this.classList._set.delete(c);
+          this._attrs.set('class', Array.from(this.classList._set).join(' '));
+        },
+        contains: (c) => this.classList._set.has(c),
+      };
+    }
+    get id() {
+      return this._attrs.get('id') || '';
+    }
+    set id(v) {
+      this._attrs.set('id', String(v));
+    }
+    get className() {
+      return this._attrs.get('class') || '';
+    }
+    set className(v) {
+      this.classList._set = new Set(String(v || '').split(/\s+/).filter(Boolean));
+      this._attrs.set('class', String(v || ''));
+    }
+    get textContent() {
+      if (this._text) return this._text;
+      return this.children.map((c) => c.textContent).join('');
+    }
+    set textContent(v) {
+      this._text = String(v ?? '');
+      this.children = [];
+    }
+    get innerHTML() {
+      return this._innerHTML;
+    }
+    set innerHTML(v) {
+      this._innerHTML = String(v ?? '');
+    }
+    setAttribute(k, v) {
+      const key = String(k);
+      if (key === 'class') this.className = v;
+      else attrs(this).set(key, String(v));
+    }
+    getAttribute(k) {
+      return attrs(this).has(String(k)) ? attrs(this).get(String(k)) : null;
+    }
+    hasAttribute(k) {
+      return attrs(this).has(String(k));
+    }
+    removeAttribute(k) {
+      attrs(this).delete(String(k));
+    }
+    appendChild(child) {
+      if (!child) return child;
+      child.parentNode = this;
+      child.parentElement = this;
+      child.isConnected = this.isConnected;
+      const markConn = (n, conn) => {
+        n.isConnected = conn;
+        for (const ch of n.children || []) markConn(ch, conn);
+      };
+      markConn(child, this.isConnected);
+      this.children.push(child);
+      return child;
+    }
+    remove() {
+      if (this.parentNode && Array.isArray(this.parentNode.children)) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+      }
+      this.parentNode = null;
+      this.parentElement = null;
+      this.isConnected = false;
+    }
+    contains(node) {
+      if (node === this) return true;
+      return this.children.some((c) => c.contains?.(node));
+    }
+    addEventListener(ev, fn) {
+      if (!this.listeners.has(ev)) this.listeners.set(ev, new Set());
+      this.listeners.get(ev).add(fn);
+    }
+    removeEventListener(ev, fn) {
+      this.listeners.get(ev)?.delete(fn);
+    }
+    dispatchEvent(ev) {
+      for (const fn of this.listeners.get(ev?.type) || []) fn(ev);
+      return true;
+    }
+    _matchesSingle(sel) {
+      const s = sel.trim();
+      if (!s) return false;
+      if (s.startsWith('#')) return this.id === s.slice(1);
+      if (s.startsWith('.')) return this.classList.contains(s.slice(1));
+      const attrMatch = /^([a-z0-9_-]*)\[([^\]=]+)(?:="([^"]*)")?\]$/i.exec(s);
+      if (attrMatch) {
+        const [, tag, attrName, attrVal] = attrMatch;
+        if (tag && this.tagName !== tag.toUpperCase()) return false;
+        if (!this.hasAttribute(attrName)) return false;
+        return attrVal === undefined ? true : this.getAttribute(attrName) === attrVal;
+      }
+      if (s.includes('.')) {
+        const [tag, ...classes] = s.split('.');
+        if (tag && this.tagName !== tag.toUpperCase()) return false;
+        return classes.every((c) => this.classList.contains(c));
+      }
+      return this.tagName === s.toUpperCase();
+    }
+    matches(selector) {
+      return String(selector)
+        .split(',')
+        .some((part) => {
+          const tokens = part.trim().split(/\s+/);
+          return this._matchesSingle(tokens[tokens.length - 1]);
+        });
+    }
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches?.(selector)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const parts = String(selector).split(',').map((p) => p.trim()).filter(Boolean);
+      const walk = (node) => {
+        for (const ch of node.children || []) {
+          for (const part of parts) {
+            const chain = part.split(/\s+/);
+            if (chain.length === 1 && ch._matchesSingle(chain[0])) {
+              out.push(ch);
+              break;
+            }
+            if (chain.length === 2 && ch._matchesSingle(chain[1]) && ch.parentElement?.closest?.(chain[0])) {
+              out.push(ch);
+              break;
+            }
+          }
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    }
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 248, height: 220 };
+    }
+  }
+
+  const rootEl = new MiniElement('html');
+  rootEl.isConnected = true;
+  const headEl = new MiniElement('head');
+  const bodyEl = new MiniElement('body');
+  rootEl.appendChild(headEl);
+  rootEl.appendChild(bodyEl);
+  const doc = {
+    documentElement: rootEl,
+    head: headEl,
+    body: bodyEl,
+    createElement: (tag) => new MiniElement(tag),
+    createElementNS: (_ns, tag) => new MiniElement(tag),
+    getElementById: (id) => rootEl.querySelector(`#${id}`),
+    querySelector: (s) => rootEl.querySelector(s),
+    querySelectorAll: (s) => rootEl.querySelectorAll(s),
+    addEventListener: (ev, fn) => rootEl.addEventListener(ev, fn),
+    removeEventListener: (ev, fn) => rootEl.removeEventListener(ev, fn),
+  };
+  return { doc, rootEl, bodyEl, headEl };
+}
+
+test('i18n-core.js exports SUPPORTED_LANG_IDS and normalizes locale variants cleanly', () => {
+  assert.deepEqual(i18nCore.SUPPORTED_LANG_IDS, ['auto', 'en', 'ru']);
+  assert.equal(i18nCore.normalizeLanguage('ru-RU'), 'ru');
+  assert.equal(i18nCore.normalizeLanguage('en-US'), 'en');
+  assert.equal(i18nCore.normalizeLanguage('fr'), 'en');
+  assert.equal(i18nCore.normalizeLanguage('auto'), 'en');
+  assert.equal(i18nCore.normalizeLanguage('auto', 'ru'), 'ru');
+  assert.equal(i18nCore.normalizeLanguage(null, 'ru'), 'ru');
+});
+
+test('i18n-locales.js has exact en/ru key parity, zero empty strings, and zero \\u04xx escapes', () => {
+  assert.deepEqual(i18nLocales.SUPPORTED_LANGS, ['en', 'ru']);
+
+  const enKeys = Object.keys(i18nLocales.UI_STRINGS.en).sort();
+  const ruKeys = Object.keys(i18nLocales.UI_STRINGS.ru).sort();
+  assert.deepEqual(enKeys, ruKeys);
+  assert.ok(enKeys.length > 50);
+
+  for (const k of enKeys) {
+    const enVal = i18nLocales.UI_STRINGS.en[k];
+    const ruVal = i18nLocales.UI_STRINGS.ru[k];
+    assert.equal(typeof enVal, 'string');
+    assert.equal(typeof ruVal, 'string');
+    assert.ok(enVal.trim().length > 0, `Empty en string for key ${k}`);
+    assert.ok(ruVal.trim().length > 0, `Empty ru string for key ${k}`);
+  }
+
+  const localeSrc = fs.readFileSync(path.join(ROOT_DIR, 'i18n-locales.js'), 'utf8');
+  assert.equal(/\\u04[0-9a-fA-F]{2}/.test(localeSrc), false, 'i18n-locales.js must not contain \\u04xx escapes');
+
+  const enResolved = i18nLocales.resolveUiStrings('en');
+  const ruResolved = i18nLocales.resolveUiStrings('ru');
+  assert.equal(enResolved.subTabAppearance, 'Appearance');
+  assert.equal(ruResolved.subTabAppearance, 'Оформление');
+  assert.equal(enResolved.showMoreN(3), 'Show 3 more');
+  assert.equal(ruResolved.showMoreN(3), 'Показать ещё 3');
+  assert.equal(typeof ruResolved.swarmSplitSub(70, 30), 'string');
+});
+
+test('settings-panel.js exports schema/helpers, round-trips export/import, and has zero \\u04xx escapes', () => {
+  for (const key of [
+    'SETTINGS_SEC_ID',
+    'PRISM_SETTINGS_SCHEMA',
+    'parseMascotSpec',
+    'encodeMascotSpec',
+    'getDefaultSettingsPatch',
+    'buildSanitizedConfigExport',
+    'validateImportedConfigJson',
+    'mountOrSyncSettingsSection',
+  ]) {
+    assert.ok(settingsPanel[key] !== undefined, `Missing settings-panel export: ${key}`);
+  }
+
+  const settingsSrc = fs.readFileSync(path.join(ROOT_DIR, 'settings-panel.js'), 'utf8');
+  assert.equal(/\\u04[0-9a-fA-F]{2}/.test(settingsSrc), false, 'settings-panel.js must not contain \\u04xx escapes');
+
+  const defaults = settingsPanel.getDefaultSettingsPatch();
+  assert.equal(Object.keys(defaults).length, Object.keys(settingsPanel.PRISM_SETTINGS_SCHEMA).length);
+  assert.equal(defaults.palette, 'host');
+  assert.equal(defaults.language, 'auto');
+
+  const exported = settingsPanel.buildSanitizedConfigExport(
+    {
+      palette: 'obsidian',
+      lightPreset: 'alabaster',
+      mascot: 'r:c1,k1,w1',
+      language: 'ru',
+      composerRestyle: false,
+    },
+    null,
+    '1.0.8-beta.2'
+  );
+  assert.equal(exported.schema, 'obsidian-prism-config-v1');
+  const roundTrip = settingsPanel.validateImportedConfigJson(JSON.stringify(exported));
+  assert.equal(roundTrip.ok, true);
+  assert.equal(roundTrip.settings.palette, 'obsidian');
+  assert.equal(roundTrip.settings.lightPreset, 'alabaster');
+  assert.equal(roundTrip.settings.mascot, 'r:c1,k1,w1');
+  assert.equal(roundTrip.settings.language, 'ru');
+  assert.equal(roundTrip.settings.composerRestyle, false);
+
+  // Reject invalid JSON, non-object JSON, oversized payload, and empty/unrecognized keys
+  assert.deepEqual(settingsPanel.validateImportedConfigJson('{bad json'), { ok: false, error: 'invalid-json' });
+  assert.deepEqual(settingsPanel.validateImportedConfigJson('[1,2,3]'), { ok: false, error: 'invalid-root' });
+  assert.deepEqual(settingsPanel.validateImportedConfigJson('x'.repeat(131073)), { ok: false, error: 'payload-too-large' });
+  assert.deepEqual(settingsPanel.validateImportedConfigJson('{"unknownKey":1,"apiKey":"secret"}'), {
+    ok: false,
+    error: 'no-valid-keys',
+  });
+
+  // Safe no-op without document, and clean mount inside minimal DOM
+  assert.doesNotThrow(() => settingsPanel.mountOrSyncSettingsSection({ getLang: () => 'en', uiText: () => ({}) }));
+
+  const prevDoc = globalThis.document;
+  const prevStorage = globalThis.localStorage;
+  try {
+    const { doc, bodyEl } = createMiniDom();
+    const dlg = doc.createElement('div');
+    dlg.setAttribute('role', 'dialog');
+    const panel = doc.createElement('div');
+    panel.className = 'p-6';
+    const h2 = doc.createElement('h2');
+    h2.textContent = 'Appearance';
+    const hostGroup = doc.createElement('div');
+    hostGroup.className = 'space-y-2';
+    panel.appendChild(h2);
+    panel.appendChild(hostGroup);
+    dlg.appendChild(panel);
+    bodyEl.appendChild(dlg);
+
+    const storeMap = new Map();
+    globalThis.document = doc;
+    globalThis.localStorage = {
+      getItem: (k) => storeMap.get(k) ?? null,
+      setItem: (k, v) => storeMap.set(k, String(v)),
+      removeItem: (k) => storeMap.delete(k),
+    };
+
+    const cfg = { ...defaults, language: 'ru' };
+    settingsPanel.mountOrSyncSettingsSection({
+      version: '1.0.8-beta.2',
+      getLang: () => 'ru',
+      uiText: (l) => i18nLocales.resolveUiStrings(l),
+      i18nCore,
+      getConfig: () => cfg,
+      saveSetting: (k, v) => { cfg[k] = v; },
+      saveSettingsBatch: (p) => Object.assign(cfg, p),
+      lazyFold: false,
+    });
+    const mounted = doc.getElementById(settingsPanel.SETTINGS_SEC_ID);
+    assert.ok(mounted, 'Settings section should mount in minimal DOM');
+    assert.equal(mounted.getAttribute('data-ag-cs-lang'), 'ru');
+    assert.ok(mounted.querySelectorAll('button[data-ag-cs-key]').length >= 20);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});
+
+test('usage-core.js, pulse-vial-bridge.js, context-menu-btw.js, stream-choreography.js, and model-glyph-crystal.js load and operate cleanly', () => {
+  // usage-core.js
+  assert.equal(usageCore.resolveLang('en-US'), 'en');
+  assert.equal(usageCore.fmtK(1500), '1.5K');
+  assert.equal(usageCore.fmtPct(42.5, 1), '42.5%');
+  const rollup = usageCore.aggregateUsageRollup([], { days: 7 });
+  assert.equal(typeof rollup, 'object');
+
+  // pulse-vial-bridge.js
+  assert.equal(pulseBridge.detectCamp('Claude Sonnet 4.6'), 'claude');
+  assert.equal(pulseBridge.detectCamp('Gemini 2.5 Pro'), 'gemini');
+  const ratios = pulseBridge.computeLayerRatios(0.5, 512000, 40);
+  assert.equal(Array.isArray(ratios), true);
+  assert.equal(ratios.length, 3);
+  assert.ok(ratios.every((n) => Number.isFinite(n) && n >= 0));
+
+  // context-menu-btw.js (EN + RU)
+  const { doc } = createMiniDom();
+  const winListeners = new Map();
+  const winMock = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener: (ev, fn) => winListeners.set(ev, fn),
+    removeEventListener: (ev) => winListeners.delete(ev),
+    dispatchEvent: () => true,
+    getSelection: () => ({ isCollapsed: true, toString: () => '' }),
+    setTimeout,
+    clearTimeout,
+  };
+  const btwCtrl = contextMenuBtw.createContextMenuController({
+    doc,
+    win: winMock,
+    enabled: true,
+    lang: 'en',
+  });
+  try {
+    const enMenu = btwCtrl.openAt(120, 120, { lang: 'en', selectedText: 'hello world' });
+    assert.ok(enMenu);
+    assert.equal(enMenu.getAttribute('data-ag-cs-ctx-lang'), 'en');
+    assert.ok(enMenu.textContent.includes('Ask /btw on selection'));
+    assert.ok(enMenu.textContent.includes('Compact context'));
+
+    const ruMenu = btwCtrl.openAt(120, 120, { lang: 'ru', selectedText: 'привет' });
+    assert.ok(ruMenu);
+    assert.equal(ruMenu.getAttribute('data-ag-cs-ctx-lang'), 'ru');
+    assert.ok(ruMenu.textContent.includes('Спросить /btw о выделенном'));
+    assert.ok(ruMenu.textContent.includes('Сжать контекст'));
+  } finally {
+    btwCtrl.destroy();
+  }
+  assert.equal(btwCtrl.getState().destroyed, true);
+
+  // stream-choreography.js
+  const choreo = streamChoreo.createStreamChoreographyController({
+    isDestroyed: () => false,
+    isMotionStandardOrUltra: () => true,
+    isConvRunning: () => false,
+    setAttrIfChanged: (el, k, v) => el?.setAttribute?.(k, v),
+    runGuardedMut: (fn) => fn(),
+    cloneCachedSvgElement: () => null,
+    buildBrandMarkSvg: () => null,
+    notifyMascot: () => {},
+  });
+  assert.equal(choreo.heroState.routeInitialized, false);
+  assert.equal(choreo.hasStreamObserver(), false);
+  assert.doesNotThrow(() => choreo.destroy());
+
+  // model-glyph-crystal.js
+  const parsedClaude = modelGlyphCrystal.parseModelLabelInfo('Claude Sonnet 4.6 (high)');
+  assert.equal(parsedClaude.brand, 'claude');
+  assert.equal(parsedClaude.tier, 'high');
+  assert.equal(parsedClaude.camp, 'claude');
+  assert.equal(modelGlyphCrystal.resolveMascotCamp('Gemini 2.5 Pro'), 'gemini');
+  const glyphCtl = modelGlyphCrystal.createModelGlyphCrystalController({
+    animatedIcons: null,
+    isDestroyed: () => false,
+    isComposerRestyleEnabled: () => true,
+    setAttrIfChanged: () => {},
+    runGuardedMut: (fn) => fn(),
+  });
+  assert.equal(typeof glyphCtl.syncModelGlyphOnButton, 'function');
+  assert.doesNotThrow(() => glyphCtl.teardownCrystalMount());
+});

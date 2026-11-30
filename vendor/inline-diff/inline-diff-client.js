@@ -208,6 +208,7 @@
       if (/^es/.test(s) || s === 'spanish') return 'es';
       if (/^fr/.test(s) || s === 'french') return 'fr';
       if (/^de/.test(s) || s === 'german') return 'de';
+      if (/^ru(?:$|-)/.test(s) || s === 'russian' || s === 'русский') return 'ru';
       return 'en';
     };
 
@@ -263,6 +264,7 @@
         'zh-CN': '在侧栏打开完整对比',
         'zh-TW': '在側欄開啟完整對比',
         en: 'Open full diff in Sidebar',
+        ru: 'Открыть в боковой панели',
         ja: 'サイドバーで完全な差分を開く',
         ko: '사이드바에서 전체 차이 열기',
         es: 'Abrir diff completo en la barra lateral',
@@ -273,6 +275,7 @@
         'zh-CN': '收起',
         'zh-TW': '收合',
         en: 'Collapse',
+        ru: 'Свернуть',
         ja: '閉じる',
         ko: '접기',
         es: 'Contraer',
@@ -283,6 +286,7 @@
         'zh-CN': '正在读取差异...',
         'zh-TW': '正在讀取差異...',
         en: 'Loading diff...',
+        ru: 'Загрузка diff...',
         ja: '差分を読み込み中...',
         ko: '차이점 불러오는 중...',
         es: 'Cargando diff...',
@@ -293,6 +297,7 @@
         'zh-CN': '二进制文件暂不支持行内预览，请右键在侧栏打开。',
         'zh-TW': '二進位檔案暫不支援行內預覽，請右鍵在側欄開啟。',
         en: 'Binary file cannot be previewed inline. Right-click to open in Sidebar.',
+        ru: 'Бинарный файл нельзя показать встроенно. ПКМ — открыть в боковой панели.',
         ja: 'バイナリファイルはインライン表示できません。右クリックでサイドバーから開けます。',
         ko: '바이너리 파일은 인라인으로 미리 볼 수 없습니다. 우클릭하여 사이드바에서 여세요.',
         es: 'Los archivos binarios no tienen vista previa en línea. Haz clic derecho para abrir en la barra lateral.',
@@ -303,6 +308,7 @@
         'zh-CN': '当前步骤暂无行内差异，请右键在侧栏打开。',
         'zh-TW': '目前步驟暫無行內差異，請右鍵在側欄開啟。',
         en: 'Inline diff is unavailable for this step. Right-click to open in Sidebar.',
+        ru: 'Полный diff недоступен на этом шаге. ПКМ — открыть в боковой панели.',
         ja: 'このステップには差分テキストがありません。右クリックでサイドバーから開けます。',
         ko: '이 단계에는 인라인 차이가 없습니다. 우클릭하여 사이드바에서 여세요.',
         es: 'El diff en línea no está disponible para este paso. Haz clic derecho para abrir en la barra lateral.',
@@ -313,6 +319,7 @@
         'zh-CN': '未受 Git 追踪 · 预览当前文件内容（右键可在侧栏打开完整对比）',
         'zh-TW': '未受 Git 追蹤 · 預覽目前檔案內容（右鍵可在側欄開啟完整對比）',
         en: 'Not tracked by Git · previewing current file (right-click to open full diff in Sidebar)',
+        ru: 'Не отслеживается Git · предпросмотр файла (ПКМ — открыть в боковой панели)',
         ja: 'Git 未追跡 · 現在のファイルを表示中（右クリックでサイドバーで完全な差分を開く）',
         ko: 'Git 추적 안 됨 · 현재 파일 미리보기(우클릭하여 사이드바에서 전체 차이 열기)',
         es: 'No rastreado por Git · vista previa del archivo actual (clic derecho para abrir diff completo)',
@@ -323,6 +330,7 @@
         'zh-CN': '单行长改',
         'zh-TW': '單行長改',
         en: 'long line',
+        ru: 'длинная строка',
         ja: '長行',
         ko: '긴 줄',
         es: 'línea larga',
@@ -333,6 +341,7 @@
         'zh-CN': '展开行内对比',
         'zh-TW': '展開行內對比',
         en: 'Expand inline diff',
+        ru: 'Развернуть inline diff',
         ja: 'インライン差分を展開',
         ko: '인라인 차이 펼치기',
         es: 'Expandir diff en línea',
@@ -343,6 +352,7 @@
         'zh-CN': '收起行内对比',
         'zh-TW': '收合行內對比',
         en: 'Collapse inline diff',
+        ru: 'Свернуть inline diff',
         ja: 'インライン差分を閉じる',
         ko: '인라인 차이 접기',
         es: 'Contraer diff en línea',
@@ -353,6 +363,7 @@
         'zh-CN': '复制文件路径',
         'zh-TW': '複製檔案路徑',
         en: 'Copy file path',
+        ru: 'Копировать путь',
         ja: 'ファイルパスをコピー',
         ko: '파일 경로 복사',
         es: 'Copiar ruta del archivo',
@@ -363,6 +374,7 @@
         'zh-CN': '⋯ 大文件仅节选关键片段 · 点击在右侧栏查看完整对比',
         'zh-TW': '⋯ 大檔案僅節選關鍵片段 · 點擊在右側欄檢視完整對比',
         en: '⋯ Showing key hunks · Click to open full diff in Sidebar',
+        ru: '⋯ Ключевые фрагменты · Нажмите, чтобы открыть полный diff',
         ja: '⋯ 大きなファイルのため一部のみ表示 · クリックしてサイドバーで全体を見る',
         ko: '⋯ 대용량 파일 주요 변경만 표시 · 클릭하여 사이드바에서 전체 보기',
         es: '⋯ Mostrando fragmentos clave · Haz clic para abrir el diff completo',

@@ -1,6 +1,6 @@
-// Obsidian Prism — Official Brand Model Glyph & Orchestrator Cut Crystal Bar Module (model-glyph-crystal.js)
+// Obsidian Prism — Official Brand Model Glyph & Orchestrator Track Module (model-glyph-crystal.js)
 // Extracted from ui-runtime.js: manages model label parsing, brand SVG glyphs on triggers/panel rows,
-// SVG <template> clone prototype cache, and Orchestrator cut-crystal prism bar loop.
+// SVG <template> clone prototype cache, and CSS-backed Orchestrator effort track styling.
 
 (function (root) {
   'use strict';
@@ -76,15 +76,9 @@
 
   const createModelGlyphCrystalController = ({
     animatedIcons,
-    crystalPrismCore,
     isDestroyed,
     isComposerRestyleEnabled,
     isZh,
-    isDarkTheme,
-    motionReduced,
-    getMinFrameGapMs,
-    canMountRealCanvas,
-    getLastPointerPos,
     setAttrIfChanged,
     getCfg,
   }) => {
@@ -92,27 +86,10 @@
       mOv = null,
       mBar = null,
       mTrk = null,
-      mCv = null,
-      mInst = null,
-      mRaf = 0,
-      mMountRaf = 0,
-      mLastMs = 0,
-      mWasOrch = false,
-      mHideLock = false,
-      mWakeTrk = null,
-      mWakeFn = null,
-      mMountedAt = 0,
-      mKnob = null,
-      mKnobRect = null,
-      mKnobRectAt = 0,
-      mKnobFillSig = '',
-      mTrkWidth = 0,
-      mStepFillRatio = null;
+      mWasOrch = false;
 
     const svgProto = new Map();
     const K_IC = 'isConnected', K_PE = 'parentElement', K_CL = 'classList';
-    const isF = Number.isFinite, pF = parseFloat, nowMs = () => performance.now(),
-      clamp01 = (v) => Math.max(0, Math.min(1, v));
     const ga = (e, k) => e?.getAttribute?.(k);
     const sa = (e, k, v = '') => e?.setAttribute?.(k, String(v));
     const ra = (e, k) => e?.removeAttribute?.(k);
@@ -122,11 +99,7 @@
     const cl = (e, s) => e?.closest?.(s) || null;
     const sp = (e, k, v) => e?.style?.setProperty?.(k, v);
     const clHas = (e, c) => Boolean(e?.[K_CL]?.contains?.(c));
-    const rc = (e) => e?.getBoundingClientRect?.() || null;
     const docOf = () => (typeof document !== 'undefined' ? document : null);
-    const isHid = () => docOf()?.hidden;
-    const rAF = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : 0);
-    const cAF = (id) => { if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); };
     const mk = (tag, cls, txt) => {
       const e = docOf().createElement(tag);
       if (cls) e.className = cls;
@@ -160,24 +133,8 @@
 
     const readRootAccentTone = () => ga(getRootHtml(), 'data-ag-cs-accent') || 'follow';
 
-    const resolveCrystalAccentMode = (dark) => {
-      const html = getRootHtml(), tone = ga(html, 'data-ag-cs-accent') || 'follow';
-      if (tone === 'mono' || tone === 'cobalt' || tone === 'iris' || tone === 'amber') return tone;
-      const pal = ga(html, 'data-ag-cs-palette') || 'obsidian';
-      if (pal === 'warm' || pal === 'claude' || (!dark && pal === 'obsidian' && ga(html, 'data-ag-cs-light-preset') === 'alabaster')) return 'warm';
-      return 'default';
-    };
-
     const isEffortSliderOff = () =>
       ga(getRootHtml(), 'data-ag-cs-effort-slider') === 'off' || getCfg?.()?.effortSliderModule === 'off';
-
-    const readRootAmbientFloat = () => {
-      const raw = ga(getRootHtml(), 'data-ag-cs-ambient');
-      if (G.__agPrismRipple?.parseAmbientScale) return G.__agPrismRipple.parseAmbientScale(raw);
-      if (raw == null || raw === '') return 1;
-      const n = Number(raw);
-      return !Number.isFinite(n) ? 1 : n <= 0 ? 0 : n > 1 ? Math.min(1, n / 100) : n;
-    };
 
     const cloneCachedSvgElement = (cacheKey, htmlStr) => {
       if (!htmlStr) return null;
@@ -220,23 +177,6 @@
       const useMono = !!(monochrome || readRootAccentTone() === 'mono');
       if (brand === 'antigravity') return renderSparkSvg(size, tier, useMono, '');
       return svgW('', size, '0 0 24 24', `<path d="${BRAND_PATHS[brand] || BRAND_PATHS.gemini}" fill="currentColor" fill-rule="evenodd"/>`);
-    };
-
-    const buildModelGlyphInnerSvg = (brand, tier, isMono = false) => {
-      if (brand === 'antigravity') return renderSparkSvg(16, tier || 'auto', isMono, 'ag-cs-model-glyph-svg');
-      const d = BRAND_PATHS[brand] || BRAND_PATHS.gemini;
-      const fixedLock =
-        tier === 'fixed'
-          ? '<g class="ag-cs-glyph-lock"><rect x="15.2" y="16.2" width="8.6" height="6.8" rx="1.6"/><path d="M17.3 16.2v-1.7a2.2 2.2 0 1 1 4.4 0v1.7" fill="none" stroke-width="1.5"/></g>'
-          : '';
-      return svgW(
-        'ag-cs-model-glyph-svg',
-        16,
-        '0 0 24 24',
-        '<g class="ag-cs-glyph-orbit-group"><ellipse class="ag-cs-glyph-orbit" cx="12" cy="12" rx="14.5" ry="6.2" transform="rotate(-24 12 12)"/><circle class="ag-cs-glyph-sat is-a" cx="25.2" cy="6.1" r="1.65"/><circle class="ag-cs-glyph-sat is-b" cx="-1.2" cy="17.9" r="1.25"/></g>' +
-          `<path class="ag-cs-glyph-body" d="${d}" fill-rule="evenodd"/><circle class="ag-cs-glyph-core" cx="12" cy="12" r="${brand === 'gemini' ? '2.7' : '2.1'}"/>` +
-          fixedLock
-      );
     };
 
     const syncModelGlyphOnButton = (modelBtn) => {
@@ -299,16 +239,10 @@
       }
     };
 
-    const detachSliderWake = () => {
-      if (mWakeTrk && mWakeFn) try { mWakeTrk.removeEventListener('pointerdown', mWakeFn); } catch {}
-      mWakeTrk = mWakeFn = null;
-    };
-
     const EFF_ROW_SEL = '.ces-ag-effort-row:not([data-testid="orchestrator-effort-bar"])';
     const ORCH_CV_SEL = 'canvas[data-orch-crystal-canvas="true"]';
 
     const clearSliderPrismOverlay = (panel) => {
-      detachSliderWake();
       if (!panel) return;
       qa(panel, '.ces-ag-effort-row[data-ag-orch-p]').forEach((row) => {
         ra(row, 'data-ag-orch-p');
@@ -322,97 +256,14 @@
       });
     };
 
-    const getCachedKnob = (trk) => {
-      if (!trk || trk[K_IC] === false) return null;
-      if (mKnob && mKnob[K_IC] !== false && (mKnob[K_PE] === trk || trk.contains?.(mKnob))) return mKnob;
-      return (mKnob = qs(trk, '.ces-knob'));
-    };
-
-    const readTrackFillRatio = (trk) => {
-      if (!trk) return 1;
-      let w = trk === mTrk && mTrkWidth > 4 ? mTrkWidth : 0;
-      if (!(w > 4)) { w = trk.clientWidth || rc(trk)?.width || 220; if (trk === mTrk && w > 4) mTrkWidth = w; }
-      const clipR = (trk.style?.getPropertyValue?.('--ces-clip-r') || qs(trk, '.ces-fill')?.style?.getPropertyValue?.('--ces-clip-r') || '').trim();
-      if (clipR && w > 4) {
-        if (clipR.endsWith('%')) {
-          const pctR = pF(clipR);
-          if (isF(pctR)) return clamp01(1 - pctR / 100);
-        }
-        const mCalcR = clipR.match(/calc\(\s*\(\s*100%\s*-\s*([0-9.]+)px\s*\)\s*\*\s*([0-9.eE+-]+)(?:\s*\+\s*([0-9.]+)px)?\s*\)/);
-        if (mCalcR) {
-          const spanSub = pF(mCalcR[1]), remP = pF(mCalcR[2]), extra = mCalcR[3] ? pF(mCalcR[3]) : 0;
-          if (isF(spanSub) && isF(remP)) return clamp01(1 - ((w - spanSub) * remP + extra) / w);
-        }
-        const pxR = pF(clipR);
-        if (isF(pxR)) return clamp01(1 - pxR / w);
-      }
-      const raw = trk.style?.getPropertyValue?.('--ces-fill')?.trim() || '';
-      if (raw && w > 4) {
-        const mCalc = raw.match(/calc\(\s*([0-9.]+)px\s*\+\s*\(100%\s*-\s*([0-9.]+)px\)\s*\*\s*([0-9.eE+-]+)\s*\)/);
-        if (mCalc) {
-          const r = pF(mCalc[1]), span = pF(mCalc[2]), p = pF(mCalc[3]);
-          if (isF(r) && isF(span) && isF(p)) return clamp01((r + (w - span) * p) / w);
-        }
-        const px = pF(raw);
-        if (isF(px)) return clamp01(px / w);
-      }
-      const knob = trk === mTrk ? getCachedKnob(trk) : qs(trk, '.ces-knob');
-      if (knob && w > 4) {
-        const mTf = (knob.style?.transform || '').match(/translate(?:3d|X)\(\s*([+-]?[0-9.]+)px/);
-        if (mTf) {
-          const kx = pF(mTf[1]);
-          if (isF(kx)) return clamp01(kx <= 11.5 ? 0 : kx / w);
-        }
-        if (typeof knob.offsetLeft === 'number' && knob.offsetLeft > 0) return clamp01(knob.offsetLeft / w);
-      }
-      if (w > 4) {
-        const ariaHost = cl(trk, '.ces-root') || trk;
-        const maxV = pF(ga(ariaHost, 'aria-valuemax')), nowV = pF(ga(ariaHost, 'aria-valuenow'));
-        if (isF(maxV) && maxV > 0 && isF(nowV)) {
-          const kr = clHas(trk, 'ag-cs-orch-track') ? 11 : ga(ariaHost, 'data-theme') === 'claude' ? 12 : 14;
-          return nowV <= 0 ? 0 : clamp01((kr + (w - kr * 2) * (nowV / maxV)) / w);
-        }
-      }
-      return 1;
-    };
-
-    let knobPrismHot = false;
-    const syncKnobPrismPointer = (clientX, clientY) => {
-      const trk = mHideLock ? mTrk : null, knob = getCachedKnob(trk);
-      if (!knob) { knobPrismHot = false; mKnobRect = null; return; }
-      const clr = () => { if (knobPrismHot) { sp(knob, '--knob-px', '-9999px'); sp(knob, '--knob-py', '-9999px'); knobPrismHot = false; } };
-      if (motionReduced() || readRootAmbientFloat() <= 0.001 || !(clientX > -1000 && clientY > -1000)) { clr(); return; }
-      const fillSig = `${trk?.style?.getPropertyValue?.('--ces-clip-r') || qs(trk, '.ces-fill')?.style?.getPropertyValue?.('--ces-clip-r') || ''}|${trk?.style?.getPropertyValue?.('--ces-fill') || ''}|${knob.style?.transform || ''}`, now = nowMs();
-      let rect = mKnobRect;
-      if (!rect || fillSig !== mKnobFillSig || now - mKnobRectAt > 120) {
-        rect = rc(knob);
-        mKnobRect = rect && rect.width >= 4 ? rect : null;
-        mKnobRectAt = now; mKnobFillSig = fillSig;
-      }
-      if (!rect || rect.width < 4) return;
-      const lx = clientX - rect.left, ly = clientY - rect.top;
-      if (Math.hypot(lx - rect.width * 0.5, ly - rect.height * 0.5) <= 56) {
-        sp(knob, '--knob-px', `${lx.toFixed(1)}px`); sp(knob, '--knob-py', `${ly.toFixed(1)}px`); knobPrismHot = true;
-      } else clr();
-    };
-
-    const cancelMountRaf = () => { if (mMountRaf) { cAF(mMountRaf); mMountRaf = 0; } };
-    const cancelStepRaf = () => { if (mRaf) { cAF(mRaf); mRaf = 0; } };
-
-    const resetKnobCache = () => {
-      mKnob = mKnobRect = null; mTrkWidth = mKnobRectAt = 0; mKnobFillSig = ''; mStepFillRatio = null;
-    };
-
     const stopCrystalOnPanel = (panel) => {
-      detachSliderWake(); cancelMountRaf(); cancelStepRaf();
-      try { mInst?.dispose?.(); } catch {}
       if (panel) {
         clearSliderPrismOverlay(panel); ra(panel, 'data-ag-cs-orch-active');
         qa(panel, EFF_ROW_SEL).forEach((row) => { ra(row, 'data-row-hidden'); ra(row, 'aria-hidden'); });
       }
       if (mBar?.[K_PE]) mBar.remove();
-      mPanel = mBar = mTrk = mCv = mInst = null; mRaf = mMountRaf = mLastMs = mMountedAt = 0;
-      resetKnobCache(); mWasOrch = mHideLock = false;
+      mPanel = mBar = mTrk = null;
+      mWasOrch = false;
     };
 
     const teardownCrystalMount = () => {
@@ -435,24 +286,6 @@
         if (sel) return isOrchRowLbl(sel);
       }
       return false;
-    };
-
-    const stepCrystalLoop = (now) => {
-      mRaf = 0;
-      if (isDestroyed() || !mInst || !mPanel?.[K_IC] || !mWasOrch) return;
-      const minGap = getMinFrameGapMs();
-      if (minGap > 0 && mLastMs > 0 && now - mLastMs < minGap) {
-        if (!motionReduced() && !isHid()) mRaf = rAF(stepCrystalLoop);
-        return;
-      }
-      const dt = mLastMs > 0 ? Math.min(0.05, Math.max(0.002, (now - mLastMs) / 1000)) : 0.016;
-      mLastMs = now;
-      // 先读布局（fillRatio 与缓存宽度/滑块引用），再写 CSS 变量，消除同帧写后读回流
-      mStepFillRatio = mHideLock ? readTrackFillRatio(mTrk) : -1;
-      const ptrNow = getLastPointerPos?.() || null;
-      if (ptrNow) syncKnobPrismPointer(ptrNow.x, ptrNow.y);
-      try { mInst.step(dt); } catch {} finally { mStepFillRatio = null; }
-      if (!mInst.isIdle?.() && !isHid()) mRaf = rAF(stepCrystalLoop);
     };
 
     const syncModelSelectorPanel = (primaryModelInfo) => {
@@ -482,85 +315,33 @@
         bar = markNoTr(mk('div', 'ces-ag-effort-row ag-cs-orch-row'));
         sa(bar, 'data-testid', 'orchestrator-effort-bar'); sa(bar, 'data-ag-no-i18n'); sa(bar, 'data-ag-owned', '1');
         const head = markNoTr(mk('div', 'ces-ag-effort-head ag-cs-orch-head'));
-        head.appendChild(markNoTr(mk('span', 'ces-ag-effort-title', isZh() ? '推理等级' : 'Reasoning Effort')));
+        head.appendChild(markNoTr(mk('span', 'ces-ag-effort-title', isZh?.() ? '推理等级' : 'Reasoning Effort')));
         head.appendChild(markNoTr(mk('span', 'ces-ag-effort-value ag-cs-orch-value', 'Auto')));
-        const inline = markNoTr(mk('div', 'ces-inline')), track = mk('div', 'ag-cs-orch-track'), cv = mk('canvas', 'ag-cs-orch-canvas');
+        const inline = markNoTr(mk('div', 'ces-inline')), track = mk('div', 'ag-cs-orch-track');
         sa(track, 'role', 'status'); sa(track, 'aria-label', 'Orchestrator Auto');
-        sa(cv, 'data-orch-crystal-canvas', 'true'); sa(cv, 'aria-hidden', 'true');
-        track.appendChild(cv); inline.appendChild(track); bar.appendChild(head); bar.appendChild(inline); slot.appendChild(bar);
-      } else if (bar[K_PE] !== slot) slot.appendChild(bar);
+        inline.appendChild(track); bar.appendChild(head); bar.appendChild(inline); slot.appendChild(bar);
+      } else {
+        qa(bar, ORCH_CV_SEL).forEach((c) => c.remove());
+        if (bar[K_PE] !== slot) slot.appendChild(bar);
+      }
 
       const sRow = qs(panel, EFF_ROW_SEL), sTrk = sRow && qs(sRow, '.ces-track');
       const useSP = !!(isOrch && isOrchTunable && sRow && sTrk), useAuto = !!(isOrch && !useSP);
-      let tTrk = qs(bar, '.ag-cs-orch-track'), tCv = qs(bar, ORCH_CV_SEL);
+      let tTrk = qs(bar, '.ag-cs-orch-track');
       if (useSP) {
         setAttrIfChanged(sRow, 'data-ag-orch-p', '1'); sTrk[K_CL].add('ag-cs-orch-track');
-        let c = qs(sTrk, ORCH_CV_SEL);
-        if (!c) {
-          c = mk('canvas', 'ag-cs-orch-canvas'); sa(c, 'data-orch-crystal-canvas', 'true'); sa(c, 'aria-hidden', 'true'); sa(c, 'data-ag-owned', '1');
-          sTrk.insertBefore(c, sTrk.firstChild);
-        }
-        tTrk = sTrk; tCv = c;
-        if (mWakeTrk !== sTrk) {
-          detachSliderWake();
-          const onWake = (ev) => {
-            mKnobRect = null;
-            if (ev && typeof ev.clientX === 'number') syncKnobPrismPointer(ev.clientX, ev.clientY);
-            if (!mRaf && mInst && !isHid()) { mLastMs = nowMs(); mRaf = rAF(stepCrystalLoop); }
-          };
-          try { sTrk.addEventListener('pointerdown', onWake, { passive: true }); } catch {}
-          mWakeTrk = sTrk; mWakeFn = onWake;
-        }
+        qa(sTrk, ORCH_CV_SEL).forEach((c) => c.remove());
+        tTrk = sTrk;
       } else clearSliderPrismOverlay(panel);
 
-      if (mInst && mCv && mCv !== tCv) { cancelMountRaf(); cancelStepRaf(); try { mInst.dispose?.(); } catch {} mInst = null; }
-      if (mTrk !== tTrk) resetKnobCache();
-      mPanel = panel; mBar = bar; mTrk = tTrk; mCv = tCv; mHideLock = useSP;
+      mPanel = panel; mBar = bar; mTrk = tTrk;
 
       if (useAuto) setAttrIfChanged(panel, 'data-ag-cs-orch-active', '1'); else ra(panel, 'data-ag-cs-orch-active');
       const uS = String(useAuto), bS = String(!useAuto);
       qa(panel, EFF_ROW_SEL).forEach((row) => { setAttrIfChanged(row, 'data-row-hidden', uS); setAttrIfChanged(row, 'aria-hidden', uS); });
 
-      const switchedIn = isOrch && !mWasOrch;
       mWasOrch = isOrch;
       setAttrIfChanged(bar, 'data-row-hidden', bS); setAttrIfChanged(bar, 'aria-hidden', bS);
-
-      if (isOrch) {
-        const kickCrystal = () => {
-          if (isDestroyed() || isEffortSliderOff() || !mWasOrch || mPanel !== panel || !panel[K_IC] || !mCv) return;
-          const reducedNow = motionReduced(), ambientNow = readRootAmbientFloat();
-          if (!mInst && crystalPrismCore?.mountCrystalPrismBar && canMountRealCanvas(mCv)) {
-            try {
-              mInst = crystalPrismCore.mountCrystalPrismBar(mCv, {
-                reduceMotion: reducedNow,
-                getState: () => {
-                  const dark = isDarkTheme();
-                  return {
-                    isDark: dark, prismStrength: 1, ambientIntensity: readRootAmbientFloat(),
-                    accentTone: resolveCrystalAccentMode(dark), reduceMotion: motionReduced(),
-                    hideLock: !!mHideLock, fillRatio: mStepFillRatio !== null ? mStepFillRatio : mHideLock ? readTrackFillRatio(mTrk) : -1,
-                  };
-                },
-              });
-            } catch { mInst = null; }
-          }
-          if (!mInst) return;
-          mInst.setReduceMotion?.(reducedNow);
-          mStepFillRatio = mHideLock ? readTrackFillRatio(mTrk) : -1;
-          const ptr = getLastPointerPos?.() || null;
-          if (ptr && ptr.x > -1000) { mInst.setPointerClient(ptr.x, ptr.y); syncKnobPrismPointer(ptr.x, ptr.y); }
-          else syncKnobPrismPointer(-9999, -9999);
-          if (switchedIn || !mMountedAt) { mMountedAt = nowMs(); if (!reducedNow && ambientNow > 0.001) mInst.wake?.(); }
-          try { mInst.step(0.016); } catch {} finally { mStepFillRatio = null; }
-          if (mInst.isIdle?.() || isHid()) cancelStepRaf();
-          else if (!mRaf) { mLastMs = nowMs(); mRaf = rAF(stepCrystalLoop); }
-        };
-        if (mInst) kickCrystal();
-        else if (!mMountRaf) {
-          mMountRaf = rAF(() => { mMountRaf = 0; kickCrystal(); });
-          if (!mMountRaf) kickCrystal();
-        }
-      } else { cancelMountRaf(); cancelStepRaf(); }
     };
 
     return {
@@ -580,16 +361,7 @@
       syncModelSelectorPanel,
       getActiveCrystalTrack: () =>
         mTrk && mWasOrch && mTrk[K_IC] !== false ? mTrk : null,
-      setCrystalPointerClient: (x, y) => {
-        syncKnobPrismPointer(x, y);
-        if (mInst?.setPointerClient) {
-          mInst.setPointerClient(x, y);
-          if (!mRaf && mWasOrch && mPanel?.[K_IC] !== false && !motionReduced() && !docOf()?.hidden && !mInst.isIdle?.()) {
-            mLastMs = performance.now();
-            mRaf = rAF(stepCrystalLoop);
-          }
-        }
-      },
+      setCrystalPointerClient: () => {},
     };
   };
 

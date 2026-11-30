@@ -1,18 +1,17 @@
 // Obsidian Prism Native Sidecar Daemon (sidecars/daemon/main.mjs)
 // - Auto-discovers DevToolsActivePort across Windows/macOS/Linux + fast Target.setDiscoverTargets push
-// - Registers Page.addScriptToEvaluateOnNewDocument + Runtime.evaluate (survives Ctrl+Shift+R reloads with zero app.asar touch!)
-// - Hot-upgrades legacy instances to Obsidian Prism v1.0.8-beta.2
-// - Lazily serves real MetricsStore + DesktopUsage snapshots over __agPrismMetricsCall only when requested (0 idle CPU)
-// - Registers __agPrismRepoCall (paired with window.__agPrismRepoBridge) for live Git status & safe git pull --ff-only + hot-reload!
+// - Registers Page.addScriptToEvaluateOnNewDocument + Runtime.evaluate (survives Ctrl+Shift+R reloads with zero app.asar touch)
+// - Serves lazy MetricsStore + DesktopUsage snapshots over __agPrismMetricsCall & __agPrismUsageCall (120s idle release, 0 idle CPU)
+// - Manages 6 live channels (Ch1 Main, Ch2 Omni, Ch6 Inline Diff, Ch9 Settings, Ch10 Mascot, Ch12 Home Studio) & 5 active bindings
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { OmniServer, OMNI_BINDING, isBlockedUncPath } from '../../vendor/omni-viewer/omni-server.mjs';
 import {
   buildRendererRpcExpression,
@@ -23,11 +22,6 @@ import {
   normalizeRendererTrajectory,
 } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
 import { discoverLocalConversations } from '../../vendor/pulse-dashboard/sidecars/panel/local-conversations.mjs';
-import { UpdateService, RELEASES_PAGE_URL } from './update-service.mjs';
-import { AddonRegistry, isLabEnabled as isAddonsLabEnabled } from './addon-registry.mjs';
-import { getGoMemLimitStatus, setGoMemLimit, clearGoMemLimit } from './gomemlimit-service.mjs';
-import { buildStorageGuardBannerExpression, buildStorageGuardDismissExpression } from './storage-guard-ui.mjs';
-import * as conversationArchive from './conversation-archive.mjs';
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -36,33 +30,10 @@ const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const defaultCdp = require(path.join(DEFAULT_ROOT_DIR, 'cdp.js'));
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
-export const REPO_BINDING = '__agPrismRepoCall';
-export const THOUGHT_BINDING = '__agPrismThoughtCall';
 export const USAGE_BINDING = '__agPrismUsageCall';
-export const INLINE_DIFF_BINDING = '__agPrismInlineDiffCall';
-export const SIDEBAR_BINDING = '__agPrismSidebarCall';
-export const WALLPAPER_BINDING = '__agPrismWallpaperCall';
-export const SUGGESTER_BINDING = '__agPrismSuggestCall';
+export const INLINE_DIFF_BINDING = defaultCdp?.INLINE_DIFF_BINDING || '__agPrismInlineDiffCall';
 export { OmniServer, OMNI_BINDING };
-const WALLPAPER_MAX_PAYLOAD_BYTES = 131072;
-const WALLPAPER_ALLOWED_ACTIONS = new Set([
-  'get-config',
-  'save-config',
-  'pick-media',
-  'clear-media',
-  'get-media-blob',
-  'status',
-]);
-const SUGGESTER_MAX_PAYLOAD_BYTES = 131072;
-const SUGGESTER_ALLOWED_ACTIONS = new Set([
-  'get-config',
-  'save-config',
-  'fetch-models',
-  'test-connection',
-  'suggest',
-  'cancel',
-  'clear-cache',
-]);
+
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RPC_ROUTE_STORAGE = new AsyncLocalStorage();
 const USAGE_CACHE_MAX_BYTES = 4 * 1024 * 1024;
@@ -71,20 +42,6 @@ const USAGE_CACHE_MAX_SCOPES = 32;
 const USAGE_CACHE_MAX_TOTAL_RECORDS = 2400;
 const LOCAL_COLD_WAKEUP_CAP = 0;
 const FORBIDDEN_SCOPE_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
-
-export function resolveStorageGuardStatePath(customPath = null) {
-  if (typeof customPath === 'string' && customPath.trim()) {
-    return path.resolve(customPath.trim());
-  }
-  const envPath =
-    typeof process.env.PRISM_STORAGE_GUARD_STATE_PATH === 'string'
-      ? process.env.PRISM_STORAGE_GUARD_STATE_PATH.trim()
-      : '';
-  if (envPath) {
-    return path.resolve(envPath);
-  }
-  return path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-storage-guard-state.json');
-}
 
 export function resolveUsageCachePath(customPath = null) {
   if (typeof customPath === 'string' && customPath.trim()) {
@@ -103,7 +60,7 @@ function sanitizeScopeSegment(raw) {
   try {
     s = decodeURIComponent(s);
   } catch {}
-  // VS Code Remote-SSH 有时将 authority JSON 编码为 hex 字符串（如 {"hostName":"prod-box"}）
+  // VS Code Remote-SSH sometimes hex-encodes authority JSON (e.g. {"hostName":"prod-box"})
   if (/^[0-9a-f]{8,}$/i.test(s) && s.length % 2 === 0 && s.length <= 512) {
     try {
       const decoded = Buffer.from(s, 'hex').toString('utf8');
@@ -150,7 +107,6 @@ export function extractScopeKeyFromUri(rawUri) {
   try {
     s = decodeURIComponent(s);
   } catch {}
-  // 检查 URL query 中的 remoteAuthority=...
   const qm = s.match(/[?&#]remoteAuthority=([^&#\s]+)/i);
   const candidate = qm && qm[1] ? qm[1] : s;
   const sshMatch = candidate.match(/(?:^|vscode-remote:\/\/)ssh-remote\+([^/&#?\s]+)/i);
@@ -224,7 +180,6 @@ function inferRemoteScopeFromSummariesOrItems(records) {
       localFileCount += 1;
     }
   }
-  // 只有存在明确远程工作区 URI 且未被本机 file:// 主导时才推断为远程 scope
   if (remoteScope && remoteCount > 0 && remoteCount >= localFileCount) {
     return remoteScope;
   }
@@ -279,33 +234,6 @@ export function hasRealUsageRecord(record) {
   return false;
 }
 
-function execGit(args, cwd, timeoutMs = 12000, extraConfigs = []) {
-  const cfgFlags = [
-    '-c',
-    'protocol.ext.allow=never',
-    '-c',
-    'submodule.recurse=false',
-    '-c',
-    'core.fsmonitor=false',
-  ];
-  for (const flag of extraConfigs) cfgFlags.push(flag);
-  return new Promise((resolve, reject) => {
-    execFile(
-      'git',
-      [...cfgFlags, ...args],
-      { cwd, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 },
-      (err, stdout, stderr) => {
-        if (err) {
-          const msg = String(stderr || err.message || 'git command failed').trim();
-          reject(new Error(msg));
-          return;
-        }
-        resolve(String(stdout || '').trim());
-      }
-    );
-  });
-}
-
 const SECRET_TOKEN_RE =
   /(sk-[A-Za-z0-9_\-]{6,}|AIza[A-Za-z0-9_\-]{12,}|xai-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|Bearer\s+[A-Za-z0-9._\-]{8,})/gi;
 const URL_SECRET_QUERY_RE = /([?&](?:token|auth|signature|key|secret)=)[^&\s#"']+/gi;
@@ -322,22 +250,6 @@ function serializeJsonForEval(val) {
   return String(raw).replace(/[<>/\u2028\u2029]/g, (ch) =>
     `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
-}
-
-export function sanitizeGitRemoteUrl(rawUrl) {
-  const s = String(rawUrl || '').trim();
-  if (!s) return '';
-  try {
-    if (/^https?:\/\//i.test(s)) {
-      const u = new URL(s);
-      u.username = '';
-      u.password = '';
-      u.search = '';
-      u.hash = '';
-      return u.toString();
-    }
-  } catch {}
-  return s.replace(/\/\/[^/\s:@]+:[^/\s@]+@/, '//');
 }
 
 function assertNotSymlinkSync(targetPath, label = 'path') {
@@ -399,7 +311,6 @@ export function writeFileAtomicSync(targetPath, content, { mode = 0o600 } = {}) 
       }
     }
     if (!renamed) {
-      // Windows 兼容回退：句柄短暂占用导致 renameSync 失败时先复核非符号链接再覆盖目标并清理临时文件
       if (process.platform === 'win32' && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(lastErr?.code)) {
         assertNotSymlinkSync(dir, 'target directory');
         assertNotSymlinkSync(resolvedTarget, 'target file');
@@ -417,203 +328,10 @@ export function writeFileAtomicSync(targetPath, content, { mode = 0o600 } = {}) 
   }
 }
 
-function isSafeRelativeSyncPath(rel) {
-  if (typeof rel !== 'string') return false;
-  const trimmed = rel.trim();
-  if (!trimmed || trimmed.includes('\0') || path.isAbsolute(trimmed)) return false;
-  const parts = trimmed.split(/[\\/]+/).filter(Boolean);
-  if (parts.length === 0) return false;
-  return !parts.some((p) => p === '.' || p === '..');
-}
-
 function isPathWithinRoot(rootPath, candidatePath, allowEqual = false) {
   const rel = path.relative(rootPath, candidatePath);
   if (rel === '') return allowEqual;
   return !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
-function hasSymlinkSegment(rootDir, targetPath) {
-  const rel = path.relative(rootDir, targetPath);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return true;
-  const parts = rel.split(path.sep).filter(Boolean);
-  let cur = rootDir;
-  for (const part of parts) {
-    cur = path.join(cur, part);
-    try {
-      const st = fs.lstatSync(cur);
-      if (st.isSymbolicLink()) return true;
-    } catch (err) {
-      if (err && err.code === 'ENOENT') break;
-      return true;
-    }
-  }
-  return false;
-}
-
-export function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList) {
-  if (!repoDir || !pluginDir) return 0;
-  const repoRoot = path.resolve(repoDir);
-  const pluginRoot = path.resolve(pluginDir);
-  if (repoRoot.toLowerCase() === pluginRoot.toLowerCase()) return 0;
-
-  let repoRootStat;
-  try {
-    repoRootStat = fs.lstatSync(repoRoot);
-  } catch {
-    return 0;
-  }
-  if (repoRootStat.isSymbolicLink() || !repoRootStat.isDirectory()) return 0;
-
-  try {
-    const pluginRootStat = fs.lstatSync(pluginRoot);
-    if (pluginRootStat.isSymbolicLink() || !pluginRootStat.isDirectory()) return 0;
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') return 0;
-    fs.mkdirSync(pluginRoot, { recursive: true });
-  }
-
-  let realRepoRoot;
-  let realPluginRoot;
-  try {
-    realRepoRoot = fs.realpathSync(repoRoot);
-    realPluginRoot = fs.realpathSync(pluginRoot);
-  } catch {
-    return 0;
-  }
-  if (realRepoRoot.toLowerCase() === realPluginRoot.toLowerCase()) return 0;
-
-  let resolvedFiles = null;
-  const repoCdpPath = path.join(repoRoot, 'cdp.js');
-  try {
-    const cdpStat = fs.lstatSync(repoCdpPath);
-    if (!cdpStat.isSymbolicLink() && cdpStat.isFile()) {
-      const realCdp = fs.realpathSync(repoCdpPath);
-      if (isPathWithinRoot(realRepoRoot, realCdp)) {
-        const reqKey = require.resolve(repoCdpPath);
-        delete require.cache[reqKey];
-        const freshRepoCdp = require(repoCdpPath);
-        if (Array.isArray(freshRepoCdp?.SYNC_ROOT_FILES) && freshRepoCdp.SYNC_ROOT_FILES.length > 0) {
-          resolvedFiles = freshRepoCdp.SYNC_ROOT_FILES;
-        }
-      }
-    }
-  } catch {}
-
-  const safeCopyFile = (rel) => {
-    if (!isSafeRelativeSyncPath(rel)) return false;
-    const src = path.resolve(repoRoot, rel);
-    const dst = path.resolve(pluginRoot, rel);
-    if (!isPathWithinRoot(repoRoot, src) || !isPathWithinRoot(pluginRoot, dst)) return false;
-    if (hasSymlinkSegment(repoRoot, src)) return false;
-
-    let srcStat;
-    try {
-      srcStat = fs.lstatSync(src);
-    } catch {
-      return false;
-    }
-    if (srcStat.isSymbolicLink() || !srcStat.isFile()) return false;
-    try {
-      const realSrc = fs.realpathSync(src);
-      if (!isPathWithinRoot(realRepoRoot, realSrc)) return false;
-    } catch {
-      return false;
-    }
-
-    if (hasSymlinkSegment(pluginRoot, dst)) return false;
-    try {
-      const dstStat = fs.lstatSync(dst);
-      if (dstStat.isSymbolicLink() || !dstStat.isFile()) return false;
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') return false;
-    }
-
-    const dstParent = path.dirname(dst);
-    fs.mkdirSync(dstParent, { recursive: true });
-    if (hasSymlinkSegment(pluginRoot, dst)) return false;
-    try {
-      const realDstParent = fs.realpathSync(dstParent);
-      if (!isPathWithinRoot(realPluginRoot, realDstParent, true)) return false;
-      try {
-        const dstStatAfter = fs.lstatSync(dst);
-        if (dstStatAfter.isSymbolicLink() || !dstStatAfter.isFile()) return false;
-      } catch (err) {
-        if (!err || err.code !== 'ENOENT') return false;
-      }
-    } catch {
-      return false;
-    }
-
-    fs.copyFileSync(src, dst);
-    return true;
-  };
-
-  let synced = 0;
-  const files =
-    resolvedFiles ||
-    (Array.isArray(syncFilesList) && syncFilesList.length > 0 ? syncFilesList : ['cdp.js', 'style.css', 'ui-runtime.js']);
-  for (const rel of files) {
-    if (safeCopyFile(rel)) synced += 1;
-  }
-  const syncSubDir = (sub) => {
-    if (!isSafeRelativeSyncPath(sub)) return;
-    const sDir = path.resolve(repoRoot, sub);
-    const dDir = path.resolve(pluginRoot, sub);
-    if (!isPathWithinRoot(repoRoot, sDir) || !isPathWithinRoot(pluginRoot, dDir)) return;
-    if (hasSymlinkSegment(repoRoot, sDir)) return;
-
-    let sDirStat;
-    try {
-      sDirStat = fs.lstatSync(sDir);
-    } catch {
-      return;
-    }
-    if (sDirStat.isSymbolicLink() || !sDirStat.isDirectory()) return;
-    try {
-      const realSDir = fs.realpathSync(sDir);
-      if (!isPathWithinRoot(realRepoRoot, realSDir)) return;
-    } catch {
-      return;
-    }
-
-    if (hasSymlinkSegment(pluginRoot, dDir)) return;
-    try {
-      const dDirStat = fs.lstatSync(dDir);
-      if (dDirStat.isSymbolicLink() || !dDirStat.isDirectory()) return;
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') return;
-    }
-    fs.mkdirSync(dDir, { recursive: true });
-    if (hasSymlinkSegment(pluginRoot, dDir)) return;
-    try {
-      const realDDir = fs.realpathSync(dDir);
-      if (!isPathWithinRoot(realPluginRoot, realDDir)) return;
-    } catch {
-      return;
-    }
-
-    for (const ent of fs.readdirSync(sDir, { withFileTypes: true })) {
-      if (ent.name === '__pycache__' || ent.name === '.DS_Store') continue;
-      if (ent.isSymbolicLink()) continue;
-      const childRel = path.join(sub, ent.name);
-      const childSrc = path.join(sDir, ent.name);
-      let childStat;
-      try {
-        childStat = fs.lstatSync(childSrc);
-      } catch {
-        continue;
-      }
-      if (childStat.isSymbolicLink()) continue;
-      if (childStat.isDirectory()) syncSubDir(childRel);
-      else if (childStat.isFile()) {
-        if (safeCopyFile(childRel)) synced += 1;
-      }
-    }
-  };
-  syncSubDir('assets');
-  syncSubDir('vendor');
-  syncSubDir('sidecars');
-  return synced;
 }
 
 const INLINE_DIFF_MAX_URI_LENGTH = 2048;
@@ -717,9 +435,7 @@ function hasBlockedInlineDiffUnc(rawInput) {
   const s = rawInput.trim();
   if (!s) return false;
   if (isBlockedUncPath(s)) return true;
-  // 拦截一切双斜杠/混合斜杠前导（\\、//、\/、/\、\\?\、\\.\），防止 SMB/NetNTLMv2 凭据泄露与 NT 设备路径绕过
   if (/^[\\/]{2}/.test(s)) return true;
-  // 拦截单斜杠变体 NT 设备/对象管理器前缀（/?/、/./、\??\、/GLOBAL/UNC/、/GLOBALROOT/Device/Mup|LanmanRedirector|WebDavRedirector）
   if (/^[\\/](?:[?.]+[\\/])+/.test(s)) return true;
   if (/^[\\/]globalroot[\\/]/i.test(s)) return true;
   if (
@@ -746,14 +462,12 @@ function isSensitiveInlineDiffPath(filePath) {
   const lower = normalized.toLowerCase();
   const base = path.posix.basename(lower);
   if (!base) return true;
-  // 防 Windows 末尾点/空格归一化绕过（例如 config.json. / .env ）
   const cleanBase = base.replace(/[. ]+$/, '');
   const basesToCheck = cleanBase && cleanBase !== base ? [base, cleanBase] : [base];
   for (const b of basesToCheck) {
-    // 拦截 .env* 及隐私配置与凭据文件
     if (b.startsWith('.env')) return true;
     if (b.endsWith('_history')) return true;
-    if (b.startsWith('obsidian-prism-thought') && (b.endsWith('.json') || b.endsWith('.json.tmp'))) {
+    if (b.startsWith('obsidian-prism-') && (b.endsWith('.json') || b.endsWith('.json.tmp'))) {
       return true;
     }
     if (INLINE_DIFF_SENSITIVE_BASENAMES.has(b)) return true;
@@ -775,7 +489,6 @@ function isSensitiveInlineDiffPath(filePath) {
     const seg = segs[i];
     if (INLINE_DIFF_SENSITIVE_DIRS.has(seg)) return true;
     if (i < segs.length - 1 && seg === '.git') return true;
-    if (seg === 'thought-translator' && basesToCheck.some((b) => b.endsWith('.json'))) return true;
   }
   for (const suffix of INLINE_DIFF_SENSITIVE_SYS_SUFFIXES) {
     if (lower === suffix || lower.endsWith(suffix) || cleanLower === suffix || cleanLower.endsWith(suffix)) {
@@ -813,7 +526,6 @@ function resolveInlineDiffCandidatePath(rawUri) {
     }
     const afterScheme = raw.slice(7);
     const rawPathPart = afterScheme.split(/[?#]/, 1)[0];
-    // 仅允许本机空主机 file:///...，拒绝 file://host/... 远程共享与 SMB 访问
     if (!rawPathPart.startsWith('/')) {
       return { ok: false, error: 'blocked_unc' };
     }
@@ -881,7 +593,6 @@ function resolveInlineDiffCandidatePath(rawUri) {
     if (!/^[A-Za-z]:[\\/]/.test(candidatePath)) {
       return { ok: false, error: 'invalid_uri' };
     }
-    // 拦截 Windows NTFS 备用数据流（ADS，如 file.txt::$DATA）
     if (candidatePath.slice(2).includes(':')) {
       return { ok: false, error: 'invalid_uri' };
     }
@@ -1009,7 +720,6 @@ function parseDiffGitHeaderPaths(line) {
   const rest = line.slice('diff --git '.length).trim();
   if (!rest) return null;
   const candidates = [];
-  // 解析 C-style 引号或空白分隔的 2 个 token
   const tokens = [];
   let idx = 0;
   while (idx < rest.length && tokens.length < 3) {
@@ -1043,7 +753,6 @@ function parseDiffGitHeaderPaths(line) {
     if (p1) candidates.push(p1);
     if (p2) candidates.push(p2);
   }
-  // 兜底：无引号且文件名含空格时枚举所有 " b/" 切分点，宁严勿漏
   let splitPos = rest.indexOf(' b/');
   while (splitPos !== -1) {
     const left = stripGitDiffPrefix(rest.slice(0, splitPos));
@@ -1096,7 +805,6 @@ function parseInlineUnifiedDiff(rawDiff, { maxLines = INLINE_DIFF_MAX_DIFF_LINES
   for (let i = 0; i < rawLines.length; i += 1) {
     const line = rawLines[i];
     if (line.startsWith('diff --git ')) {
-      // 强制单文件输出：遇到第二个 diff --git 立即截断停止，防 glob/pathspec 多文件泄露
       if (seenDiffHeaders >= 1) {
         break;
       }
@@ -1227,7 +935,6 @@ function parseInlineUnifiedDiff(rawDiff, { maxLines = INLINE_DIFF_MAX_DIFF_LINES
     return { blocked: false, isBinary: false, additions, deletions, truncated: totalRowCount > maxLines, focusedByHint: false, lines };
   }
 
-  // Hint-Aware Hunk Windowing：当步骤徽章带 -N 删除但文件很大时，优先挑选含红色删除/替换的变更块，避免被文件头部纯绿新增塞满切丢
   const scored = hunks.map((h) => {
     let score = 0;
     if (hintDel > 0) {
@@ -1413,7 +1120,6 @@ function findGitRootFast(startDir) {
       return null;
     }
 
-    // 严格 Fail-Closed：.git 为符号链接或非常规文件/目录时一律立即拒绝
     if (gst.isSymbolicLink()) {
       return null;
     }
@@ -1445,7 +1151,6 @@ function findGitRootFast(startDir) {
     }
 
     if (gst.isFile()) {
-      // gitfile 指针严格 Fail-Closed：超 4KB、非合法 gitdir:、UNC、含符号链接或 realpath 失败均立即 return null
       if (gst.size <= 0 || gst.size > INLINE_DIFF_MAX_GIT_POINTER_BYTES) {
         return null;
       }
@@ -1629,7 +1334,6 @@ function projectInlineDiffEntry(rawEntry, { maxDiffLines, maxSnapshotLines, maxL
   };
 }
 
-// 受限只读行内 Diff 读取器：严防 UNC/NT 设备路径/路径穿越/符号链接逃逸/敏感凭据读取、非 Git 越界读取与 Shell 注入
 export async function readSafeInlineDiff(rawUri, opts = {}) {
   const maxDiffLines = clampPositiveInt(opts?.maxDiffLines, INLINE_DIFF_MAX_DIFF_LINES, INLINE_DIFF_MAX_DIFF_LINES);
   const maxSnapshotLines = clampPositiveInt(
@@ -1668,7 +1372,6 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
     return { ok: false, error: 'read_failed' };
   }
 
-  // 解析符号链接后的二次安全校验：防符号链接逃逸到 UNC 共享或敏感文件
   if (hasBlockedInlineDiffUnc(realPath)) {
     return { ok: false, error: 'blocked_unc' };
   }
@@ -1689,7 +1392,6 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
   const fileName = path.basename(realPath);
   const dir = path.dirname(realPath);
 
-  // 0.1ms 纯 Node 向上探测 .git 仓根（严格 Fail-Closed，非 Git 仓库强制拒绝）
   let realRepoRoot = null;
   let realGitDir = null;
   let realCommonGitDir = null;
@@ -1723,10 +1425,8 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
     return { ok: false, reason: 'outside_git_repo', error: 'outside_git_repo' };
   }
 
-  // 调用 git 前扫描 <gitDir>/config（限 64 KiB），含 [filter 或 fsmonitor= 时跳过 git 子进程降级安全纯文件只读切片
   const skipGitSubprocess = hasUnsafeGitConfig(realGitDir, realCommonGitDir);
   const wantCommitFallback = hintDel > 0 ? 1 : 0;
-  // rawDiff 缓存键彻底解耦客户端可控整数 hints 与输出窗口行数，防变换 hints 穿透缓存触发 git log 风暴
   const rawCacheKey = `${realPath}|${st.mtimeMs}|${st.size}|${gitIndexMtimeMs}|${skipGitSubprocess ? 1 : 0}|${wantCommitFallback}|${maxReadBytes}|${gitMaxBuffer}`;
   const projectionOpts = { maxDiffLines, maxSnapshotLines, maxLineChars, hintAdd, hintDel };
 
@@ -1745,7 +1445,6 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
   const fetchRaw = () =>
     runWithInlineDiffSemaphore(async () => {
       if (!skipGitSubprocess) {
-        // 单次 git diff HEAD 同时覆盖工作区未暂存与已暂存变更，直接砍半子进程冷启动时间
         let diffRes = await execGitInlineDiff(
           ['-C', realRepoRoot, 'diff', 'HEAD', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=2', '--', gitRelPath],
           { timeoutMs: diffTimeoutMs, maxBuffer: gitMaxBuffer }
@@ -1753,7 +1452,6 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
         let rawDiff = diffRes.ok || diffRes.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? diffRes.stdout : '';
         let bufferTruncated = diffRes.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 
-        // 兼容刚 git init 尚无 HEAD 的仓库：回退一次 --cached
         if (!diffRes.ok && !rawDiff.trim()) {
           diffRes = await execGitInlineDiff(
             ['-C', realRepoRoot, 'diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=2', '--', gitRelPath],
@@ -1763,7 +1461,6 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
           bufferTruncated = diffRes.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
         }
 
-        // 若工作区已提交干净但徽章明确提示有删改（历史步骤），拉取该文件最近一次真实 commit diff
         if (!rawDiff.trim() && wantCommitFallback) {
           const logRes = await execGitInlineDiff(
             ['-C', realRepoRoot, 'log', '-n', '1', '-p', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=2', '--', gitRelPath],
@@ -1789,7 +1486,6 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
         }
       }
 
-      // 未命中 git diff（或跳过不安全 git config）时执行有界只读切片（最多 24 KiB），防符号链接 TOCTOU 替换
       const buf = Buffer.alloc(maxReadBytes);
       let bytesRead = 0;
       let fileSize = st.size;
@@ -2034,7 +1730,6 @@ export function isObsidianPrismDaemonCommandLine(commandLine) {
   const hasPrismBrand = /(?:obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
   const hasDaemonScript = /(?:sidecars\/daemon\/main\.mjs|\/daemon\/main\.mjs|\/watch\.js)\b/.test(cmd);
   if (hasPrismBrand && hasDaemonScript) return true;
-  // 宿主以 sidecars/daemon 为工作目录拉起时，命令行为 node main.mjs 或 Antigravity --import=.../sidecar_sdk/register_loader.js main.mjs
   const hasRelativeMain = /(?:^|[\s"'=])main\.mjs(?:$|[\s"'])/.test(cmd);
   if (
     hasRelativeMain &&
@@ -2056,27 +1751,13 @@ export class PrismDaemon {
     pollIntervalMs = 3000,
     enabledCheck = () => isPluginEnabledInHostConfig(),
     metricsProvider = null,
-    thoughtService = null,
-    wallpaperService = null,
-    suggesterService = null,
     omniExecHooks = null,
-    sidebarService = null,
     relaunchHooks = null,
     daemonPidVerifier = null,
     noPortRelaunchThresholdMs = 8000,
     shortcutCheckIntervalMs = 300000,
     shortcutBackoffIntervalMs = 45 * 60 * 1000,
     listPagesFallbackIntervalMs = 12000,
-    _testUpdateService = null,
-    _testAddonRegistry = null,
-    addonsDir = null,
-    updateCheckInitialDelayMs = 45000,
-    updateCheckIntervalMs = 6 * 60 * 60 * 1000,
-    enableAutoUpdateTimer = false,
-    storageGuardStatePath = null,
-    storageGuardInitialDelayMs = 35000,
-    storageGuardIntervalMs = 300000,
-    enableStorageGuardTimer = false,
     forceReplace = false,
     silent = false,
   } = {}) {
@@ -2099,8 +1780,6 @@ export class PrismDaemon {
     this._broadcastPending = false;
     this._broadcastWaiters = [];
     this.sessions = new Map();
-    this.swarmSessions = new Map();
-    this._swarmAttaching = new Set();
     this.ignoredTargets = new Map();
     this.browserSession = null;
     this.browserPort = null;
@@ -2119,26 +1798,11 @@ export class PrismDaemon {
     this.timer = null;
     this.fsw = null;
     this.injectExpr = '';
+    this.codeHash = '';
     this.omniExpr = '';
-    this.sidebarExpr = '';
-    this.hostI18nExpr = '';
-    this.swarmI18nExpr = '';
-    this.swarmI18nCodeHash = '';
-    this.thoughtExpr = '';
-    this.thoughtCodeHash = '';
-    this._thoughtHashSource = '';
     this.inlineDiffExpr = '';
     this.inlineDiffCodeHash = '';
     this._inlineDiffHashSource = '';
-    this.wallpaperExpr = '';
-    this.wallpaperCodeHash = '';
-    this._wallpaperHashSource = '';
-    this.suggesterExpr = '';
-    this.suggesterCodeHash = '';
-    this._suggesterHashSource = '';
-    this.periodicPickerExpr = '';
-    this.periodicPickerCodeHash = '';
-    this._periodicPickerHashSource = '';
     this.settingsExpr = '';
     this.mascotExpr = '';
     this.mascotCodeHash = '';
@@ -2146,13 +1810,11 @@ export class PrismDaemon {
     this.homeStudioExpr = '';
     this.homeStudioCodeHash = '';
     this._homeStudioHashSource = '';
-    this.codeHash = '';
     this.ownerToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     this.pidFile = path.join(this.rootDir, '.daemon.pid');
     this.logFile = path.join(this.rootDir, 'daemon.log');
     this._logBytes = -1;
     this._ownerFileCache = null;
-    this._safeSidebarFileCache = null;
     this._lazyStore = null;
     this._lazyUsage = null;
     this._lazyLsClient = null;
@@ -2163,40 +1825,12 @@ export class PrismDaemon {
     this._usageDiskCache = null;
     this._usageCacheDirty = false;
     this._usageCacheTimer = null;
-    this._storageHealthCache = null;
-    this._storageHealthAt = 0;
-    this._storageGuardStateFile = resolveStorageGuardStatePath(storageGuardStatePath);
-    this._enableStorageGuardTimer = Boolean(enableStorageGuardTimer);
-    const sgInit = Number(storageGuardInitialDelayMs);
-    this._storageGuardInitialDelayMs = Number.isFinite(sgInit) ? Math.max(0, sgInit) : 35000;
-    const sgInt = Number(storageGuardIntervalMs);
-    this._storageGuardIntervalMs = Number.isFinite(sgInt) ? Math.max(5000, sgInt) : 300000;
-    this._storageGuardInitialTimer = null;
-    this._storageGuardIntervalTimer = null;
-    this._storageGuardBannerShownAt = 0;
-    this._lastStorageIndexRefreshAt = 0;
-    this._sawLiveHost = false;
-    this._autoArchiveExitRan = false;
-    this._autoArchiveInFlight = false;
-    this._archiveActionInFlight = false;
-    this._archiveScheduledAt = 0;
-    this._isUninstalling = false;
     this._lastTelemetryActivityAt = 0;
     this._telemetryInFlight = 0;
     this._customMetricsProvider = metricsProvider;
-    this._lazyThoughtService = thoughtService;
-    this._lazyWallpaperService = wallpaperService;
-    this._wallpaperServicePromise = null;
-    this._wallpaperStopped = false;
-    this._lazySuggesterService = suggesterService;
-    this._suggesterServicePromise = null;
-    this._suggesterStopped = false;
     this.omniServer = null;
     this._omniServerPromise = null;
     this._omniExecHooks = omniExecHooks;
-    this.sidebarService = sidebarService;
-    this._sidebarServicePromise = null;
-    this._sidebarStopped = false;
     this._relaunchHooks = relaunchHooks;
     this.noPortRelaunchThresholdMs = Math.max(50, Number(noPortRelaunchThresholdMs) || 8000);
     this.shortcutCheckIntervalMs = Math.max(1000, Number(shortcutCheckIntervalMs) || 300000);
@@ -2214,34 +1848,6 @@ export class PrismDaemon {
     this._lastActiveCdpPort = null;
     this._prevAttachedCount = 0;
     this._disconnectedAllSessions = false;
-    this._enableAutoUpdateTimer = Boolean(enableAutoUpdateTimer);
-    const initDelayNum = Number(updateCheckInitialDelayMs);
-    this._updateCheckInitialDelayMs = Number.isFinite(initDelayNum) ? Math.max(0, initDelayNum) : 45000;
-    const intervalNum = Number(updateCheckIntervalMs);
-    this._updateCheckIntervalMs = Number.isFinite(intervalNum) ? Math.max(1000, intervalNum) : 6 * 60 * 60 * 1000;
-    this._updateInitialTimer = null;
-    this._updateIntervalTimer = null;
-    this._lastUpdateState = null;
-    this._updateCheckInFlight = null;
-    this._updateCheckInFlightChannel = null;
-    const initialUpdateChannel = this._getUpdateChannelSetting();
-    this.updateService =
-      _testUpdateService ||
-      new UpdateService({
-        currentVersion: this.cdp?.PLUGIN_VERSION || '1.0.8-beta.2',
-        channel: initialUpdateChannel,
-      });
-    if (_testUpdateService && typeof _testUpdateService.setChannel === 'function') {
-      try {
-        _testUpdateService.setChannel(initialUpdateChannel);
-      } catch {}
-    }
-    this.addonRegistry =
-      _testAddonRegistry ||
-      new AddonRegistry({
-        rootDir: this.rootDir,
-        ...(addonsDir ? { addonsDir } : {}),
-      });
   }
 
   log(msg) {
@@ -2265,1880 +1871,22 @@ export class PrismDaemon {
     }
   }
 
-  resolveGitRepoDir() {
-    const candidates = [];
-    if (this.gitRepoDir) candidates.push(this.gitRepoDir);
-    candidates.push(this.rootDir);
-
-    const repoMetaPath = path.join(this.rootDir, 'repo-meta.json');
-    if (fs.existsSync(repoMetaPath)) {
-      try {
-        const meta = JSON.parse(fs.readFileSync(repoMetaPath, 'utf8'));
-        if (meta && meta.sourceRepoDir) {
-          const src = path.resolve(meta.sourceRepoDir);
-          candidates.push(src);
-          const parent = path.dirname(src);
-          candidates.push(path.join(parent, 'obsidian-prism'));
-        }
-      } catch {}
-    }
-
-    for (const cand of candidates) {
-      try {
-        if (cand && fs.existsSync(path.join(cand, '.git'))) {
-          return cand;
-        }
-      } catch {}
-    }
-    return null;
+  _hasStructuredExprHash() {
+    return typeof this.cdp?.getExpressionCodeHash === 'function';
   }
 
-  _getAutoArchiveOnExitSetting() {
-    try {
-      const cfg = this.cdp?.readConfig?.();
-      return cfg?.autoArchiveOnExit === true;
-    } catch {
-      return false;
-    }
-  }
-
-  _readStorageGuardState() {
-    try {
-      const file = this._storageGuardStateFile;
-      if (!file || !fs.existsSync(file)) return { snoozeUntilMs: 0, firstPromptShownAt: 0 };
-      const st = assertNotSymlinkSync(file, 'storage guard state');
-      if (!st || !st.isFile() || st.size > 65536) return { snoozeUntilMs: 0, firstPromptShownAt: 0 };
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return {
-        snoozeUntilMs: Math.max(0, Number(parsed?.snoozeUntilMs || 0) || 0),
-        firstPromptShownAt: Math.max(0, Number(parsed?.firstPromptShownAt || 0) || 0),
-      };
-    } catch {
-      return { snoozeUntilMs: 0, firstPromptShownAt: 0 };
-    }
-  }
-
-  _writeStorageGuardState(patch = {}) {
-    try {
-      const file = this._storageGuardStateFile;
-      if (!file) return null;
-      const cur = this._readStorageGuardState();
-      const next = {
-        schema: 1,
-        snoozeUntilMs:
-          patch.snoozeUntilMs !== undefined ? Math.max(0, Number(patch.snoozeUntilMs) || 0) : cur.snoozeUntilMs,
-        firstPromptShownAt:
-          patch.firstPromptShownAt !== undefined
-            ? Math.max(0, Number(patch.firstPromptShownAt) || 0)
-            : cur.firstPromptShownAt,
-        updatedAt: new Date().toISOString(),
-      };
-      const dir = path.dirname(file);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileAtomicSync(file, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      return next;
-    } catch {
-      return null;
-    }
-  }
-
-  _rememberDiscoveredSubagentList(items = [], scopeKey = 'local') {
-    if (!Array.isArray(items) || items.length === 0) return;
-    const safeScope = normalizeUsageScopeKey(scopeKey) || 'local';
-    if (!this._discoveredSubagentsByScope) this._discoveredSubagentsByScope = new Map();
-    let scopeMap = this._discoveredSubagentsByScope.get(safeScope);
-    if (!scopeMap) {
-      scopeMap = new Map();
-      this._discoveredSubagentsByScope.set(safeScope, scopeMap);
-      while (this._discoveredSubagentsByScope.size > USAGE_CACHE_MAX_SCOPES) {
-        this._discoveredSubagentsByScope.delete(this._discoveredSubagentsByScope.keys().next().value);
-      }
-    }
-    for (const raw of items) {
-      const cid = String(typeof raw === 'string' ? raw : raw?.id || raw?.cascadeId || '').trim().toLowerCase();
-      if (!GUID_RE.test(cid)) continue;
-      const pid = String(typeof raw === 'object' && raw ? raw.parentId || raw.parentConversationId || '' : '').trim().toLowerCase();
-      const prev = scopeMap.get(cid);
-      scopeMap.delete(cid);
-      scopeMap.set(cid, {
-        ...(prev || {}),
-        ...(GUID_RE.test(pid) && pid !== cid ? { parentId: pid } : {}),
-      });
-      while (scopeMap.size > 512) {
-        scopeMap.delete(scopeMap.keys().next().value);
-      }
-    }
-  }
-
-  _rememberVisibleMainIds(ids = []) {
-    if (!Array.isArray(ids) || ids.length === 0) return;
-    if (!this._lastVisibleMainIds) this._lastVisibleMainIds = new Set();
-    for (const raw of ids) {
-      const id = String(raw || '').trim().toLowerCase();
-      if (!GUID_RE.test(id)) continue;
-      this._lastVisibleMainIds.delete(id);
-      this._lastVisibleMainIds.add(id);
-      while (this._lastVisibleMainIds.size > 512) {
-        this._lastVisibleMainIds.delete(this._lastVisibleMainIds.values().next().value);
-      }
-    }
-  }
-
-  _collectArchiveExtraSignals(convDir, visibleMainIds = [], extraSubagents = null) {
-    const discoveredSubagents = new Map();
-    const localSubs = this._getDiscoveredSubagents?.('local');
-    if (localSubs instanceof Map) {
-      for (const [cid, info] of localSubs.entries()) {
-        if (GUID_RE.test(cid)) discoveredSubagents.set(cid.toLowerCase(), info || {});
-      }
-    }
-    // 融合渲染器活跃页面/AgentManager 零 RPC 采集到的子代理列表
-    if (Array.isArray(extraSubagents)) {
-      for (const raw of extraSubagents) {
-        const cid = String(typeof raw === 'string' ? raw : raw?.id || raw?.cascadeId || '').trim().toLowerCase();
-        if (!GUID_RE.test(cid)) continue;
-        const pid = String(typeof raw === 'object' && raw ? raw.parentId || raw.parentConversationId || '' : '').trim().toLowerCase();
-        if (!discoveredSubagents.has(cid)) {
-          discoveredSubagents.set(cid, GUID_RE.test(pid) && pid !== cid ? { parentId: pid } : {});
-        } else if (GUID_RE.test(pid) && pid !== cid && !discoveredSubagents.get(cid)?.parentId) {
-          discoveredSubagents.set(cid, { ...discoveredSubagents.get(cid), parentId: pid });
-        }
-      }
-    }
-    // 融合 MetricsStore 中已记录的委托子代理（delegatedConversations）
-    try {
-      const storeSessions = this._lazyStore?.sessions;
-      if (storeSessions instanceof Map) {
-        for (const [parentId, ent] of storeSessions.entries()) {
-          const delegated = Array.isArray(ent?.data?.delegatedConversations)
-            ? ent.data.delegatedConversations
-            : Array.isArray(ent?.delegatedConversations)
-              ? ent.delegatedConversations
-              : null;
-          if (!delegated) continue;
-          for (const rawChild of delegated) {
-            const cid = String(typeof rawChild === 'string' ? rawChild : rawChild?.id || rawChild?.cascadeId || '').trim().toLowerCase();
-            if (GUID_RE.test(cid) && cid !== String(parentId || '').toLowerCase() && !discoveredSubagents.has(cid)) {
-              discoveredSubagents.set(cid, { parentId: String(parentId || '').toLowerCase() });
-            }
-          }
-        }
-      }
-    } catch {}
-
-    const protectedMainIds = new Set();
-    if (this._lastVisibleMainIds instanceof Set) {
-      for (const id of this._lastVisibleMainIds) {
-        if (GUID_RE.test(id)) protectedMainIds.add(id);
-      }
-    }
-    for (const raw of Array.isArray(visibleMainIds) ? visibleMainIds : []) {
-      const id = String(raw || '').trim().toLowerCase();
-      if (GUID_RE.test(id)) protectedMainIds.add(id);
-    }
-
-    // 读取同级 chapter_titles/ 目录作为主对话辅助保护信号（不跨目录越界）
-    const chapterTitleIds = new Set();
-    try {
-      const chapDir = path.join(path.dirname(path.resolve(convDir)), 'chapter_titles');
-      if (fs.existsSync(chapDir)) {
-        const st = fs.lstatSync(chapDir);
-        if (!st.isSymbolicLink() && st.isDirectory()) {
-          for (const d of fs.readdirSync(chapDir, { withFileTypes: true })) {
-            if (d.isSymbolicLink() || !d.isFile()) continue;
-            const stem = d.name.replace(/\.[^.]+$/, '').toLowerCase();
-            if (GUID_RE.test(stem)) chapterTitleIds.add(stem);
-          }
-        }
-      }
-    } catch {}
-
-    return {
-      discoveredSubagents,
-      protectedMainIds,
-      chapterTitleIds,
-    };
-  }
-
-  _flushCatalogIndexFromMemory(arch, convDir, archiveDir) {
-    try {
-      const mod = arch || conversationArchive;
-      const warmSums = this._lazyStore?.client?.reader?.summaries || {};
-      const extraSignals = this._collectArchiveExtraSignals(convDir, []);
-      const hasWarm =
-        Object.keys(warmSums).length > 0 ||
-        extraSignals.discoveredSubagents.size > 0 ||
-        extraSignals.protectedMainIds.size > 0;
-      if (hasWarm) {
-        mod.saveCatalogIndex(archiveDir, warmSums, { mergeExisting: true, extraSignals });
-        return true;
-      }
-    } catch {}
-    return false;
-  }
-
-  async _checkActiveHostIdleState(_testOverrides = null) {
-    if (typeof _testOverrides?.checkIdle === 'function') {
-      return _testOverrides.checkIdle();
-    }
-    const localEntries = [];
-    for (const entry of this.sessions.values()) {
-      if (!entry || entry.session?.closed) continue;
-      const sc = resolveUsageScopeKey({ entry });
-      if (sc === 'local') localEntries.push(entry);
-    }
-    if (localEntries.length === 0) {
-      return { idle: true, runningCount: 0, domBusy: false, reason: 'no-active-local-window' };
-    }
-    for (const entry of localEntries) {
-      try {
-        const expr = buildRendererRpcExpression('CheckHostIdleState', {});
-        const evalRes = await entry.session.send(
-          'Runtime.evaluate',
-          { expression: expr, awaitPromise: true, returnByValue: true },
-          4000
-        );
-        const val = evalRes?.result?.value;
-        if (val && val.ok && val.data && val.data.idle === false) {
-          return val.data;
-        }
-      } catch {
-        // 无法确认窗口状态时保守按忙碌处理（仅在显式探测失败时防止误打扰）
-        return { idle: false, runningCount: 0, domBusy: false, reason: 'probe-failed' };
-      }
-    }
-    return { idle: true, runningCount: 0, domBusy: false, reason: 'idle' };
-  }
-
-  async _snapshotUsageBeforeArchive(candidateItems = [], { maxFetch = 24, timeoutMs = 8000 } = {}) {
-    if (!Array.isArray(candidateItems) || candidateItems.length === 0) return { fetched: 0, flushed: false };
-    const diskCache = this._getUsageDiskCacheScope('local', false);
-    const missing = [];
-    for (const it of candidateItems) {
-      const id = String(typeof it === 'string' ? it : it?.id || '').trim().toLowerCase();
-      if (!GUID_RE.test(id)) continue;
-      const hit = diskCache.get(id);
-      if (hit?.record && hasRealUsageRecord(hit.record)) continue;
-      const dbEntry = Array.isArray(it?.files) ? it.files.find((f) => f && f.suffix === 'db') : null;
-      const lmSec = Number(it?.mtimeMs || 0) > 0 ? Math.floor(Number(it.mtimeMs) / 1000) : 0;
-      const dbMtimeSec = Number(it?.dbMtimeMs || 0) > 0 ? Math.floor(Number(it.dbMtimeMs) / 1000) : lmSec;
-      const dbSize = Math.max(0, Number(dbEntry?.bytes || 0) || 0);
-      missing.push({
-        id,
-        stepCount: Number(it?.stepCount || 0) || 0,
-        lastModifiedSec: lmSec,
-        ...(dbMtimeSec > 0 ? { dbMtimeSec } : {}),
-        ...(dbSize > 0 ? { dbSize } : {}),
-        subagent: true,
-        ...(it?.parentId ? { parentId: it.parentId } : {}),
-      });
-      if (missing.length >= maxFetch) break;
-    }
-    if (missing.length === 0) {
-      this._flushUsageDiskCache();
-      return { fetched: 0, flushed: true };
-    }
-    let fetched = 0;
-    const deadline = Date.now() + Math.max(1000, timeoutMs);
-    for (let i = 0; i < missing.length && Date.now() < deadline; i += 6) {
-      const slice = missing.slice(i, i + 6);
-      try {
-        const res = await this.fetchUsageRollupBatch(slice, { action: 'fetch-batch', scopeKey: 'local' });
-        if (res?.ok && Array.isArray(res.records)) {
-          fetched += res.records.filter((r) => r && r.mode !== 'error').length;
-        }
-      } catch {
-        break;
-      }
-    }
-    this._flushUsageDiskCache();
-    return { fetched, flushed: true };
-  }
-
-  _resolveCdpQuitTarget(_testOverrides = null) {
-    if (_testOverrides?.cdpPort !== undefined) {
-      return {
-        cdpPort: Number(_testOverrides.cdpPort) || 0,
-        cdpBrowserWsPath: String(_testOverrides.cdpBrowserWsPath || '').trim(),
-      };
-    }
-    if (_testOverrides) {
-      return { cdpPort: 0, cdpBrowserWsPath: '' };
-    }
-    const verifiedPort = Number(this.browserPort) || 0;
-    const rawPort = this.overridePort || verifiedPort || discoverActivePort(this.overridePort, this.portFile) || 0;
-    const cdpPort = Number.isInteger(Number(rawPort)) && Number(rawPort) > 0 && Number(rawPort) <= 65535 ? Number(rawPort) : 0;
-    let cdpBrowserWsPath = '';
-    if (cdpPort > 0 && !this.overridePort) {
-      const files = this.portFile ? [this.portFile] : resolvePortFileCandidates();
-      for (const file of files) {
-        try {
-          const st = fs.lstatSync(file);
-          if (st.isSymbolicLink() || !st.isFile() || st.size > 2048) continue;
-          const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
-          const filePort = parseInt(String(lines[0] || '').trim(), 10);
-          const wsPath = String(lines[1] || '').trim();
-          if (filePort === cdpPort && wsPath.startsWith('/devtools/browser/') && !/[\r\n\s]/.test(wsPath)) {
-            cdpBrowserWsPath = wsPath;
-            break;
-          }
-        } catch {}
-      }
-    }
-    return { cdpPort, cdpBrowserWsPath };
-  }
-
-  async _handleStorageAction(action, _testOverrides = null, rawInput = {}) {
-    let acquiredArchiveLock = false;
-    if (action === 'archive-and-restart') {
-      if (rawInput?.confirm !== true) {
-        return { ok: false, action, error: 'confirmation_required' };
-      }
-      if (
-        this._archiveActionInFlight ||
-        (!_testOverrides && this._archiveScheduledAt > 0 && Date.now() - this._archiveScheduledAt < 15000)
-      ) {
-        return { ok: false, action, code: 'ARCHIVE_IN_PROGRESS', error: '已有归档或还原任务正在执行，请勿重复触发。' };
-      }
-      this._archiveActionInFlight = true;
-      acquiredArchiveLock = true;
-    }
-    try {
-      const arch = conversationArchive;
-      const now = Number.isFinite(_testOverrides?.now) ? _testOverrides.now : Date.now();
-      const forceFresh = Boolean(rawInput?.force);
-      const reqLang = typeof rawInput?.lang === 'string' && rawInput.lang.trim() ? rawInput.lang.trim() : 'en';
-      const labels = typeof arch.getStorageWorkbenchLabels === 'function' ? arch.getStorageWorkbenchLabels(reqLang) : null;
-      const fmtBatches = (list) =>
-        list.map((b) => [
-          b.batchName,
-          `${b.batchName} (${b.movedCount || 0}/${Number(b.movedMb) >= 1024 ? `${(Number(b.movedMb) / 1024).toFixed(2)} GB` : `${Math.round(Number(b.movedMb) || 0)} MB`})`,
-        ]);
-      if (action === 'storage-health' && !forceFresh && this._storageHealthCache && now - this._storageHealthAt < 300000) {
-        return this._storageHealthCache;
-      }
-      const convDir = _testOverrides?.convDir || arch.getDefaultConversationsDir();
-      const archiveDir = _testOverrides?.archiveDir || arch.getDefaultArchiveDir();
-
-      if (action === 'prepare-restore') {
-        const batches = arch.listArchiveBatches(archiveDir).slice(0, 12);
-        const rawBatch =
-          typeof rawInput?.batchName === 'string' && rawInput.batchName.trim()
-            ? rawInput.batchName.trim()
-            : typeof rawInput?.batch === 'string' && rawInput.batch.trim()
-              ? rawInput.batch.trim()
-              : 'latest';
-        let validatedBatch = 'latest';
-        try {
-          validatedBatch = arch.validateBatchSelector(rawBatch || 'latest');
-        } catch (err) {
-          return { ok: false, action, code: 'INVALID_BATCH', error: sanitizeSecretText(err?.message || 'invalid_batch'), batches };
-        }
-        const matched =
-          validatedBatch === 'latest'
-            ? batches[0] || null
-            : batches.find((b) => b.batchName === validatedBatch) || null;
-        if (!matched) {
-          return { ok: false, action, code: 'BATCH_NOT_FOUND', error: 'batch_not_found', batches, ...(labels ? { labels } : {}) };
-        }
-        const scriptPath = path.join(this.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-        const helpers = arch.writeHelperScripts({
-          scriptPath,
-          archiveDir,
-          restoreBatch: matched.batchName,
-          writeArchiveScript: false,
-          writeRestoreScript: true,
-        });
-        const chipText = labels?.restoreReadyTpl
-          ? labels.restoreReadyTpl.replace('{0}', matched.batchName).replace('{1}', helpers.restoreScriptPath)
-          : `${matched.batchName}: ${helpers.restoreScriptPath}`;
-        return {
-          ok: true,
-          action,
-          batchName: matched.batchName,
-          batches,
-          wbB: fmtBatches(batches),
-          ...helpers,
-          chipText,
-          clipPath: helpers.restoreScriptPath,
-          ...(labels ? { labels, wbL: [labels.summary, labels.archiveOldMain, labels.restoreBtn, labels.refreshBtn] } : {}),
-        };
-      }
-      let liveSummaries = null;
-      let visibleMainIds = [];
-      let pageSubagents = [];
-      const existingIdx = arch.loadCatalogIndex(archiveDir);
-      const parsedUpdatedAt = existingIdx?.updatedAt ? Date.parse(existingIdx.updatedAt) : NaN;
-      const idxAgeMs = Number.isFinite(parsedUpdatedAt) ? Math.max(0, now - parsedUpdatedAt) : Infinity;
-      const mustRefreshIndex =
-        action === 'prepare-archive' ||
-        action === 'archive-and-restart' ||
-        forceFresh ||
-        !existingIdx ||
-        idxAgeMs > 1800000 ||
-        (action === 'storage-health' && !this._lastStorageIndexRefreshAt);
-
-      if (mustRefreshIndex) {
-        const warmReaderSums = this._lazyStore?.client?.reader?.summaries;
-        this._telemetryInFlight = (this._telemetryInFlight || 0) + 1;
-        this._lastTelemetryActivityAt = Date.now();
-        try {
-          const client = await this.ensureLsClient();
-          const raw = await client.call('GetAllCascadeTrajectories', {
-            excludeSubtrajectories: false,
-            maxEntries: 4096,
-            includeVisibleMainIds: true,
-          });
-          if (raw?.trajectorySummaries && Object.keys(raw.trajectorySummaries).length > 0) {
-            liveSummaries = raw.trajectorySummaries;
-          }
-          if (Array.isArray(raw?.visibleMainIds) && raw.visibleMainIds.length > 0) {
-            visibleMainIds = raw.visibleMainIds;
-            this._rememberVisibleMainIds(visibleMainIds);
-          }
-          if (Array.isArray(raw?.discoveredSubagentIds) && raw.discoveredSubagentIds.length > 0) {
-            pageSubagents = raw.discoveredSubagentIds;
-            this._rememberDiscoveredSubagentList(pageSubagents, 'local');
-          }
-        } catch {
-        } finally {
-          this._telemetryInFlight = Math.max(0, (this._telemetryInFlight || 1) - 1);
-          this._lastTelemetryActivityAt = Date.now();
-        }
-        if (!liveSummaries && warmReaderSums && Object.keys(warmReaderSums).length > 0) {
-          liveSummaries = warmReaderSums;
-        }
-        const extraSignals = this._collectArchiveExtraSignals(convDir, visibleMainIds, pageSubagents);
-        const hasSignalData =
-          Boolean(liveSummaries && Object.keys(liveSummaries).length > 0) ||
-          extraSignals.protectedMainIds.size > 0 ||
-          extraSignals.discoveredSubagents.size > 0;
-        if (hasSignalData) {
-          try {
-            arch.saveCatalogIndex(archiveDir, liveSummaries || {}, { mergeExisting: true, extraSignals });
-            this._lastStorageIndexRefreshAt = now;
-          } catch {}
-        }
-      } else {
-        // 同轮 30 分钟冷却期内亦执行零 LS-RPC 轻量页面/内存增量刷新：
-        // 若存在本地活跃窗口，用 signalsOnly=true 仅读 DOM 与内存 AgentMgr（0 次 LS RPC、0 次 .db 唤醒），
-        // 把刚跑完的新 Swarm Worker / delegatedConversations / 侧栏白名单及时合入索引
-        try {
-          if (this.sessions && typeof this.sessions.values === 'function') {
-            let localEntry = null;
-            for (const entry of this.sessions.values()) {
-              if (!entry || entry.session?.closed || typeof entry.session?.send !== 'function') continue;
-              if (resolveUsageScopeKey({ entry }) === 'local') {
-                localEntry = entry;
-                break;
-              }
-            }
-            if (localEntry) {
-              const sigExpr = buildRendererRpcExpression('GetAllCascadeTrajectories', {
-                includeVisibleMainIds: true,
-                signalsOnly: true,
-              });
-              const evalRes = await localEntry.session
-                .send('Runtime.evaluate', { expression: sigExpr, awaitPromise: true, returnByValue: true }, 2500)
-                .catch(() => null);
-              const val = evalRes?.result?.value;
-              if (val && val.ok && val.data) {
-                const normSig = normalizeRendererSummaries(val.data);
-                if (Array.isArray(normSig?.visibleMainIds) && normSig.visibleMainIds.length > 0) {
-                  visibleMainIds = normSig.visibleMainIds;
-                  this._rememberVisibleMainIds(visibleMainIds);
-                }
-                if (Array.isArray(normSig?.discoveredSubagentIds) && normSig.discoveredSubagentIds.length > 0) {
-                  pageSubagents = normSig.discoveredSubagentIds;
-                  this._rememberDiscoveredSubagentList(pageSubagents, 'local');
-                }
-              }
-            }
-          }
-        } catch {}
-        const extraSignals = this._collectArchiveExtraSignals(convDir, visibleMainIds, pageSubagents);
-        const prevEntries = existingIdx?.entries || {};
-        let hasUnsavedDelta = false;
-        for (const cid of extraSignals.discoveredSubagents.keys()) {
-          if (extraSignals.protectedMainIds.has(cid) || extraSignals.chapterTitleIds.has(cid)) continue;
-          if (!prevEntries[cid] || prevEntries[cid].subagent !== true) {
-            hasUnsavedDelta = true;
-            break;
-          }
-        }
-        if (!hasUnsavedDelta) {
-          for (const mid of extraSignals.protectedMainIds) {
-            if (!prevEntries[mid] || prevEntries[mid].protectedMain !== true) {
-              hasUnsavedDelta = true;
-              break;
-            }
-          }
-        }
-        if (hasUnsavedDelta) {
-          try {
-            arch.saveCatalogIndex(archiveDir, {}, { mergeExisting: true, extraSignals });
-            this._lastStorageIndexRefreshAt = now;
-          } catch {}
-        }
-      }
-
-      // 只读获取本机 language_server 内存（测试传入自定义 convDir 且未指定 memory hook 时跳过真机进程查询）
-      let lsMemoryMb = null;
-      if (Number.isFinite(_testOverrides?.lsMemoryMb)) {
-        lsMemoryMb = Number(_testOverrides.lsMemoryMb);
-      } else if (typeof _testOverrides?.getMemoryStats === 'function') {
-        const mem = await _testOverrides.getMemoryStats();
-        if (mem?.ok && Number.isFinite(mem.totalMb)) lsMemoryMb = mem.totalMb;
-      } else if (!_testOverrides?.convDir) {
-        const mem = await arch.getLanguageServerMemoryStatsAsync();
-        if (mem?.ok && Number.isFinite(mem.totalMb) && mem.totalMb > 0) lsMemoryMb = mem.totalMb;
-      }
-
-      const subagentHours = Number.isFinite(Number(rawInput?.subagentMaxAgeHours))
-        ? Number(rawInput.subagentMaxAgeHours)
-        : arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS;
-
-      const scan =
-        typeof arch.scanConversationStorageAsync === 'function'
-          ? await arch.scanConversationStorageAsync({
-              convDir,
-              archiveDir,
-              summaries: null,
-              subagentMaxAgeHours: subagentHours,
-              lsMemoryMb,
-              now,
-            })
-          : arch.scanConversationStorage({
-              convDir,
-              archiveDir,
-              summaries: null,
-              subagentMaxAgeHours: subagentHours,
-              lsMemoryMb,
-              now,
-            });
-
-      const batches = arch.listArchiveBatches(archiveDir);
-      const recentBatches = batches.slice(0, 12);
-      const lastArchiveResult = arch.readLastArchiveResult(archiveDir);
-      const guardState = this._readStorageGuardState();
-      const base = {
-        ok: true,
-        action,
-        totalMb: scan.totalMb,
-        walMb: scan.walMb,
-        conversationCount: scan.conversationCount,
-        mainCount: scan.mainCount,
-        mainMb: scan.mainMb,
-        subagentCount: scan.subagentCount,
-        subagentMb: scan.subagentMb,
-        unknownCount: scan.unknownCount,
-        unknownMb: scan.unknownMb,
-        archivableSubagentCount: scan.archivableSubagentCount,
-        archivableSubagentMb: scan.archivableSubagentMb,
-        archivableOldMainCount: scan.archivableOldMainCount,
-        archivableOldMainMb: scan.archivableOldMainMb,
-        lsMemoryMb: scan.lsMemoryMb,
-        warn: scan.warn,
-        warnReasons: scan.warnReasons,
-        warnThresholds: scan.warnThresholds,
-        archiveDir: scan.archiveDir,
-        autoArchiveOnExit: this._getAutoArchiveOnExitSetting(),
-        batchesCount: batches.length,
-        batches: recentBatches,
-        latestBatch: batches[0] || null,
-        lastArchiveResult,
-        snoozeUntilMs: guardState.snoozeUntilMs,
-      };
-
-      if (action === 'storage-detail') {
-        const topConsumers = Array.isArray(scan.topConsumers) ? scan.topConsumers : [];
-        const detailObj = {
-          ...base,
-          subagentMaxAgeHours: subagentHours,
-          topConsumers,
-          batches: recentBatches,
-        };
-        const detailText =
-          typeof arch.formatStorageDetailReport === 'function'
-            ? arch.formatStorageDetailReport(detailObj, reqLang)
-            : '';
-        return {
-          ...detailObj,
-          detailText,
-          wbB: fmtBatches(recentBatches),
-          ...(labels ? { labels, wbL: [labels.summary, labels.archiveOldMain, labels.restoreBtn, labels.refreshBtn] } : {}),
-        };
-      }
-
-      if (action === 'prepare-archive') {
-        const mode =
-          rawInput?.mode === 'subagents+old-main' || rawInput?.oldMain === true
-            ? 'subagents+old-main'
-            : 'subagents';
-        if (mode === 'subagents+old-main' && rawInput?.confirm !== true) {
-          return { ok: false, action, error: 'confirmation_required', mode };
-        }
-        const snapshotTargets =
-          mode === 'subagents+old-main'
-            ? [...(scan.archivableSubagents || []), ...(scan.archivableOldMain || [])]
-            : [...(scan.archivableSubagents || [])];
-        if (snapshotTargets.length > 0 && !_testOverrides?.skipUsageSnapshot) {
-          await this._snapshotUsageBeforeArchive(snapshotTargets).catch(() => {});
-        }
-        const scriptPath = path.join(this.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-        // old-main 预设仅写独立 archive-old-main.*，绝不覆盖默认子代理归档脚本或默认还原脚本
-        const helpers = arch.writeHelperScripts({
-          scriptPath,
-          archiveDir,
-          mode,
-          subagentMaxAgeHours: subagentHours,
-          writeArchiveScript: true,
-          writeRestoreScript: mode !== 'subagents+old-main',
-        });
-        this._storageHealthCache = null;
-        this._storageHealthAt = 0;
-        const fmtMbChip = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
-        const totalArchCount = (base.archivableSubagentCount || 0) + (base.archivableOldMainCount || 0);
-        const totalArchMb = (Number(base.archivableSubagentMb) || 0) + (Number(base.archivableOldMainMb) || 0);
-        const extraChip =
-          mode === 'subagents+old-main'
-            ? labels?.oldMainReadyTpl
-              ? labels.oldMainReadyTpl
-                  .replace('{0}', String(totalArchCount))
-                  .replace('{1}', fmtMbChip(totalArchMb))
-                  .replace('{2}', helpers.archiveScriptPath)
-              : `${totalArchCount} (${fmtMbChip(totalArchMb)}) · ${helpers.archiveScriptPath}`
-            : undefined;
-        return {
-          ...base,
-          ...helpers,
-          wbB: fmtBatches(recentBatches),
-          ...(extraChip ? { chipText: extraChip, clipPath: helpers.archiveScriptPath } : {}),
-          ...(labels ? { labels, wbL: [labels.summary, labels.archiveOldMain, labels.restoreBtn, labels.refreshBtn] } : {}),
-        };
-      }
-
-      if (action === 'archive-and-restart') {
-        if (_testOverrides?.forceBusy !== true) {
-          const idleState = await this._checkActiveHostIdleState(_testOverrides);
-          if (!idleState?.idle) {
-            return {
-              ok: false,
-              action,
-              code: 'HOST_BUSY',
-              error: '检测到 AI 正在生成或 Swarm 任务运行中，请等待空闲后再执行归档并重启。',
-              idleState,
-            };
-          }
-        }
-        const snapRes =
-          scan.archivableSubagents?.length > 0 && !_testOverrides?.skipUsageSnapshot
-            ? await this._snapshotUsageBeforeArchive(scan.archivableSubagents, { maxFetch: 24, timeoutMs: 6000 }).catch(() => ({ fetched: 0, flushed: false }))
-            : { fetched: 0, flushed: true };
-        this._flushUsageDiskCache();
-
-        let host = null;
-        if (typeof _testOverrides?.detectHost === 'function') {
-          host = await _testOverrides.detectHost();
-        } else if (typeof this.cdp?.detectRunningAntigravityHost === 'function') {
-          try { host = await this.cdp.detectRunningAntigravityHost(); } catch {}
-        }
-
-        const cdpTarget = this._resolveCdpQuitTarget(_testOverrides);
-        const scriptPath = path.join(this.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-        const spawnRes = arch.spawnDetachedArchiveTask(
-          {
-            action: 'archive-and-restart',
-            convDir,
-            archiveDir,
-            hostPid: host?.pid || 0,
-            cdpPort: cdpTarget.cdpPort,
-            cdpBrowserWsPath: cdpTarget.cdpBrowserWsPath,
-            exePath: host?.exePath || '',
-            gracefulQuit: true,
-            relaunch: true,
-            mode: 'subagents',
-            subagentMaxAgeHours: subagentHours,
-            settleMs: 4000,
-          },
-          {
-            scriptPath,
-            spawnHook: _testOverrides?.spawnHook,
-            disableWmiBreakaway: Boolean(_testOverrides?.disableWmiBreakaway),
-          }
-        );
-        if (spawnRes?.spawned) {
-          // 防止宿主优雅退出期间 tick()/stop() 并发启动 auto-exit-archive 与当前手动归档任务冲突
-          this._autoArchiveExitRan = true;
-          if (!_testOverrides) this._archiveScheduledAt = Date.now();
-        }
-        this._storageHealthCache = null;
-        this._storageHealthAt = 0;
-        return {
-          ...base,
-          ok: Boolean(spawnRes?.spawned),
-          ...(spawnRes?.spawned ? {} : { code: spawnRes?.code || 'SPAWN_FAILED', error: spawnRes?.error || 'Failed to launch detached archive task' }),
-          scheduled: Boolean(spawnRes?.spawned),
-          method: spawnRes?.method || 'custom',
-          snapshottedUsageCount: snapRes.fetched || 0,
-        };
-      }
-
-      this._storageHealthCache = base;
-      this._storageHealthAt = now;
-      return base;
-    } catch (err) {
-      return { ok: false, action, error: sanitizeSecretText(err?.message || err) };
-    } finally {
-      if (acquiredArchiveLock) {
-        this._archiveActionInFlight = false;
-      }
-    }
-  }
-
-  async _handleRestoreArchiveAction(rawInput = {}, _testOverrides = null) {
-    try {
-      const arch = conversationArchive;
-      const convDir = _testOverrides?.convDir || arch.getDefaultConversationsDir();
-      const archiveDir = _testOverrides?.archiveDir || arch.getDefaultArchiveDir();
-      const batches = arch.listArchiveBatches(archiveDir);
-      const lastArchiveResult = arch.readLastArchiveResult(archiveDir);
-      if (rawInput?.listOnly === true) {
-        return { ok: true, action: 'restore-archive', batches, lastArchiveResult };
-      }
-      if (rawInput?.confirm !== true) {
-        return { ok: false, action: 'restore-archive', error: 'confirmation_required', batches };
-      }
-      if (this._archiveActionInFlight || (!_testOverrides && this._archiveScheduledAt > 0 && Date.now() - this._archiveScheduledAt < 15000)) {
-        return { ok: false, action: 'restore-archive', code: 'ARCHIVE_IN_PROGRESS', error: '已有归档或还原任务正在执行，请勿重复触发。', batches };
-      }
-      this._archiveActionInFlight = true;
-      try {
-        if (_testOverrides?.forceBusy !== true) {
-          const idleState = await this._checkActiveHostIdleState(_testOverrides);
-          if (!idleState?.idle) {
-            return {
-              ok: false,
-              action: 'restore-archive',
-              code: 'HOST_BUSY',
-              error: '检测到 AI 正在生成或 Swarm 任务运行中，请等待空闲后再执行无损还原并重启。',
-              idleState,
-              batches,
-            };
-          }
-        }
-        if (batches.length === 0) {
-          return { ok: false, action: 'restore-archive', code: 'NO_BATCH', error: '未找到任何历史归档批次。', batches: [] };
-        }
-        const rawBatch =
-          typeof rawInput?.batchName === 'string' && rawInput.batchName.trim()
-            ? rawInput.batchName.trim()
-            : typeof rawInput?.batch === 'string' && rawInput.batch.trim()
-              ? rawInput.batch.trim()
-              : 'latest';
-        let batchName = 'latest';
-        try {
-          batchName = arch.validateBatchSelector(rawBatch);
-        } catch (err) {
-          return {
-            ok: false,
-            action: 'restore-archive',
-            code: 'INVALID_BATCH',
-            error: sanitizeSecretText(err?.message || 'invalid_batch'),
-            batches,
-          };
-        }
-        const matchedBatch =
-          batchName === 'latest'
-            ? batches[0] || null
-            : batches.find((b) => b.batchName === batchName) || null;
-        if (!matchedBatch) {
-          return { ok: false, action: 'restore-archive', code: 'BATCH_NOT_FOUND', error: 'batch_not_found', batches };
-        }
-        const resolvedBatchName = matchedBatch.batchName;
-        let host = null;
-        if (typeof _testOverrides?.detectHost === 'function') {
-          host = await _testOverrides.detectHost();
-        } else if (typeof this.cdp?.detectRunningAntigravityHost === 'function') {
-          try { host = await this.cdp.detectRunningAntigravityHost(); } catch {}
-        }
-        const cdpTarget = this._resolveCdpQuitTarget(_testOverrides);
-        const scriptPath = path.join(this.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-        const spawnRes = arch.spawnDetachedArchiveTask(
-          {
-            action: 'restore-and-restart',
-            convDir,
-            archiveDir,
-            hostPid: host?.pid || 0,
-            cdpPort: cdpTarget.cdpPort,
-            cdpBrowserWsPath: cdpTarget.cdpBrowserWsPath,
-            exePath: host?.exePath || '',
-            gracefulQuit: true,
-            relaunch: true,
-            batchName: resolvedBatchName,
-            settleMs: 4000,
-          },
-          {
-            scriptPath,
-            spawnHook: _testOverrides?.spawnHook,
-            disableWmiBreakaway: Boolean(_testOverrides?.disableWmiBreakaway),
-          }
-        );
-        if (spawnRes?.spawned) {
-          // 防止随后宿主退出时 auto-exit-archive 把刚刚无损还原的批次又移回归档目录
-          this._autoArchiveExitRan = true;
-          if (!_testOverrides) this._archiveScheduledAt = Date.now();
-        }
-        this._storageHealthCache = null;
-        this._storageHealthAt = 0;
-        return {
-          ok: Boolean(spawnRes?.spawned),
-          ...(spawnRes?.spawned ? {} : { code: spawnRes?.code || 'SPAWN_FAILED', error: spawnRes?.error || 'Failed to launch detached restore task' }),
-          action: 'restore-archive',
-          scheduled: Boolean(spawnRes?.spawned),
-          batchName: resolvedBatchName,
-          batchesCount: batches.length,
-          method: spawnRes?.method || 'custom',
-        };
-      } finally {
-        this._archiveActionInFlight = false;
-      }
-    } catch (err) {
-      return { ok: false, action: 'restore-archive', error: sanitizeSecretText(err?.message || err) };
-    }
-  }
-
-  async _handleStorageSnoozeAction(rawInput = {}) {
-    const hours = Math.max(1, Math.min(168, Number(rawInput?.hours) || 24));
-    const snoozeUntilMs = Date.now() + hours * 3600000;
-    this._writeStorageGuardState({ snoozeUntilMs });
-    this._storageHealthCache = null;
-    this._storageHealthAt = 0;
-    const dismissExpr = buildStorageGuardDismissExpression();
-    for (const entry of this.sessions.values()) {
-      if (entry && !entry.session?.closed) {
-        await entry.session.evaluate(dismissExpr).catch(() => {});
-      }
-    }
-    return { ok: true, action: 'storage-snooze', hours, snoozeUntilMs };
-  }
-
-  async _handleGoMemLimitAction(action, rawInput = {}) {
-    const testOpts = rawInput?._testOverrides && typeof rawInput._testOverrides === 'object' ? rawInput._testOverrides : {};
-    if (action === 'gomemlimit-set') {
-      const res = await setGoMemLimit(rawInput?.value, testOpts);
-      return { ...res, action };
-    }
-    if (action === 'gomemlimit-clear') {
-      const res = await clearGoMemLimit(testOpts);
-      return { ...res, action };
-    }
-    const res = await getGoMemLimitStatus(testOpts);
-    return { ...res, action: 'gomemlimit-status' };
-  }
-
-  async _handleAddonsAction(action, rawInput = {}) {
-    const envOverride = rawInput?._testOverrides?.env || process.env;
-    if (!isAddonsLabEnabled(envOverride)) {
-      return { ok: false, action, error: 'addons_lab_disabled' };
-    }
-    const registry = rawInput?._testOverrides?.addonRegistry || this.addonRegistry;
-    if (!registry) {
-      return { ok: false, action, error: 'addon_registry_unavailable' };
-    }
-    if (action === 'addons-list') {
-      const res = registry.listAddons();
-      return { ...res, action, labEnabled: true };
-    }
-    if (action === 'addons-status') {
-      const targetId = rawInput?.id || rawInput?.addonId || '';
-      if (typeof targetId === 'string' && targetId.trim()) {
-        const res = registry.getAddonStatus(targetId.trim());
-        return { ...res, action, labEnabled: true };
-      }
-      const res = registry.listAddons();
-      return { ...res, action, labEnabled: true };
-    }
-    if (action === 'addons-install') {
-      const res = await registry.install({
-        manifestUrl: rawInput?.manifestUrl,
-        expectedManifestSha256: rawInput?.expectedManifestSha256 ?? null,
-        id: rawInput?.id || rawInput?.addonId || null,
-      });
-      return { ...res, action, labEnabled: true };
-    }
-    if (action === 'addons-remove') {
-      const res = registry.remove(rawInput?.id || rawInput?.addonId);
-      return { ...res, action, labEnabled: true };
-    }
-    return { ok: false, action, error: 'unknown_addons_action' };
-  }
-
-  async _resolveStorageGuardLanguage(targetEntry, cfg = null, _testOverrides = null) {
-    let i18nCore = null;
-    try {
-      i18nCore = require(path.join(this.rootDir, 'i18n-core.js'));
-    } catch {}
-    const normalizeLang = (raw, fallback = 'en') => {
-      if (typeof i18nCore?.normalizeLanguage === 'function') {
-        return i18nCore.normalizeLanguage(raw, fallback);
-      }
-      const s = String(raw || '').trim().toLowerCase().replace(/_/g, '-').split(/[.@]/)[0];
-      if (!s) return fallback;
-      if (s === 'en' || s.startsWith('en-')) return 'en';
-      if (s === 'ja' || s.startsWith('ja-')) return 'ja';
-      if (s === 'ko' || s.startsWith('ko-')) return 'ko';
-      if (s === 'es' || s.startsWith('es-')) return 'es';
-      if (s === 'fr' || s.startsWith('fr-')) return 'fr';
-      if (s === 'de' || s.startsWith('de-')) return 'de';
-      if (s === 'yue' || s.startsWith('yue-') || s === 'zh-yue') return 'zh-CN';
-      if (/^zh-(?:tw|hk|mo|hant)(?:-|$)/.test(s)) return 'zh-TW';
-      if (s === 'zh' || s.startsWith('zh-')) return 'zh-CN';
-      return fallback;
-    };
-
-    const rawCfgLang = String((cfg && (cfg.language || cfg.lang)) || '').trim();
-    if (rawCfgLang && rawCfgLang.toLowerCase() !== 'auto') {
-      return normalizeLang(rawCfgLang, 'en');
-    }
-
-    // language 为 'auto' 或缺省时，按与 ui-runtime.js 一致的优先级探测目标页面：
-    // data-ag-cs-lang（排除 'auto'）-> navigator.language / navigator.languages[0] -> html[lang]
-    let pageLang = '';
-    if (typeof _testOverrides?.pageLang === 'string') {
-      const ovLang = _testOverrides.pageLang.trim();
-      if (ovLang && ovLang.toLowerCase() !== 'auto') pageLang = ovLang;
-    } else if (targetEntry?.session && !targetEntry.session.closed && typeof targetEntry.session.send === 'function') {
-      try {
-        const langProbeExpr =
-          "(() => { try { const pick = (v) => (typeof v === 'string' && v.trim() && v.trim().toLowerCase() !== 'auto' ? v.trim() : ''); const r = typeof document !== 'undefined' ? document.documentElement : null; const nav = typeof navigator !== 'undefined' ? navigator : null; return pick(r && r.getAttribute && r.getAttribute('data-ag-cs-lang')) || pick(nav && nav.language) || pick(nav && Array.isArray(nav.languages) && nav.languages[0]) || pick(r && r.lang) || ''; } catch { return ''; } })()";
-        const probeRes = await targetEntry.session.send(
-          'Runtime.evaluate',
-          { expression: langProbeExpr, returnByValue: true },
-          1500
-        );
-        const val = probeRes?.result?.value;
-        if (typeof val === 'string' && val.trim() && val.trim().toLowerCase() !== 'auto') {
-          pageLang = val.trim();
-        }
-      } catch {}
-    }
-    if (pageLang) {
-      const normPage = normalizeLang(pageLang, '');
-      if (normPage) return normPage;
-    }
-
-    // 页面尚未标注语言时回退至系统 locale（与 cdp.js detectSystemUiLocale / resolveSystemLangNode 保持一致）
-    let sysLocale = typeof _testOverrides?.systemLocale === 'string' ? _testOverrides.systemLocale.trim() : '';
-    if (!sysLocale) {
-      if (typeof this.cdp?.detectSystemUiLocale === 'function') {
-        try {
-          sysLocale = String(this.cdp.detectSystemUiLocale() || '').trim();
-        } catch {
-          sysLocale = '';
-        }
-      }
-      if (!sysLocale) {
-        try {
-          const candidates = [process.env.LC_ALL, process.env.LC_MESSAGES, process.env.LANG];
-          for (let i = 0; i < candidates.length; i += 1) {
-            const val = String(candidates[i] || '').trim();
-            if (val && !/^(?:c|posix)(?:[.@]|$)/i.test(val)) {
-              sysLocale = val;
-              break;
-            }
-          }
-          if (!sysLocale) {
-            sysLocale = Intl.DateTimeFormat().resolvedOptions().locale || '';
-          }
-        } catch {
-          sysLocale = '';
-        }
-      }
-    }
-    return normalizeLang(sysLocale, 'en');
-  }
-
-  async _checkStorageGuardAndNotify(_testOverrides = null) {
-    if (!this.running && !_testOverrides) return { shown: false, reason: 'not-running' };
-    const now = Number.isFinite(_testOverrides?.now) ? _testOverrides.now : Date.now();
-    const state = this._readStorageGuardState();
-    if (state.snoozeUntilMs > now) {
-      return { shown: false, reason: 'snoozed', snoozeUntilMs: state.snoozeUntilMs };
-    }
-    if (!_testOverrides && this._storageGuardBannerShownAt > 0 && now - this._storageGuardBannerShownAt < 1800000) {
-      return { shown: false, reason: 'cooldown' };
-    }
-    const localEntries = [];
-    for (const entry of this.sessions.values()) {
-      if (!entry || entry.session?.closed) continue;
-      const sc = resolveUsageScopeKey({ entry });
-      if (sc === 'local') localEntries.push(entry);
-    }
-    if (localEntries.length === 0) {
-      return { shown: false, reason: 'no-local-window' };
-    }
-
-    const health = await this._handleStorageAction('storage-health', _testOverrides, { force: Boolean(_testOverrides) });
-    if (!health?.ok || !health.warn) {
-      return { shown: false, reason: 'healthy', health };
-    }
-
-    const idleState = await this._checkActiveHostIdleState(_testOverrides);
-    if (!idleState?.idle) {
-      return { shown: false, reason: 'host-busy', idleState, health };
-    }
-
-    const targetEntry = localEntries[0];
-    let ui = {};
-    let resolvedLang = 'en';
-    try {
-      const cfg =
-        _testOverrides?.config && typeof _testOverrides.config === 'object'
-          ? _testOverrides.config
-          : this.cdp?.readConfig?.() || {};
-      resolvedLang = await this._resolveStorageGuardLanguage(targetEntry, cfg, _testOverrides);
-      const locales = require(path.join(this.rootDir, 'i18n-locales.js'));
-      ui = locales.getUiStrings(resolvedLang) || {};
-    } catch {}
-
-    const fmtMb = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
-    const tpl = ui.storageGuardSummaryTpl || 'DB {0} · Subagents {1} ({2}) · LS Memory {3}';
-    const summaryText = tpl
-      .replace(/\{0\}/g, fmtMb(health.totalMb))
-      .replace(/\{1\}/g, String(health.archivableSubagentCount || 0))
-      .replace(/\{2\}/g, fmtMb(health.archivableSubagentMb || health.subagentMb || 0))
-      .replace(/\{3\}/g, health.lsMemoryMb ? fmtMb(health.lsMemoryMb) : '—');
-
-    const closeLabels = {
-      'zh-CN': '关闭',
-      'zh-TW': '關閉',
-      en: 'Close',
-      ja: '閉じる',
-      ko: '닫기',
-      es: 'Cerrar',
-      fr: 'Fermer',
-      de: 'Schließen',
-    };
-    const expr = buildStorageGuardBannerExpression({
-      autoArchiveOnExit: Boolean(health.autoArchiveOnExit),
-      copy: {
-        title: ui.storageGuardTitle || 'Memory & Conversation DB Guard',
-        close: closeLabels[resolvedLang] || 'Close',
-        summary: summaryText,
-        archiveRestartBtn: ui.storageArchiveRestartBtn || 'Archive & Restart',
-        enableAutoExitBtn: ui.storageGuardEnableAutoExitBtn || 'Enable Auto-Archive on Exit',
-        autoExitEnabledMsg: ui.storageAutoExitEnabledMsg || 'Auto-archive on exit enabled',
-        snooze24hBtn: ui.storageGuardSnooze24hBtn || 'Snooze 24h',
-        confirmDesc:
-          ui.storageArchiveRestartConfirmDesc ||
-          'Will save token ledger, close Antigravity gracefully, move finished subagents (>2h) without deleting any files, keep all main chats, and restart.',
-        cancelBtn: ui.uninstallCancelBtn || 'Cancel',
-        confirmBtn: ui.storageArchiveRestartConfirmBtn || 'Confirm Archive & Restart',
-        runningMsg: ui.storageArchiveRestartRunning || 'Saving token ledger & starting safe archiver...',
-        scheduledMsg: ui.storageArchiveRestartScheduled || 'Safe offline archive & restart scheduled.',
-        busyBlockedMsg: ui.storageGuardBusyMsg || 'AI or Swarm is running; retry when idle.',
-      },
-    });
-
-    const evalRes = await targetEntry.session
-      .send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)
-      .catch(() => null);
-    const mounted = Boolean(evalRes?.result?.value?.mounted);
-    if (mounted) {
-      this._storageGuardBannerShownAt = now;
-      if (!state.firstPromptShownAt) {
-        this._writeStorageGuardState({ firstPromptShownAt: now });
-      }
-    }
-    return { shown: mounted, lang: resolvedLang, health, idleState };
-  }
-
-  async _maybeRunAutoArchiveOnExit(_testOverrides = null) {
-    if (this._autoArchiveInFlight || this._autoArchiveExitRan) return { ran: false, reason: 'already-ran' };
-    if (this._archiveScheduledAt > 0 && Date.now() - this._archiveScheduledAt < 60000) {
-      return { ran: false, reason: 'manual-archive-scheduled' };
-    }
-    if (!this._sawLiveHost && !_testOverrides?.forceSawHost) return { ran: false, reason: 'no-prior-host' };
-    const enabled =
-      _testOverrides?.autoArchiveOnExit !== undefined
-        ? Boolean(_testOverrides.autoArchiveOnExit)
-        : this._getAutoArchiveOnExitSetting();
-    if (!enabled) return { ran: false, reason: 'disabled-by-default' };
-
-    this._autoArchiveInFlight = true;
-    try {
-      const arch = conversationArchive;
-      const sleepFn =
-        typeof _testOverrides?.sleep === 'function' ? _testOverrides.sleep : (ms) => new Promise((r) => setTimeout(r, ms));
-      const checkRunning =
-        typeof _testOverrides?.checkRunning === 'function' ? _testOverrides.checkRunning : arch.isLanguageServerRunning;
-      const safeRunning = () => {
-        try { return Boolean(checkRunning()); } catch { return true; }
-      };
-      const settleMs = Number.isFinite(_testOverrides?.settleMs) ? _testOverrides.settleMs : 4000;
-      const recheckGapMs = Number.isFinite(_testOverrides?.recheckGapMs) ? _testOverrides.recheckGapMs : 1500;
-
-      // 首次静置 3~5 秒并确认宿主与 language_server 已完全退出
-      if (settleMs > 0) await sleepFn(settleMs);
-      if (safeRunning() || (!_testOverrides && discoverActivePort(this.overridePort, this.portFile))) {
-        return { ran: false, reason: 'host-still-running' };
-      }
-      // 二次 fail-closed 复检
-      if (recheckGapMs > 0) await sleepFn(recheckGapMs);
-      if (safeRunning() || (!_testOverrides && discoverActivePort(this.overridePort, this.portFile))) {
-        return { ran: false, reason: 'host-restarted' };
-      }
-
-      const convDir = _testOverrides?.convDir || arch.getDefaultConversationsDir();
-      const archiveDir = _testOverrides?.archiveDir || arch.getDefaultArchiveDir();
-      // 独立 Daemon 退出归档前同步把内存中最新发现的子代理/摘要增量合并落盘，避免新子代理落入 unknown 漏归档
-      this._flushCatalogIndexFromMemory(arch, convDir, archiveDir);
-      const res = arch.archiveConversations({
-        convDir,
-        archiveDir,
-        mode: 'subagents',
-        subagentMaxAgeHours: arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
-        checkRunning: safeRunning,
-      });
-      arch.writeLastArchiveResult(archiveDir, { ...res, action: 'auto-exit-archive', relaunched: false });
-      this._autoArchiveExitRan = true;
-      this._sawLiveHost = false;
-      this._storageHealthCache = null;
-      this._storageHealthAt = 0;
-      this.log(`[storage-guard] Auto-archive on exit finished (ok=${res.ok}, moved=${res.movedCount || 0}, mb=${res.movedMb || 0})`);
-      return { ran: true, result: res };
-    } catch (err) {
-      this.log(`[storage-guard] Auto-archive on exit error: ${sanitizeSecretText(err?.message || err)}`);
-      return { ran: false, reason: 'error', error: sanitizeSecretText(err?.message || err) };
-    } finally {
-      this._autoArchiveInFlight = false;
-    }
-  }
-
-  async _handleUninstallAction(rawInput = {}) {
-    if (rawInput?.confirm !== true) {
-      return { ok: false, action: 'uninstall', error: 'confirmation_required' };
-    }
-    this._isUninstalling = true;
-    const purgeData = rawInput?.purgeData === true;
-    const ov = rawInput?._testOverrides && typeof rawInput._testOverrides === 'object' ? rawInput._testOverrides : null;
-    const platform = ov?.platform || process.platform;
-    const lstatFn = typeof ov?.lstatSync === 'function' ? ov.lstatSync : fs.lstatSync;
-    const spawnFn = typeof ov?.spawn === 'function' ? ov.spawn : spawn;
-
-    let installerPath = null;
-    if (ov && Object.prototype.hasOwnProperty.call(ov, 'installerPath')) {
-      installerPath = ov.installerPath || null;
-    } else if (platform === 'win32') {
-      const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-      installerPath = path.join(localAppData, 'obsidian-prism', 'obsidian-prism-installer.exe');
-    } else if (platform === 'darwin') {
-      installerPath = path.join(os.homedir(), 'Library', 'Application Support', 'obsidian-prism', 'obsidian-prism-installer');
-    }
-
-    let engine = null;
-    let spawnCmd = null;
-    let spawnArgs = [];
-    let spawnEnv = null;
-
-    if (installerPath) {
-      try {
-        const lst = lstatFn(installerPath);
-        if (lst && typeof lst.isSymbolicLink === 'function' && lst.isSymbolicLink()) {
-          return { ok: false, action: 'uninstall', error: 'refused_symlink_installer' };
-        }
-        if (lst && typeof lst.isFile === 'function' && lst.isFile()) {
-          engine = 'installer';
-          spawnCmd = installerPath;
-          spawnArgs = ['--uninstall', '--silent', ...(purgeData ? ['--purge-data'] : [])];
-        }
-      } catch (err) {
-        if (err && err.code !== 'ENOENT') {
-          return { ok: false, action: 'uninstall', error: sanitizeSecretText(err?.message || err) };
-        }
-      }
-    }
-
-    if (!spawnCmd) {
-      engine = 'source-script';
-      let scriptPath = null;
-      if (ov && Object.prototype.hasOwnProperty.call(ov, 'installScriptPath')) {
-        scriptPath = ov.installScriptPath || null;
-      } else {
-        const repoDir = this.resolveGitRepoDir();
-        const candidates = [
-          repoDir ? path.join(repoDir, 'tools', 'install-plugin.cjs') : null,
-          path.join(this.rootDir, 'tools', 'install-plugin.cjs'),
-        ].filter(Boolean);
-        for (const cand of candidates) {
-          try {
-            const st = lstatFn(cand);
-            if (st && !st.isSymbolicLink() && st.isFile()) {
-              scriptPath = cand;
-              break;
-            }
-          } catch {}
-        }
-      }
-
-      const inlineRunner = scriptPath
-        ? "setTimeout(async()=>{try{const m=require(process.env.AG_PRISM_UNINSTALL_SCRIPT);await m.uninstallPlugin({targetDir:process.env.AG_PRISM_UNINSTALL_TARGET,purgeData:process.env.AG_PRISM_PURGE_DATA==='1',cdpPort:Number(process.env.AG_PRISM_CDP_PORT)||undefined});}catch{}process.exit(0);},400);"
-        : "setTimeout(()=>{try{const fs=require('fs'),path=require('path'),os=require('os');const t=process.env.AG_PRISM_UNINSTALL_TARGET;if(t){const r=path.resolve(t),h=path.resolve(os.homedir()),segs=r.split(/[\\\\/]+/).map(s=>s.toLowerCase()),rl=['conversations_archive','prism-knowledge-space','antigravity-spark'],prot=[path.parse(r).root,h,path.join(h,'.gemini'),path.join(h,'.gemini','config'),path.join(h,'.gemini','antigravity')].map(p=>p.toLowerCase());if(!prot.includes(r.toLowerCase())&&!rl.some(k=>segs.includes(k))&&fs.existsSync(r)&&!fs.lstatSync(r).isSymbolicLink())fs.rmSync(r,{recursive:true,force:true});}const cfgDir=path.join(os.homedir(),'.gemini','config'),cfg=path.join(cfgDir,'config.json');if(fs.existsSync(cfg)&&!fs.lstatSync(cfg).isSymbolicLink()){const d=JSON.parse(fs.readFileSync(cfg,'utf8'));if(d&&typeof d==='object'){if(d.plugins)delete d.plugins['obsidian-prism'];if(d.sidecars)delete d.sidecars['obsidian-prism/daemon'];const tmp=cfg+'.tmp.'+process.pid;fs.writeFileSync(tmp,JSON.stringify(d,null,2)+'\\n',{mode:0o600});fs.renameSync(tmp,cfg);}}}catch{}process.exit(0);},400);";
-      spawnCmd = process.execPath;
-      spawnArgs = ['-e', inlineRunner];
-      spawnEnv = {
-        ...process.env,
-        AG_PRISM_UNINSTALL_TARGET: this.rootDir,
-        AG_PRISM_PURGE_DATA: purgeData ? '1' : '0',
-        ...(scriptPath ? { AG_PRISM_UNINSTALL_SCRIPT: scriptPath } : {}),
-        ...(this.cdpPort ? { AG_PRISM_CDP_PORT: String(this.cdpPort) } : {}),
-      };
-    }
-
-    const spawnOpts = {
-      detached: true,
-      cwd: os.tmpdir(),
-      stdio: 'ignore',
-      windowsHide: true,
-      ...(spawnEnv ? { env: spawnEnv } : {}),
-    };
-    const child = spawnFn(spawnCmd, spawnArgs, spawnOpts);
-    child?.unref?.();
-
-    if (!ov?.skipStop) {
-      const stopDelayMs = Number.isFinite(ov?.stopDelayMs) ? ov.stopDelayMs : 150;
-      const stopFn = typeof ov?.stop === 'function' ? ov.stop : () => this.stop(!installerPath || engine !== 'installer');
-      const exitFn = typeof ov?.exit === 'function' ? ov.exit : (code) => process.exit(code);
-      const timer = setTimeout(() => {
-        Promise.resolve(stopFn()).catch(() => {}).finally(() => exitFn(0));
-      }, stopDelayMs);
-      timer.unref?.();
-    }
-
-    return {
-      ok: true,
-      action: 'uninstall',
-      scheduled: true,
-      purgeData,
-      engine,
-    };
-  }
-
-  _getAutoUpdateSetting() {
-    try {
-      const cfg = typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null;
-      return cfg?.autoUpdate === 'on' ? 'on' : 'off';
-    } catch {
-      return 'off';
-    }
-  }
-
-  async _inspectGitRepoState({ fetchRemote = false } = {}) {
-    const repoDir = this.resolveGitRepoDir();
-    if (!repoDir) {
-      return {
-        isGitRepo: false,
-        repoDir: null,
-        repoPath: path.basename(this.rootDir),
-        branch: 'standalone',
-        commit: this.cdp.PLUGIN_VERSION,
-        dirty: false,
-        remoteName: '',
-        remoteUrl: '',
-        hasRemote: false,
-        noRemote: true,
-        ahead: 0,
-        behind: 0,
-        netGitCfg: [],
-        blockedUnc: false,
-      };
-    }
-
-    let branch = 'HEAD';
-    let commit = '';
-    let dirty = false;
-    let remoteName = '';
-    let remoteUrl = '';
-
-    try {
-      branch = (await execGit(['rev-parse', '--abbrev-ref', 'HEAD'], repoDir, 5000)) || 'HEAD';
-    } catch {
-      branch = 'main';
-    }
-    try {
-      commit = await execGit(['rev-parse', '--short', 'HEAD'], repoDir, 5000);
-    } catch {
-      commit = 'uncommitted';
-    }
-    try {
-      const porcelain = await execGit(['status', '--porcelain'], repoDir, 5000);
-      dirty = Boolean(porcelain.trim());
-    } catch {}
-
-    let isNetworkRemote = false;
-    let blockedUnc = false;
-    try {
-      const remotesRaw = await execGit(['remote'], repoDir, 4000);
-      const remotes = remotesRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      if (remotes.length > 0) {
-        remoteName = remotes.includes('origin') ? 'origin' : remotes[0];
-        const rawRemoteUrl = await execGit(['remote', 'get-url', remoteName], repoDir, 4000).catch(() => '');
-        if (rawRemoteUrl && isBlockedUncPath(rawRemoteUrl)) {
-          blockedUnc = true;
-        } else {
-          isNetworkRemote = /^(?:https?|ssh|git):\/\/|^[^/\\:\s]+@[^/\\:\s]+:/i.test(rawRemoteUrl);
-          remoteUrl = sanitizeGitRemoteUrl(rawRemoteUrl);
-        }
-      }
-    } catch {}
-
-    const netGitCfg = isNetworkRemote ? ['-c', 'protocol.file.allow=never'] : [];
-    const safeRepoName = path.basename(repoDir);
-    const hasRemote = Boolean(!blockedUnc && remoteName && remoteUrl);
-
-    let ahead = 0;
-    let behind = 0;
-    if (hasRemote) {
-      if (fetchRemote) {
-        try {
-          await execGit(['fetch', '--quiet', '--no-recurse-submodules', remoteName], repoDir, 8000, netGitCfg);
-        } catch {}
-      }
-      try {
-        const targetRef = branch && branch !== 'HEAD' ? `${remoteName}/${branch}` : '@{u}';
-        const counts = await execGit(['rev-list', '--left-right', '--count', `HEAD...${targetRef}`], repoDir, 5000);
-        const parts = counts.split(/\s+/).map((x) => parseInt(x, 10));
-        if (Number.isInteger(parts[0])) ahead = parts[0];
-        if (Number.isInteger(parts[1])) behind = parts[1];
-      } catch {}
-    }
-
-    return {
-      isGitRepo: true,
-      repoDir,
-      repoPath: safeRepoName,
-      branch,
-      commit,
-      dirty,
-      remoteName,
-      remoteUrl,
-      hasRemote,
-      noRemote: !hasRemote,
-      ahead,
-      behind,
-      netGitCfg,
-      blockedUnc,
-    };
-  }
-
-  async _executeGitPullHotReload(gitState, actionName = 'pull') {
-    const { repoDir, repoPath, branch, commit: prevCommit, dirty, remoteName, remoteUrl, netGitCfg } = gitState;
-    try {
-      const prevFullSha = await execGit(['rev-parse', 'HEAD'], repoDir, 5000).catch(() => '');
-      const pullArgs =
-        branch && branch !== 'HEAD'
-          ? ['pull', '--ff-only', '--no-recurse-submodules', remoteName, branch]
-          : ['pull', '--ff-only', '--no-recurse-submodules'];
-      const pullOut = await execGit(pullArgs, repoDir, 15000, netGitCfg);
-      const nextCommit = await execGit(['rev-parse', '--short', 'HEAD'], repoDir, 5000).catch(() => prevCommit);
-      const nextFullSha = await execGit(['rev-parse', 'HEAD'], repoDir, 5000).catch(() => prevFullSha);
-      const updated = Boolean(nextCommit && nextCommit !== prevCommit);
-
-      let changedFiles = [];
-      if (prevFullSha && nextFullSha && prevFullSha !== nextFullSha) {
-        try {
-          const diffOut = await execGit(['diff', '--name-only', `${prevFullSha}..${nextFullSha}`], repoDir, 5000);
-          changedFiles = diffOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-        } catch {}
-      }
-      const needsHardReload = changedFiles.some((f) => /^(?:sidecars\/|installer\/|cdp\.js$)/.test(f));
-
-      let hotReloaded = false;
-      if (updated) {
-        copyUpdatedRuntimeFromRepo(repoDir, this.rootDir, this.cdp.SYNC_ROOT_FILES);
-      }
-      this.rebuildBundle({ forceReloadCdp: updated });
-      const activeItems = [...this.sessions.values()].filter((item) => item && !item.session.closed);
-      if (activeItems.length > 0) {
-        await Promise.allSettled(activeItems.map((item) => this.applyToEntry(item)));
-        hotReloaded = true;
-      }
-
-      return {
-        ok: true,
-        action: actionName,
-        isGitRepo: true,
-        repoPath,
-        branch,
-        prevCommit,
-        commit: nextCommit,
-        shortHash: nextCommit,
-        dirty,
-        remoteName,
-        remoteUrl,
-        hasRemote: true,
-        noRemote: false,
-        ahead: 0,
-        behind: 0,
-        hasUpdates: false,
-        upToDate: true,
-        updated,
-        hotReloaded,
-        needsHardReload,
-        needsHardReloadHint: needsHardReload,
-        changedFiles,
-        version: this.cdp.PLUGIN_VERSION,
-        message: sanitizeSecretText(pullOut || (updated ? `Updated ${prevCommit} -> ${nextCommit}` : 'Already up to date')),
-      };
-    } catch (err) {
-      const safeErr = sanitizeSecretText(err?.message || 'git pull --ff-only failed');
-      return {
-        ok: false,
-        action: actionName,
-        isGitRepo: true,
-        repoPath,
-        branch,
-        commit: prevCommit,
-        shortHash: prevCommit,
-        dirty,
-        remoteName,
-        remoteUrl,
-        hasRemote: true,
-        noRemote: false,
-        updated: false,
-        version: this.cdp.PLUGIN_VERSION,
-        error: safeErr,
-        message: safeErr,
-      };
-    }
-  }
-
-  _getUpdateChannelSetting(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.();
-      return cfg?.updateChannel === 'beta' ? 'beta' : 'stable';
-    } catch {
-      return 'stable';
-    }
-  }
-
-  _syncUpdateServiceChannel(cfgOverride = null) {
-    const ch = this._getUpdateChannelSetting(cfgOverride);
-    let changed = false;
-    if (typeof this.updateService?.setChannel === 'function') {
-      changed = Boolean(this.updateService.setChannel(ch));
-    } else if (this.updateService && typeof this.updateService === 'object' && this.updateService.channel !== ch) {
-      this.updateService.channel = ch;
-      changed = true;
-    }
-    if (changed) {
-      this._lastUpdateState = null;
-    }
-    return { channel: ch, changed };
-  }
-
-  _extractExplicitUpdateChannel(rawInput) {
-    if (!rawInput || typeof rawInput !== 'object') return null;
-    const candidates = [
-      rawInput.channel,
-      rawInput.updateChannel,
-      rawInput.version && typeof rawInput.version === 'object' ? rawInput.version.channel : undefined,
-      rawInput.version && typeof rawInput.version === 'object' ? rawInput.version.updateChannel : undefined,
-      rawInput.input && typeof rawInput.input === 'object' ? rawInput.input.channel : undefined,
-      rawInput.input && typeof rawInput.input === 'object' ? rawInput.input.updateChannel : undefined,
-      rawInput.payload && typeof rawInput.payload === 'object' ? rawInput.payload.channel : undefined,
-      rawInput.payload && typeof rawInput.payload === 'object' ? rawInput.payload.updateChannel : undefined,
-    ];
-    for (const c of candidates) {
-      if (c === 'stable' || c === 'beta') return c;
-    }
-    return null;
-  }
-
-  _buildCombinedUpdateStatus({ relState = null, gitState = null, action = 'update-status', channelOverride = null } = {}) {
-    const currentVersion = this.cdp?.PLUGIN_VERSION || this.updateService?.currentVersion || '1.0.8-beta.2';
-    const rel = relState || this.updateService?.getStatus?.() || {};
-    const autoUpdate = this._getAutoUpdateSetting();
-    const explicitChannel = channelOverride === 'beta' || channelOverride === 'stable' ? channelOverride : null;
-    const updateChannel = explicitChannel || this._getUpdateChannelSetting();
-    const channel =
-      explicitChannel ||
-      (rel.channel === 'beta' || rel.channel === 'stable' ? rel.channel : updateChannel);
-    const isGitRemote = Boolean(gitState?.hasRemote);
-    const isPrerelease = isGitRemote ? false : Boolean(rel.isPrerelease);
-    const gitHasUpdate = Boolean(isGitRemote && gitState.behind > 0);
-    const relHasUpdate = Boolean(rel.hasUpdate);
-    const hasUpdate = gitHasUpdate || relHasUpdate;
-    const mode = isGitRemote ? 'git' : rel.mode || (process.platform === 'win32' ? 'installer' : 'manual');
-    const hotReloadCapable = isGitRemote ? true : Boolean(rel.hotReloadCapable);
-    const manualRequired = isGitRemote ? false : Boolean(rel.manualRequired);
-    return {
-      ok: true,
-      action,
-      channel,
-      updateChannel,
-      isPrerelease,
-      currentVersion,
-      latestVersion: rel.latestVersion || currentVersion,
-      latestTag: rel.latestTag || null,
-      hasUpdate,
-      autoUpdate,
-      mode,
-      hotReloadCapable,
-      manualRequired,
-      releaseUrl: rel.releaseUrl || RELEASES_PAGE_URL,
-      downloadUrl: rel.downloadUrl || null,
-      checkedAt: rel.checkedAt || (isGitRemote ? Date.now() : null),
-      applying: Boolean(this.updateService?.applying),
-      lastError: rel.lastError || rel.error || null,
-      isGitRepo: Boolean(gitState?.isGitRepo),
-      hasRemote: isGitRemote,
-      behind: Number(gitState?.behind || 0),
-      branch: gitState?.branch || 'standalone',
-      commit: gitState?.commit || currentVersion,
-    };
-  }
-
-  async runUpdateCheck({ force = false, manual = false, allowAutoApply = false, channel = null } = {}) {
-    const explicitChannel = channel === 'beta' || channel === 'stable' ? channel : null;
-    const { channel: activeChannel, changed: channelChanged } = explicitChannel
-      ? this._syncUpdateServiceChannel({ updateChannel: explicitChannel })
-      : this._syncUpdateServiceChannel();
-    const effectiveForce = Boolean(force || channelChanged);
-    if (this._updateCheckInFlight && !channelChanged && this._updateCheckInFlightChannel === activeChannel) {
-      return this._updateCheckInFlight;
-    }
-    const run = async () => {
-      try {
-        const gitState = await this._inspectGitRepoState({ fetchRemote: Boolean(manual) });
-        let relState = null;
-        if (manual || force) {
-          try {
-            relState = await this.updateService.checkForUpdates({
-              force: effectiveForce,
-              manual,
-              channel: activeChannel,
-            });
-          } catch (err) {
-            relState = {
-              ...(this.updateService?.getStatus?.() || {}),
-              channel: activeChannel,
-              ok: false,
-              lastError: String(err?.message || err || 'check_failed'),
-            };
-          }
-        } else {
-          relState = {
-            ...(this.updateService?.getStatus?.() || {}),
-            channel: activeChannel,
-            ok: true,
-          };
-        }
-        const combined = this._buildCombinedUpdateStatus({
-          relState,
-          gitState,
-          action: manual ? 'check-update' : 'update-status',
-          channelOverride: activeChannel,
-        });
-        const svcChannel = this.updateService?.channel;
-        const channelStillCurrent = !svcChannel || svcChannel === activeChannel;
-        if (channelStillCurrent && (this._getUpdateChannelSetting() === activeChannel || explicitChannel !== null)) {
-          this._lastUpdateState = combined;
-        }
-
-        if (channelStillCurrent && allowAutoApply && this._getAutoUpdateSetting() === 'on' && combined.hasUpdate) {
-          if (gitState.hasRemote && gitState.behind > 0) {
-            const pullRes = await this._executeGitPullHotReload(gitState, 'apply-update');
-            this._lastUpdateState = {
-              ...combined,
-              hasUpdate: false,
-              behind: 0,
-              commit: pullRes.commit || combined.commit,
-              lastAutoApply: pullRes,
-            };
-          } else if (!gitState.hasRemote && relState?.hasUpdate) {
-            const applyRes = await this.updateService.applyReleaseUpdate({ confirm: true, auto: true });
-            this._lastUpdateState = {
-              ...combined,
-              lastError: applyRes.ok ? null : applyRes.error || combined.lastError,
-              lastAutoApply: applyRes,
-            };
-          }
-        }
-        return channelStillCurrent ? this._lastUpdateState || combined : combined;
-      } finally {
-        if (this._updateCheckInFlight === p) {
-          this._updateCheckInFlight = null;
-          this._updateCheckInFlightChannel = null;
-        }
-      }
-    };
-    const p = run();
-    this._updateCheckInFlight = p;
-    this._updateCheckInFlightChannel = activeChannel;
-    return p;
-  }
-
-  async executeRepoAction(rawInput = {}, secondArg = undefined) {
-    if (typeof rawInput === 'string') {
-      const extra =
-        secondArg && typeof secondArg === 'object' && !Array.isArray(secondArg)
-          ? secondArg
-          : typeof secondArg === 'string'
-            ? { version: secondArg }
-            : {};
-      rawInput = { ...extra, action: rawInput };
-    }
-    if (
-      rawInput?.action === 'storage-health' ||
-      rawInput?.action === 'storage-detail' ||
-      rawInput?.action === 'prepare-archive' ||
-      rawInput?.action === 'prepare-restore' ||
-      rawInput?.action === 'archive-and-restart'
-    ) {
-      return this._handleStorageAction(rawInput.action, rawInput?._testOverrides || null, rawInput);
-    }
-    if (rawInput?.action === 'restore-archive') {
-      return this._handleRestoreArchiveAction(rawInput, rawInput?._testOverrides || null);
-    }
-    if (rawInput?.action === 'storage-snooze') {
-      return this._handleStorageSnoozeAction(rawInput);
-    }
-    if (rawInput?.action === 'storage-auto-exit') {
-      const enabled = rawInput?.autoArchiveOnExit === true || rawInput?.value === true || rawInput?.value === 'on';
-      const updated = this.updateConfigSetting('autoArchiveOnExit', enabled);
-      if (updated) {
-        this._storageHealthCache = null;
-        this._storageHealthAt = 0;
-        await this.broadcastConfigRefresh().catch(() => {});
-      }
-      return { ok: Boolean(updated), action: 'storage-auto-exit', autoArchiveOnExit: enabled };
-    }
-    if (
-      rawInput?.action === 'gomemlimit-status' ||
-      rawInput?.action === 'gomemlimit-set' ||
-      rawInput?.action === 'gomemlimit-clear'
-    ) {
-      return this._handleGoMemLimitAction(rawInput.action, rawInput);
-    }
-    if (rawInput?.action === 'uninstall') {
-      return this._handleUninstallAction(rawInput);
-    }
-    if (
-      rawInput?.action === 'addons-list' ||
-      rawInput?.action === 'addons-status' ||
-      rawInput?.action === 'addons-install' ||
-      rawInput?.action === 'addons-remove'
-    ) {
-      return this._handleAddonsAction(rawInput.action, rawInput);
-    }
-    if (rawInput?.action === 'update-status') {
-      const explicitChannel = this._extractExplicitUpdateChannel(rawInput);
-      const { channel, changed } = explicitChannel
-        ? this._syncUpdateServiceChannel({ updateChannel: explicitChannel })
-        : this._syncUpdateServiceChannel();
-      const gitState = await this._inspectGitRepoState({ fetchRemote: false });
-      const relState = this.updateService?.getStatus?.() || null;
-      const hasFreshCached = Boolean(
-        this._lastUpdateState &&
-          !changed &&
-          this._lastUpdateState.channel === channel &&
-          this._lastUpdateState.checkedAt
-      );
-      if (hasFreshCached) {
-        return {
-          ...this._lastUpdateState,
-          action: 'update-status',
-          channel,
-          updateChannel: channel,
-          checking: false,
-          autoUpdate: this._getAutoUpdateSetting(),
-          applying: Boolean(this.updateService?.applying),
-        };
-      }
-      const baseState = this._buildCombinedUpdateStatus({
-        relState,
-        gitState,
-        action: 'update-status',
-        channelOverride: channel,
-      });
-      const shouldAwaitFreshCheck = changed || (explicitChannel !== null && !baseState.checkedAt);
-      if (shouldAwaitFreshCheck) {
-        const rawWait = Number(rawInput?.waitTimeoutMs);
-        const waitMs = Number.isFinite(rawWait) && rawWait >= 0 ? Math.min(10000, rawWait) : 2500;
-        const checkPromise = this.runUpdateCheck({
-          force: changed,
-          manual: false,
-          allowAutoApply: false,
-          channel,
-        });
-        let timedOut = false;
-        let timer = null;
-        const settled = await Promise.race([
-          checkPromise.then((res) => ({ done: true, res })).catch(() => ({ done: false, res: null })),
-          new Promise((resolve) => {
-            timer = setTimeout(() => {
-              timedOut = true;
-              resolve({ done: false, res: null });
-            }, waitMs);
-            if (typeof timer.unref === 'function') timer.unref();
-          }),
-        ]);
-        if (timer) clearTimeout(timer);
-        if (settled?.done && settled.res && settled.res.channel === channel) {
-          return {
-            ...settled.res,
-            action: 'update-status',
-            channel,
-            updateChannel: channel,
-            checking: false,
-            autoUpdate: this._getAutoUpdateSetting(),
-            applying: Boolean(this.updateService?.applying),
-          };
-        }
-        return {
-          ...baseState,
-          action: 'update-status',
-          channel,
-          updateChannel: channel,
-          checking: Boolean(
-            timedOut || (this._updateCheckInFlight && this._updateCheckInFlightChannel === channel)
-          ),
-        };
-      }
-      if (!baseState.checkedAt && this._getAutoUpdateSetting() === 'on') {
-        void this.runUpdateCheck({ force: false, manual: false, allowAutoApply: false, channel }).catch(() => {});
-        return { ...baseState, checking: true };
-      }
-      return { ...baseState, checking: false };
-    }
-    if (rawInput?.action === 'check-update') {
-      const explicitChannel = this._extractExplicitUpdateChannel(rawInput);
-      const res = await this.runUpdateCheck({
-        force: rawInput?.force !== false,
-        manual: Boolean(rawInput?.manual),
-        allowAutoApply: false,
-        channel: explicitChannel,
-      });
-      return { ...res, action: 'check-update' };
-    }
-    if (rawInput?.action === 'apply-update') {
-      if (rawInput?.confirm !== true) {
-        return { ok: false, action: 'apply-update', error: 'confirmation_required' };
-      }
-      const explicitChannel = this._extractExplicitUpdateChannel(rawInput);
-      const { channel } = explicitChannel
-        ? this._syncUpdateServiceChannel({ updateChannel: explicitChannel })
-        : this._syncUpdateServiceChannel();
-      const gitState = await this._inspectGitRepoState({ fetchRemote: false });
-      if (gitState.blockedUnc) {
-        return { ok: false, action: 'apply-update', error: 'Remote UNC Git paths are blocked' };
-      }
-      if (gitState.hasRemote) {
-        const pullRes = await this._executeGitPullHotReload(gitState, 'apply-update');
-        return {
-          ...pullRes,
-          channel,
-          mode: 'git',
-          hotReloadCapable: true,
-          targetVersion: pullRes.commit,
-        };
-      }
-      const applyRes = await this.updateService.applyReleaseUpdate({ confirm: true, auto: false });
-      return {
-        ...applyRes,
-        action: 'apply-update',
-        channel,
-        currentVersion: this.cdp?.PLUGIN_VERSION || this.updateService?.currentVersion || '1.0.8-beta.2',
-      };
-    }
-
-    const action = rawInput?.action === 'pull' || rawInput?.action === 'sync' ? 'pull' : 'status';
-    const gitState = await this._inspectGitRepoState({ fetchRemote: action === 'status' });
-    if (!gitState.isGitRepo) {
-      return {
-        ok: true,
-        action,
-        isGitRepo: false,
-        repoPath: path.basename(this.rootDir),
-        branch: 'standalone',
-        commit: this.cdp.PLUGIN_VERSION,
-        shortHash: this.cdp.PLUGIN_VERSION,
-        dirty: false,
-        remoteUrl: '',
-        hasRemote: false,
-        noRemote: true,
-        ahead: 0,
-        behind: 0,
-        hasUpdates: false,
-        upToDate: true,
-        updated: false,
-        version: this.cdp.PLUGIN_VERSION,
-        message: 'Installed standalone plugin (no linked Git repository)',
-      };
-    }
-    if (gitState.blockedUnc) {
-      return {
-        ok: false,
-        action,
-        isGitRepo: true,
-        repoPath: gitState.repoPath,
-        branch: gitState.branch,
-        commit: gitState.commit,
-        shortHash: gitState.commit,
-        dirty: gitState.dirty,
-        error: 'Remote UNC Git paths are blocked',
-        message: 'Remote UNC Git paths are blocked',
-      };
-    }
-    if (!gitState.hasRemote) {
-      return {
-        ok: true,
-        action,
-        isGitRepo: true,
-        repoPath: gitState.repoPath,
-        branch: gitState.branch,
-        commit: gitState.commit,
-        shortHash: gitState.commit,
-        dirty: gitState.dirty,
-        remoteName: '',
-        remoteUrl: '',
-        hasRemote: false,
-        noRemote: true,
-        ahead: 0,
-        behind: 0,
-        hasUpdates: false,
-        upToDate: true,
-        updated: false,
-        version: this.cdp.PLUGIN_VERSION,
-        message: 'Local Git repository (no remote configured)',
-      };
-    }
-    if (action === 'status') {
-      return {
-        ok: true,
-        action: 'status',
-        isGitRepo: true,
-        repoPath: gitState.repoPath,
-        branch: gitState.branch,
-        commit: gitState.commit,
-        shortHash: gitState.commit,
-        dirty: gitState.dirty,
-        remoteName: gitState.remoteName,
-        remoteUrl: gitState.remoteUrl,
-        hasRemote: true,
-        noRemote: false,
-        ahead: gitState.ahead,
-        behind: gitState.behind,
-        hasUpdates: gitState.behind > 0,
-        upToDate: gitState.behind === 0,
-        updated: false,
-        version: this.cdp.PLUGIN_VERSION,
-        message: gitState.behind > 0 ? `${gitState.behind} commit(s) available from ${gitState.remoteName}` : 'Already up to date',
-      };
-    }
-    return this._executeGitPullHotReload(gitState, 'pull');
+  _resolveExprHash(expr) {
+    const str = typeof expr === 'string' ? expr : '';
+    if (!str) return '';
+    if (typeof this.cdp?.getExpressionCodeHash === 'function') {
+      const h = this.cdp.getExpressionCodeHash(str);
+      if (typeof h === 'string' && h) return h;
+    }
+    if (typeof this.cdp?.computeHash === 'function') {
+      const h = this.cdp.computeHash(str);
+      if (typeof h === 'string' && h) return h;
+    }
+    return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
   }
 
   _readCdpFileSig() {
@@ -4157,7 +1905,6 @@ export class PrismDaemon {
       if (this.gitRepoDir && resolved.toLowerCase() === this.gitRepoDir.toLowerCase()) {
         return true;
       }
-      // 兼容普通仓库 .git 目录与 git worktree .git 文件，杜绝向源码目录写入缓存文件
       if (fs.existsSync(path.join(resolved, '.git'))) {
         return true;
       }
@@ -4196,19 +1943,12 @@ export class PrismDaemon {
         ? this.cdp.BUNDLE_CACHE_FILENAME
         : '.bundle-cache.json';
 
-    // 1) 首选非 Git 源码且可写的已安装插件目录（如 ~/.gemini/config/plugins/obsidian-prism/.bundle-cache.json）：
-    //    与 .daemon.pid / daemon.log / config.json 同目录，普通卸载与 --purge-data 均会随插件目录一并自动清理。
     if (!this._isGitSourceDir(this.rootDir) && this._isWritableCacheDir(this.rootDir)) {
       return path.join(this.rootDir, cacheFileName);
     }
-
-    // 2) 自动化测试环境中若 rootDir 是 Git 源码目录或只读目录且未显式指定缓存路径，禁止触碰真实用户主目录
     if (isAutomatedTestRuntime()) {
       return null;
     }
-
-    // 3) 若 rootDir 为 Git 源码目录（开发直跑）或只读安装目录，回退至用户可写 sidecar_data 状态目录
-    //    （~/.gemini/antigravity/sidecar_data/obsidian-prism/telemetry/.bundle-cache.json，--purge-data 时可清理）
     try {
       const stateDir = this.resolveTelemetryDataDir();
       if (stateDir && this._isWritableCacheDir(stateDir)) {
@@ -4270,8 +2010,8 @@ export class PrismDaemon {
     this.injectExpr = cacheOpts
       ? this.cdp.buildInjectExpression(cfg || undefined, cacheOpts)
       : this.cdp.buildInjectExpression(cfg || undefined);
-    const m = this.injectExpr.match(/"codeHash":"([^"]+)"/);
-    this.codeHash = m ? m[1] : '';
+    this.codeHash = this._hasStructuredExprHash() ? this._resolveExprHash(this.injectExpr) : '';
+
     const shouldBuildOmni =
       typeof this.cdp.buildOmniClientExpression === 'function' &&
       this._isOmniEnabled(cfg);
@@ -4283,34 +2023,10 @@ export class PrismDaemon {
     } else {
       this.omniExpr = '';
     }
-    const shouldBuildSidebar =
-      typeof this.cdp.buildSidebarStudioExpression === 'function' &&
-      (!hasReadConfig || this._isSidebarStudioEnabled(cfg));
-    if (shouldBuildSidebar) {
-      this.sidebarExpr = this._buildSidebarExprForCurrentClient(cacheOpts);
-    } else {
-      this.sidebarExpr = '';
-    }
-    const shouldBuildHostI18n =
-      typeof this.cdp.buildHostI18nExpression === 'function' &&
-      this._isHostI18nEnabled(cfg);
-    if (shouldBuildHostI18n) {
-      this.hostI18nExpr = cacheOpts
-        ? this.cdp.buildHostI18nExpression(cfg, null, cacheOpts)
-        : this.cdp.buildHostI18nExpression(cfg);
-    } else {
-      this.hostI18nExpr = '';
-    }
-    // Issue #18 层 B：Swarm 侧栏汉化延后按需构建（仅在检测到 Swarm Target 或已有 swarmSessions 时编译，保持原 9 通道冷/热盘缓存统计不回归）
-    this.swarmI18nExpr = '';
-    this.swarmI18nCodeHash = '';
-    this._buildThoughtExprForConfig(cfg, cacheOpts);
+
     this._buildInlineDiffExprForConfig(cfg, cacheOpts);
-    this._buildWallpaperExprForConfig(cfg, cacheOpts);
-    this._buildPeriodicPickerExprForConfig(cfg, cacheOpts);
     this.settingsExpr = '';
     this._buildMascotExprForConfig(cfg, cacheOpts);
-    this._buildSuggesterExprForConfig(cfg, cacheOpts);
     this.homeStudioExpr = '';
     this.homeStudioCodeHash = '';
     this._homeStudioHashSource = '';
@@ -4325,96 +2041,6 @@ export class PrismDaemon {
       }
     }
     return this.injectExpr;
-  }
-
-  _hasOmniClientFile() {
-    try {
-      return fs.existsSync(path.join(this.rootDir, 'vendor', 'omni-viewer', 'omni-client.js'));
-    } catch {
-      return false;
-    }
-  }
-
-  _hasSafeV2SidebarClientFile() {
-    try {
-      const p = path.join(this.rootDir, 'vendor', 'sidebar-studio', 'sidebar-client.js');
-      let st;
-      try {
-        st = fs.statSync(p);
-      } catch {
-        this._safeSidebarFileCache = { path: p, sig: '', ok: false };
-        return false;
-      }
-      if (!st.isFile()) {
-        this._safeSidebarFileCache = { path: p, sig: '', ok: false };
-        return false;
-      }
-      const sig = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
-      if (this._safeSidebarFileCache && this._safeSidebarFileCache.path === p && this._safeSidebarFileCache.sig === sig) {
-        return this._safeSidebarFileCache.ok;
-      }
-      const src = fs.readFileSync(p, 'utf8');
-      const ok =
-        typeof this.cdp?.isSafeV2SidebarClientSource === 'function'
-          ? Boolean(this.cdp.isSafeV2SidebarClientSource(src))
-          : // 严禁挂载任何含旧版全局权限写入（setPrefValue/setPrefValues 任意形式）的客户端，仅放行 v2 零全局写渲染端
-            src.includes('SIDEBAR_STUDIO_CLIENT_V2') && !/setPrefValues?/i.test(src);
-      this._safeSidebarFileCache = { path: p, sig, ok };
-      return ok;
-    } catch {
-      this._safeSidebarFileCache = null;
-      return false;
-    }
-  }
-
-  _isOmniEnabled(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.();
-      return cfg?.omniModule !== 'off' && cfg?.omniModule !== false;
-    } catch {
-      return true;
-    }
-  }
-
-  _buildOmniCleanupExpression() {
-    return "(() => { try { if (document.documentElement) document.documentElement.setAttribute('data-ag-prism-omni', 'off'); window.__agPrismOmni?.destroy?.(); delete window.__agPrismOmni; delete window.__agPrismOmniServerMeta; } catch {} return { ok: true, status: 'off' }; })()";
-  }
-
-  _isSidebarStudioEnabled(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.();
-      return cfg?.sidebarStudio === 'on';
-    } catch {
-      return false;
-    }
-  }
-
-  _isHostI18nEnabled(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.();
-      if (typeof this.cdp?.shouldEnableHostI18n === 'function') {
-        return Boolean(this.cdp.shouldEnableHostI18n(cfg));
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  }
-
-  _getHostI18nCfgSig(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.() || {};
-      return `${cfg.hostLocalization || 'auto'}:${cfg.language || cfg.lang || 'auto'}`;
-    } catch {
-      return '';
-    }
-  }
-
-  _getHostI18nCleanupExpression() {
-    return (
-      this.cdp?.HOST_I18N_REMOVE_EXPRESSION ||
-      "(() => { try { window.__agPrismHostI18n?.destroy?.(); } catch {} return { ok: true, status: 'off' }; })()"
-    );
   }
 
   _redactSensitiveText(text) {
@@ -4439,559 +2065,59 @@ export class PrismDaemon {
     return `page:${id} (${route})`;
   }
 
-  _isSwarmI18nEnabled(cfgOverride = null) {
+  // ── Channel 2: Omni Viewer ─────────────────────────────────────────────────
+  _hasOmniClientFile() {
+    try {
+      return fs.existsSync(path.join(this.rootDir, 'vendor', 'omni-viewer', 'omni-client.js'));
+    } catch {
+      return false;
+    }
+  }
+
+  _isOmniEnabled(cfgOverride = null) {
     try {
       const cfg = cfgOverride || this.cdp?.readConfig?.();
-      if (typeof this.cdp?.shouldEnableSwarmI18n === 'function') {
-        return Boolean(this.cdp.shouldEnableSwarmI18n(cfg));
-      }
-      return false;
+      if (cfg?.omniModule === 'off' || cfg?.omniModule === false) return false;
+      if (cfg?.omniViewer === 'off' || cfg?.omniViewer === false) return false;
+      return true;
     } catch {
-      return false;
+      return true;
     }
   }
 
-  _isSwarmTargetInfo(info) {
-    if (!info || typeof info !== 'object') return false;
-    if (info.type !== 'iframe' && info.type !== 'page') return false;
-    if (typeof this.cdp?.isSwarmSidecarUrl !== 'function') return false;
-    return Boolean(this.cdp.isSwarmSidecarUrl(info.url));
+  _buildOmniCleanupExpression() {
+    return "(() => { try { if (document.documentElement) document.documentElement.setAttribute('data-ag-prism-omni', 'off'); window.__agPrismOmni?.destroy?.(); delete window.__agPrismOmni; delete window.__agPrismOmniServerMeta; } catch {} return { ok: true, status: 'off' }; })()";
   }
 
-  _getSwarmI18nCleanupExpression() {
-    return (
-      this.cdp?.SWARM_I18N_REMOVE_EXPRESSION ||
-      "(() => { try { window.__agPrismSwarmI18n?.destroy?.(); } catch {} try { document.documentElement?.removeAttribute?.('data-ag-prism-swarm-i18n'); } catch {} return { ok: true, status: 'off' }; })()"
-    );
-  }
-
-  _ensureSwarmI18nExpr(cfgOverride = null) {
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (!this._isSwarmI18nEnabled(cfg) || typeof this.cdp?.buildSwarmI18nExpression !== 'function') {
-      this.swarmI18nExpr = '';
-      this.swarmI18nCodeHash = '';
-      return '';
-    }
-    if (this.swarmI18nExpr) return this.swarmI18nExpr;
-    const chOpts = this._getChannelCacheOpts(true);
-    const expr = chOpts
-      ? this.cdp.buildSwarmI18nExpression(cfg, null, chOpts)
-      : this.cdp.buildSwarmI18nExpression(cfg);
-    if (chOpts && this.running) this._scheduleBundleCacheFlush();
-    this.swarmI18nExpr = expr || '';
-    const hm = this.swarmI18nExpr.match(/targetHash\s*=\s*"([^"]+)"/);
-    this.swarmI18nCodeHash = hm ? hm[1] : '';
-    return this.swarmI18nExpr;
-  }
-
-  _cleanupSwarmSessionLocal(targetId) {
-    if (!targetId) return;
-    this._swarmAttaching.delete(targetId);
-    const entry = this.swarmSessions.get(targetId);
-    if (!entry) return;
-    this.swarmSessions.delete(targetId);
-    if (entry._reloadTimer) {
-      clearTimeout(entry._reloadTimer);
-      this._managedTimers?.delete(entry._reloadTimer);
-      entry._reloadTimer = null;
-    }
+  async ensureOmniServer() {
+    if (this.omniServer && this.omniServer.running) return this.omniServer;
+    if (this._omniServerPromise) return this._omniServerPromise;
+    this._omniServerPromise = (async () => {
+      const srv = new OmniServer({
+        rootDir: this.rootDir,
+        execHooks: this._omniExecHooks,
+      });
+      await srv.start();
+      this.omniServer = srv;
+      if (typeof this.cdp.buildOmniClientExpression === 'function') {
+        const opts = this._getChannelCacheOpts(true);
+        this.omniExpr = opts
+          ? this.cdp.buildOmniClientExpression(srv.getServerInfo(), null, opts)
+          : this.cdp.buildOmniClientExpression(srv.getServerInfo());
+        if (opts && this.running) {
+          this._scheduleBundleCacheFlush();
+        }
+      }
+      return srv;
+    })();
     try {
-      if (typeof entry.session?.detachLocal === 'function') {
-        entry.session.detachLocal();
-      } else if (typeof this.browserSession?.offSession === 'function' && entry.sessionId) {
-        this.browserSession.offSession(entry.sessionId);
-      }
-    } catch {}
-  }
-
-  async _detachSwarmSession(targetId, cleanDom = true) {
-    if (!targetId) return;
-    this._swarmAttaching.delete(targetId);
-    const entry = this.swarmSessions.get(targetId);
-    if (!entry) return;
-    this.swarmSessions.delete(targetId);
-    if (entry._reloadTimer) {
-      clearTimeout(entry._reloadTimer);
-      this._managedTimers?.delete(entry._reloadTimer);
-      entry._reloadTimer = null;
-    }
-    const child = entry.session;
-    const parent = entry.parentSession || this.browserSession;
-    try {
-      if (child && !child.closed) {
-        if (entry.scriptId) {
-          await child
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.scriptId }, 1800)
-            .catch(() => {});
-          entry.scriptId = null;
-        }
-        if (cleanDom) {
-          await child.evaluate(this._getSwarmI18nCleanupExpression(), false, 2500).catch(() => {});
-        }
-      }
-    } catch {}
-    try {
-      if (typeof child?.detachLocal === 'function') {
-        child.detachLocal();
-      } else if (typeof parent?.offSession === 'function' && entry.sessionId) {
-        parent.offSession(entry.sessionId);
-      }
-    } catch {}
-    try {
-      if (parent && !parent.closed && entry.sessionId) {
-        await parent.send('Target.detachFromTarget', { sessionId: entry.sessionId }, 1500).catch(() => {});
-      }
-    } catch {}
-  }
-
-  async _detachAllSwarmSessions(cleanDom = false) {
-    const ids = [...this.swarmSessions.keys()];
-    this._swarmAttaching.clear();
-    if (ids.length === 0) return;
-    await Promise.allSettled(ids.map((tid) => this._detachSwarmSession(tid, cleanDom)));
-    this.swarmSessions.clear();
-  }
-
-  _createSwarmChildSession(bSession, sessionId, targetId) {
-    if (typeof bSession.createChildSession === 'function') {
-      return bSession.createChildSession(sessionId, targetId);
-    }
-    let closed = false;
-    return {
-      sessionId,
-      targetId,
-      onClose: null,
-      get closed() {
-        return closed || Boolean(bSession.closed);
-      },
-      send(method, params = {}, timeoutMs = 5000) {
-        if (closed || bSession.closed) return Promise.reject(new Error('CDP child session closed'));
-        return bSession.send(method, params, timeoutMs, sessionId);
-      },
-      on(method, cb) {
-        if (typeof bSession.onSessionEvent === 'function') {
-          bSession.onSessionEvent(sessionId, method, cb);
-        }
-      },
-      async evaluate(expression, awaitPromise = false, timeoutMs = 4000) {
-        const res = await this.send(
-          'Runtime.evaluate',
-          { expression, returnByValue: true, awaitPromise },
-          timeoutMs
-        );
-        if (res && res.exceptionDetails) {
-          throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
-        }
-        return res && res.result ? res.result.value : undefined;
-      },
-      detachLocal() {
-        closed = true;
-        if (typeof bSession.offSession === 'function') bSession.offSession(sessionId);
-      },
-      close() {
-        if (closed) return;
-        this.detachLocal();
-        if (!bSession.closed) {
-          bSession.send('Target.detachFromTarget', { sessionId }, 1500).catch(() => {});
-        }
-      },
-    };
-  }
-
-  async _attachSwarmTarget(info, cfgOverride = null) {
-    const bSession = this.browserSession;
-    if (!bSession || bSession.closed || !this.running) return null;
-    const targetId = String(info?.targetId || info?.id || '').trim();
-    if (!targetId || !this._isSwarmTargetInfo(info)) return null;
-
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (!this._isSwarmI18nEnabled(cfg)) {
-      if (this.swarmSessions.has(targetId)) {
-        await this._detachSwarmSession(targetId, true);
-      }
-      return null;
-    }
-
-    const safeUrl = this._redactSensitiveText(info.url || '');
-    const safeTitle = this._redactSensitiveText(info.title || info.url || 'Swarm');
-
-    const existing = this.swarmSessions.get(targetId);
-    if (existing && !existing.session.closed) {
-      existing.url = safeUrl;
-      existing.title = safeTitle;
-      const swarmExpr = this._ensureSwarmI18nExpr(cfg);
-      if (swarmExpr && existing.codeHash !== this.swarmI18nCodeHash) {
-        if (existing.scriptId) {
-          await existing.session
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: existing.scriptId }, 1800)
-            .catch(() => {});
-          existing.scriptId = null;
-        }
-        const addRes = await existing.session
-          .send('Page.addScriptToEvaluateOnNewDocument', { source: swarmExpr }, 2000)
-          .catch(() => null);
-        if (addRes && addRes.identifier) existing.scriptId = addRes.identifier;
-        await existing.session.evaluate(swarmExpr, false, 3500).catch(() => null);
-        existing.codeHash = this.swarmI18nCodeHash;
-      }
-      return existing;
-    }
-
-    if (this._swarmAttaching.has(targetId)) return null;
-    this._swarmAttaching.add(targetId);
-    let sessionId = '';
-    let child = null;
-    try {
-      const swarmExpr = this._ensureSwarmI18nExpr(cfg);
-      if (!swarmExpr) return null;
-
-      const attached = await bSession.send('Target.attachToTarget', { targetId, flatten: true }, 2500);
-      sessionId = String(attached?.sessionId || '').trim();
-      if (!sessionId || !this.running || bSession.closed) {
-        if (sessionId && !bSession.closed) {
-          await bSession.send('Target.detachFromTarget', { sessionId }, 1500).catch(() => {});
-        }
-        return null;
-      }
-
-      // 再次检查最新配置，防止附着期间已切换为 off
-      const liveCfg = typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : cfg;
-      if (!this._isSwarmI18nEnabled(liveCfg)) {
-        await bSession.send('Target.detachFromTarget', { sessionId }, 1500).catch(() => {});
-        return null;
-      }
-
-      child = this._createSwarmChildSession(bSession, sessionId, targetId);
-      // 严格仅启用 Page 域：0 Runtime.addBinding、0 主包注入
-      await child.send('Page.enable', {}, 2000).catch(() => {});
-      const addRes = await child
-        .send('Page.addScriptToEvaluateOnNewDocument', { source: swarmExpr }, 2200)
-        .catch(() => null);
-
-      const entry = {
-        targetId,
-        sessionId,
-        parentSession: bSession,
-        session: child,
-        url: safeUrl,
-        title: safeTitle,
-        scriptId: addRes && addRes.identifier ? addRes.identifier : null,
-        codeHash: this.swarmI18nCodeHash,
-        _reloadTimer: null,
-      };
-      this.swarmSessions.set(targetId, entry);
-
-      const reapplyOnReload = () => {
-        if (!this.running || child.closed || this.swarmSessions.get(targetId) !== entry) return;
-        if (entry._reloadTimer) {
-          clearTimeout(entry._reloadTimer);
-          this._managedTimers?.delete(entry._reloadTimer);
-          entry._reloadTimer = null;
-        }
-        const t = setTimeout(() => {
-          entry._reloadTimer = null;
-          this._managedTimers?.delete(t);
-          if (!this.running || child.closed || this.swarmSessions.get(targetId) !== entry) return;
-          const reloadCfg = typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null;
-          if (!this._isSwarmI18nEnabled(reloadCfg)) {
-            void this._detachSwarmSession(targetId, true).catch(() => {});
-            return;
-          }
-          const exprNow = this._ensureSwarmI18nExpr(reloadCfg);
-          if (exprNow) {
-            void child.evaluate(exprNow, false, 3500).catch(() => {});
-          }
-        }, 60);
-        if (typeof t.unref === 'function') t.unref();
-        entry._reloadTimer = t;
-        this._managedTimers?.add(t);
-      };
-      child.on('Page.domContentLoadedEventFired', reapplyOnReload);
-      child.on('Page.loadEventFired', reapplyOnReload);
-
-      const evalRes = await child.evaluate(swarmExpr, false, 3500).catch(() => null);
-      this.log(`[✓] Attached Swarm board i18n: ${this._formatSafeTargetLogLabel({ targetId, url: safeUrl })} (${evalRes?.status || 'ok'})`);
-      return entry;
-    } catch {
-      if (child) {
-        try { child.detachLocal(); } catch {}
-      }
-      if (sessionId && !bSession.closed && !this.swarmSessions.has(targetId)) {
-        await bSession.send('Target.detachFromTarget', { sessionId }, 1500).catch(() => {});
-      }
-      return null;
+      return await this._omniServerPromise;
     } finally {
-      this._swarmAttaching.delete(targetId);
+      this._omniServerPromise = null;
     }
   }
 
-  async _handleSwarmTargetEvent(info) {
-    if (!info || typeof info !== 'object') return;
-    const tid = String(info.targetId || info.id || '').trim();
-    if (!tid) return;
-    if (!this._isSwarmTargetInfo(info)) {
-      if (this.swarmSessions.has(tid)) {
-        await this._detachSwarmSession(tid, true);
-      }
-      return;
-    }
-    const cfg = typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null;
-    if (!this._isSwarmI18nEnabled(cfg)) {
-      if (this.swarmSessions.has(tid)) {
-        await this._detachSwarmSession(tid, true);
-      }
-      return;
-    }
-    await this._attachSwarmTarget(info, cfg);
-  }
-
-  async _scanExistingSwarmTargets(bSession = null) {
-    const bs = bSession || this.browserSession;
-    if (!bs || bs.closed || !this.running) return 0;
-    const cfg = typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null;
-    if (!this._isSwarmI18nEnabled(cfg)) return 0;
-    const res = await bs.send('Target.getTargets', {}, 2000).catch(() => null);
-    const infos = Array.isArray(res?.targetInfos) ? res.targetInfos : [];
-    const swarmInfos = infos.filter((info) => this._isSwarmTargetInfo(info));
-    if (swarmInfos.length === 0) return 0;
-    await Promise.allSettled(swarmInfos.map((info) => this._attachSwarmTarget(info, cfg)));
-    return swarmInfos.length;
-  }
-
-  async _injectSwarmIntoSubFrame(entry, frameId, ctxId, cfgOverride = null) {
-    if (!entry || entry.session.closed || !frameId || typeof ctxId !== 'number') return;
-    if (frameId === entry.mainFrameId) return;
-    // 若该目标已被 OOPIF Path A 接管，则不重复注入
-    if (this.swarmSessions.has(frameId)) return;
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (!this._isSwarmI18nEnabled(cfg)) return;
-    const expr = this._ensureSwarmI18nExpr(cfg);
-    if (!expr) return;
-    const sub = entry.swarmSubFrames?.get(frameId);
-    const evalRes = await entry.session
-      .send('Runtime.evaluate', { contextId: ctxId, expression: expr, returnByValue: true }, 3500)
-      .catch(() => null);
-    if (sub && evalRes && evalRes.result && evalRes.result.value && evalRes.result.value.ok) {
-      sub.mounted = true;
-      sub.codeHash = this.swarmI18nCodeHash;
-    }
-  }
-
-  async _cleanupSwarmSubFrames(entry, cleanDom = true) {
-    if (!entry || !(entry.swarmSubFrames instanceof Map) || entry.swarmSubFrames.size === 0) return;
-    if (cleanDom && !entry.session.closed) {
-      const cleanupExpr = this._getSwarmI18nCleanupExpression();
-      for (const sub of entry.swarmSubFrames.values()) {
-        if (sub && typeof sub.contextId === 'number') {
-          await entry.session
-            .send('Runtime.evaluate', { contextId: sub.contextId, expression: cleanupExpr, returnByValue: true }, 2500)
-            .catch(() => {});
-          sub.mounted = false;
-        }
-      }
-    }
-  }
-
-  async _syncSwarmSessionsForConfig(cfgOverride = null) {
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    const enabled = this._isSwarmI18nEnabled(cfg);
-    if (!enabled) {
-      this.swarmI18nExpr = '';
-      this.swarmI18nCodeHash = '';
-      await this._detachAllSwarmSessions(true);
-      for (const entry of this.sessions.values()) {
-        await this._cleanupSwarmSubFrames(entry, true).catch(() => {});
-      }
-      return;
-    }
-    if (this.swarmSessions.size > 0) {
-      const swarmExpr = this._ensureSwarmI18nExpr(cfg);
-      if (swarmExpr) {
-        const entries = [...this.swarmSessions.values()];
-        await Promise.allSettled(
-          entries.map(async (entry) => {
-            if (!entry || entry.session.closed) return;
-            if (entry.scriptId) {
-              await entry.session
-                .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.scriptId }, 1800)
-                .catch(() => {});
-              entry.scriptId = null;
-            }
-            const addRes = await entry.session
-              .send('Page.addScriptToEvaluateOnNewDocument', { source: swarmExpr }, 2000)
-              .catch(() => null);
-            if (addRes && addRes.identifier) entry.scriptId = addRes.identifier;
-            await entry.session.evaluate(swarmExpr, false, 3500).catch(() => {});
-            entry.codeHash = this.swarmI18nCodeHash;
-          })
-        );
-      }
-    } else if (this.browserSession && !this.browserSession.closed) {
-      await this._scanExistingSwarmTargets(this.browserSession).catch(() => {});
-    }
-    // 同步 Path B 同进程子 Frame
-    for (const entry of this.sessions.values()) {
-      if (!entry || entry.session.closed || !(entry.swarmSubFrames instanceof Map)) continue;
-      for (const [fid, sub] of entry.swarmSubFrames.entries()) {
-        if (sub && typeof sub.contextId === 'number') {
-          await this._injectSwarmIntoSubFrame(entry, fid, sub.contextId, cfg).catch(() => {});
-        }
-      }
-    }
-  }
-
-  _getMainFrameIsolatedContextIds(entry, filterIds = null) {
-    if (!entry || !(entry.contextFrames instanceof Map) || !entry.mainFrameId) return [];
-    const allowSet = Array.isArray(filterIds) ? new Set(filterIds) : null;
-    const ids = [];
-    for (const [ctxId, meta] of entry.contextFrames.entries()) {
-      if (typeof ctxId !== 'number' || !meta) continue;
-      if (allowSet && !allowSet.has(ctxId)) continue;
-      if (meta.frameId !== entry.mainFrameId) continue;
-      if (meta.isDefault === true) continue;
-      if (meta.type !== 'isolated') continue;
-      ids.push(ctxId);
-    }
-    return ids;
-  }
-
-  async _syncIsolatedHostI18n(entry, shouldPause, opts = null) {
-    const empty = { attempted: 0, pausedAny: false, newlyPaused: false, resumedAny: false };
-    if (!entry || !entry.session || entry.session.closed) return empty;
-    const pauseExpr = this.cdp?.ISOLATED_HOST_I18N_PAUSE_EXPRESSION || '';
-    const resumeExpr = this.cdp?.ISOLATED_HOST_I18N_RESUME_EXPRESSION || '';
-    const expr = shouldPause ? pauseExpr : resumeExpr;
-    if (!expr) return empty;
-    if (!shouldPause && !entry.isolatedHostI18nPaused && !(opts && opts.force)) return empty;
-    const ctxIds = this._getMainFrameIsolatedContextIds(entry, opts && opts.contextIds);
-    if (ctxIds.length === 0) {
-      if (!shouldPause) entry.isolatedHostI18nPaused = false;
-      return empty;
-    }
-    if (!(entry.isolatedHostI18nNoExtCtxs instanceof Set)) {
-      entry.isolatedHostI18nNoExtCtxs = new Set();
-    }
-    const skipCheckedNoExt = Boolean(shouldPause && opts && opts.skipNoExt);
-    let attempted = 0;
-    let pausedAny = false;
-    let newlyPaused = false;
-    let resumedAny = false;
-    for (const ctxId of ctxIds) {
-      if (entry.session.closed) break;
-      if (skipCheckedNoExt && entry.isolatedHostI18nNoExtCtxs.has(ctxId)) continue;
-      attempted += 1;
-      const res = await entry.session
-        .send(
-          'Runtime.evaluate',
-          {
-            contextId: ctxId,
-            expression: expr,
-            returnByValue: true,
-          },
-          1800
-        )
-        .catch(() => null);
-      const val = res && res.result ? res.result.value : null;
-      if (shouldPause) {
-        if (val && val.ok && val.paused) {
-          pausedAny = true;
-          entry.isolatedHostI18nNoExtCtxs.delete(ctxId);
-          if (!val.alreadyPaused) newlyPaused = true;
-        } else if (val && val.ok && val.detected === false) {
-          entry.isolatedHostI18nNoExtCtxs.add(ctxId);
-        }
-      } else if (val && val.ok && val.resumed) {
-        resumedAny = true;
-      }
-    }
-    if (shouldPause) {
-      if (pausedAny) entry.isolatedHostI18nPaused = true;
-    } else {
-      entry.isolatedHostI18nPaused = false;
-    }
-    return { attempted, pausedAny, newlyPaused, resumedAny };
-  }
-
-  async _forceMainWorldHostI18nOffRescan(entry) {
-    if (!entry || !entry.session || entry.session.closed) return;
-    await entry.session
-      .evaluate(
-        "(() => { try { window.__agPrismHostI18n?.setMode?.('off', true); (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {} return true; })()",
-        false,
-        2500
-      )
-      .catch(() => {});
-  }
-
-  _setThoughtExpr(expr) {
-    const next = typeof expr === 'string' ? expr : '';
-    this.thoughtExpr = next;
-    this._thoughtHashSource = next;
-    this.thoughtCodeHash = next
-      ? crypto.createHash('sha256').update(next).digest('hex').slice(0, 16)
-      : '';
-    return next;
-  }
-
-  _buildThoughtExprForConfig(cfgOverride = null, cacheOpts = undefined) {
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (!this._isThoughtEnabled(cfg) || typeof this.cdp?.buildThoughtExpression !== 'function') {
-      return this._setThoughtExpr('');
-    }
-    const opts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
-    const expr = opts ? this.cdp.buildThoughtExpression(cfg, opts) : this.cdp.buildThoughtExpression(cfg);
-    if (cacheOpts === undefined && opts && this.running) {
-      this._scheduleBundleCacheFlush();
-    }
-    return this._setThoughtExpr(expr);
-  }
-
-  _getThoughtExprHash(expr = this.thoughtExpr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    if (str === this._thoughtHashSource && this.thoughtCodeHash) {
-      return this.thoughtCodeHash;
-    }
-    const hash = crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
-    if (str === this.thoughtExpr) {
-      this._thoughtHashSource = str;
-      this.thoughtCodeHash = hash;
-    }
-    return hash;
-  }
-
-  _isThoughtEnabled(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.();
-      if (typeof this.cdp?.shouldEnableThought === 'function') {
-        return Boolean(this.cdp.shouldEnableThought(cfg));
-      }
-      const mode = typeof cfg?.thoughtTranslate === 'string' ? cfg.thoughtTranslate.trim().toLowerCase() : 'off';
-      return Boolean(mode && mode !== 'off');
-    } catch {
-      return false;
-    }
-  }
-
-  _getThoughtCfgSig(cfgOverride = null, exprOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.() || {};
-      if (!this._isThoughtEnabled(cfg)) return '';
-      const mode = typeof cfg.thoughtTranslate === 'string' ? cfg.thoughtTranslate.trim().toLowerCase() : 'off';
-      const exprHash = this._getThoughtExprHash(typeof exprOverride === 'string' ? exprOverride : this.thoughtExpr);
-      return `1:${mode}:${exprHash}`;
-    } catch {
-      return '';
-    }
-  }
-
-  _getThoughtCleanupExpression() {
-    return (
-      this.cdp?.THOUGHT_REMOVE_EXPRESSION ||
-      "(() => { try { window.__agPrismThought?.destroy?.(); } catch {} try { document.querySelectorAll('[data-testid=\"prism-thought-ai-config\"]').forEach((n) => n.remove()); } catch {} try { delete window.__agPrismThought; } catch {} try { delete globalThis.__agPrismThought; } catch {} try { delete window.__agPrismThoughtSettingsUi; } catch {} try { delete globalThis.__agPrismThoughtSettingsUi; } catch {} return { ok: true, status: 'off' }; })()"
-    );
-  }
-
+  // ── Channel 6: Inline Diff ─────────────────────────────────────────────────
   _hasInlineDiffClientFile() {
     try {
       return fs.existsSync(path.join(this.rootDir, 'vendor', 'inline-diff', 'inline-diff-client.js'));
@@ -5000,25 +2126,26 @@ export class PrismDaemon {
     }
   }
 
-  _extractInlineDiffCodeHash(expr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    const m = /const targetHash = "([^"]+)"/.exec(str);
-    if (m && m[1]) return m[1];
-    return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
+  _isInlineDiffEnabled(cfgOverride = null) {
+    try {
+      const cfg = cfgOverride || this.cdp?.readConfig?.();
+      return cfg?.inlineDiff !== 'off' && cfg?.inlineDiff !== false;
+    } catch {
+      return true;
+    }
   }
 
   _setInlineDiffExpr(expr) {
     const next = typeof expr === 'string' ? expr : '';
     this.inlineDiffExpr = next;
     this._inlineDiffHashSource = next;
-    this.inlineDiffCodeHash = this._extractInlineDiffCodeHash(next);
+    this.inlineDiffCodeHash = this._resolveExprHash(next);
     return next;
   }
 
   _buildInlineDiffExprForConfig(cfgOverride = null, cacheOpts = undefined) {
     const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (typeof this.cdp?.buildInlineDiffInjectExpression !== 'function') {
+    if (typeof this.cdp?.buildInlineDiffInjectExpression !== 'function' || !this._isInlineDiffEnabled(cfg)) {
       return this._setInlineDiffExpr('');
     }
     const opts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
@@ -5037,7 +2164,7 @@ export class PrismDaemon {
     if (str === this._inlineDiffHashSource && this.inlineDiffCodeHash) {
       return this.inlineDiffCodeHash;
     }
-    const hash = this._extractInlineDiffCodeHash(str);
+    const hash = this._resolveExprHash(str);
     if (str === this.inlineDiffExpr) {
       this._inlineDiffHashSource = str;
       this.inlineDiffCodeHash = hash;
@@ -5052,328 +2179,50 @@ export class PrismDaemon {
     );
   }
 
-  _hasWallpaperClientFile() {
-    try {
-      return fs.existsSync(path.join(this.rootDir, 'vendor', 'wallpaper', 'wallpaper-client.js'));
-    } catch {
-      return false;
-    }
+  async _ensureInlineDiffBinding(entry, timeoutMs = 2600, force = false) {
+    if (!entry || entry.session.closed) return false;
+    if (!force && entry.inlineDiffBindingAdded) return true;
+    const bindingName = this.cdp?.INLINE_DIFF_BINDING || INLINE_DIFF_BINDING;
+    const ok = await entry.session
+      .send('Runtime.addBinding', { name: bindingName }, timeoutMs)
+      .then(() => true)
+      .catch(() => false);
+    if (ok) entry.inlineDiffBindingAdded = true;
+    return ok;
   }
 
-  _extractWallpaperCodeHash(expr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    const m = /const targetHash = "([^"]+)"/.exec(str);
-    if (m && m[1]) return m[1];
-    return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
-  }
-
-  _setWallpaperExpr(expr) {
-    const next = typeof expr === 'string' ? expr : '';
-    this.wallpaperExpr = next;
-    this._wallpaperHashSource = next;
-    this.wallpaperCodeHash = this._extractWallpaperCodeHash(next);
-    return next;
-  }
-
-  _isWallpaperEnabled(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-      if (typeof this.cdp?.shouldEnableWallpaper === 'function') {
-        return Boolean(this.cdp.shouldEnableWallpaper(cfg));
-      }
-      return Boolean(cfg?.wallpaper?.enabled === true);
-    } catch {
-      return false;
-    }
-  }
-
-  _buildWallpaperExprForConfig(cfgOverride = null, cacheOpts = undefined) {
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (typeof this.cdp?.buildWallpaperExpression !== 'function' || !this._isWallpaperEnabled(cfg)) {
-      return this._setWallpaperExpr('');
-    }
-    // 不在 NewDocument 脚本中内联含 mediaUrl/mediaPath Bearer Token 的静态快照，
-    // 由前端挂载后通过 WALLPAPER_BINDING 实时 refresh() 获取最新有效配置与 Token。
-    const rawOpts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
-    let safeOpts = rawOpts;
-    if (rawOpts && typeof rawOpts === 'object' && Object.prototype.hasOwnProperty.call(rawOpts, 'initialWallpaperConfig')) {
-      const { initialWallpaperConfig: _stripped, ...rest } = rawOpts;
-      safeOpts = Object.keys(rest).length > 0 ? rest : undefined;
-    }
-    const expr = safeOpts
-      ? this.cdp.buildWallpaperExpression(cfg, safeOpts)
-      : this.cdp.buildWallpaperExpression(cfg);
-    if (cacheOpts === undefined && safeOpts && this.running) {
-      this._scheduleBundleCacheFlush();
-    }
-    return this._setWallpaperExpr(expr);
-  }
-
-  _getWallpaperExprHash(expr = this.wallpaperExpr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    if (str === this._wallpaperHashSource && this.wallpaperCodeHash) {
-      return this.wallpaperCodeHash;
-    }
-    const hash = this._extractWallpaperCodeHash(str);
-    if (str === this.wallpaperExpr) {
-      this._wallpaperHashSource = str;
-      this.wallpaperCodeHash = hash;
-    }
-    return hash;
-  }
-
-  _getWallpaperCleanupExpression() {
-    return (
-      this.cdp?.WALLPAPER_REMOVE_EXPRESSION ||
-      "(() => { try { window.__agPrismWallpaper?.destroy?.(); } catch {} try { const root = document.getElementById('ag-prism-wallpaper-root'); if (root) { root.querySelectorAll('video').forEach((v) => { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }); root.remove(); } } catch {} try { document.getElementById('ag-prism-wallpaper-css')?.remove(); } catch {} try { document.documentElement?.removeAttribute?.('data-ag-prism-wallpaper'); } catch {} try { delete window.__agPrismWallpaper; } catch {} try { delete globalThis.__agPrismWallpaper; } catch {} try { delete window.__prismMountWallpaperUi; } catch {} try { delete globalThis.__prismMountWallpaperUi; } catch {} try { delete window.__agPrismWallpaperResolve; } catch {} return { ok: true, status: 'off' }; })()"
-    );
-  }
-
-  _hasSuggesterClientFile() {
-    try {
-      return fs.existsSync(path.join(this.rootDir, 'vendor', 'prompt-suggester', 'suggester-client.js'));
-    } catch {
-      return false;
-    }
-  }
-
-  _extractSuggesterCodeHash(expr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    const m = /const targetHash = "([^"]+)"/.exec(str);
-    if (m && m[1]) return m[1];
-    return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
-  }
-
-  _setSuggesterExpr(expr) {
-    const next = typeof expr === 'string' ? expr : '';
-    this.suggesterExpr = next;
-    this._suggesterHashSource = next;
-    this.suggesterCodeHash = this._extractSuggesterCodeHash(next);
-    return next;
-  }
-
-  _isSuggesterEnabled(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-      if (typeof this.cdp?.shouldEnableSuggester === 'function') {
-        return Boolean(this.cdp.shouldEnableSuggester(cfg));
-      }
-      return Boolean(cfg?.suggester?.enabled === true);
-    } catch {
-      return false;
-    }
-  }
-
-  _buildSuggesterExprForConfig(cfgOverride = null, cacheOpts = undefined) {
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (typeof this.cdp?.buildSuggesterExpression !== 'function' || !this._isSuggesterEnabled(cfg)) {
-      return this._setSuggesterExpr('');
-    }
-    const rawOpts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
-    const expr = rawOpts
-      ? this.cdp.buildSuggesterExpression(cfg, rawOpts)
-      : this.cdp.buildSuggesterExpression(cfg);
-    if (cacheOpts === undefined && rawOpts && this.running) {
-      this._scheduleBundleCacheFlush();
-    }
-    return this._setSuggesterExpr(expr);
-  }
-
-  _getSuggesterExprHash(expr = this.suggesterExpr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    if (str === this._suggesterHashSource && this.suggesterCodeHash) {
-      return this.suggesterCodeHash;
-    }
-    const hash = this._extractSuggesterCodeHash(str);
-    if (str === this.suggesterExpr) {
-      this._suggesterHashSource = str;
-      this.suggesterCodeHash = hash;
-    }
-    return hash;
-  }
-
-  _getSuggesterCleanupExpression() {
-    return (
-      this.cdp?.SUGGESTER_REMOVE_EXPRESSION ||
-      "(() => { try { window.__agPrismSuggester?.destroy?.(); } catch {} try { document.getElementById('ag-prism-suggester-css')?.remove(); } catch {} try { document.getElementById('ag-prism-model-dd-css')?.remove(); } catch {} try { document.querySelectorAll('[data-testid=\"prism-suggest-trigger\"], [data-testid=\"prism-ghost-overlay\"]').forEach((n) => n.remove()); } catch {} try { document.documentElement?.removeAttribute?.('data-ag-prism-suggester'); } catch {} try { delete window.__agPrismSuggester; } catch {} try { delete globalThis.__agPrismSuggester; } catch {} try { delete window.__prismMountSuggesterUi; } catch {} try { delete globalThis.__prismMountSuggesterUi; } catch {} try { delete window.__agPrismSuggesterResolve; } catch {} return { ok: true, status: 'off' }; })()"
-    );
-  }
-
-  _hasPeriodicPickerFile() {
-    try {
-      return fs.existsSync(path.join(this.rootDir, 'vendor', 'periodic-picker', 'periodic-picker.js'));
-    } catch {
-      return false;
-    }
-  }
-
-  _isPeriodicPickerEnabled(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.();
-      if (typeof this.cdp?.shouldEnablePeriodicPicker === 'function') {
-        return Boolean(this.cdp.shouldEnablePeriodicPicker(cfg));
-      }
-      return cfg?.periodicModelPicker !== 'off' && cfg?.periodicModelPicker !== false;
-    } catch {
-      return true;
-    }
-  }
-
-  _getPeriodicPickerCfgSig(cfgOverride = null) {
-    try {
-      const cfg = cfgOverride || this.cdp?.readConfig?.() || {};
-      return cfg.periodicModelPicker === 'off' || cfg.periodicModelPicker === false ? 'off' : 'on';
-    } catch {
-      return 'on';
-    }
-  }
-
-  _extractPeriodicPickerCodeHash(expr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    const m = /const targetHash = "([^"]+)"/.exec(str);
-    if (m && m[1]) return m[1];
-    return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
-  }
-
-  _setPeriodicPickerExpr(expr) {
-    const next = typeof expr === 'string' ? expr : '';
-    this.periodicPickerExpr = next;
-    this._periodicPickerHashSource = next;
-    this.periodicPickerCodeHash = this._extractPeriodicPickerCodeHash(next);
-    return next;
-  }
-
-  _buildPeriodicPickerExprForConfig(cfgOverride = null, cacheOpts = undefined) {
-    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
-    if (
-      typeof this.cdp?.buildPeriodicPickerExpression !== 'function' ||
-      !this._hasPeriodicPickerFile() ||
-      !this._isPeriodicPickerEnabled(cfg)
-    ) {
-      return this._setPeriodicPickerExpr('');
-    }
-    const opts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
-    const expr = opts
-      ? this.cdp.buildPeriodicPickerExpression(cfg, opts)
-      : this.cdp.buildPeriodicPickerExpression(cfg);
-    if (cacheOpts === undefined && opts && this.running) {
-      this._scheduleBundleCacheFlush();
-    }
-    return this._setPeriodicPickerExpr(expr);
-  }
-
-  _getPeriodicPickerExprHash(expr = this.periodicPickerExpr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    if (str === this._periodicPickerHashSource && this.periodicPickerCodeHash) {
-      return this.periodicPickerCodeHash;
-    }
-    const hash = this._extractPeriodicPickerCodeHash(str);
-    if (str === this.periodicPickerExpr) {
-      this._periodicPickerHashSource = str;
-      this.periodicPickerCodeHash = hash;
-    }
-    return hash;
-  }
-
-  _getPeriodicPickerCleanupExpression() {
-    return (
-      this.cdp?.PERIODIC_PICKER_REMOVE_EXPRESSION ||
-      "(() => { try { window.__agPrismPeriodicPicker?.destroy?.(); document.documentElement?.removeAttribute?.('data-ag-prism-periodic-picker'); document.documentElement?.removeAttribute?.('data-ag-pp-open'); document.documentElement?.removeAttribute?.('data-ag-pp-holding'); document.querySelectorAll?.('#ag-prism-periodic-picker-css,#ag-prism-periodic-picker-root,.ag-pp-hold-ring,.ag-pp-mini-keycap').forEach((n) => n.remove()); for (const k of ['__agPrismPeriodicPicker','__agPrismPeriodicPickerFactory','__agPrismKeyboard3D','__agPrismPeriodicKeyboard3D','__agPrismOledScreen','__agPrismGrainAssets','__agPeriodicAudioFx','__agPeriodicModelCatalog','__agPeriodicHostBridge','__agPeriodicBentoUi','__agPeriodicPbrGrainAssets','__agPeriodicOledScreen','__agPeriodicKeyboard3D']) { try { delete window[k]; } catch {} try { delete globalThis[k]; } catch {} } } catch {} return { ok: true, status: 'off' }; })()"
-    );
-  }
-
-  async _resetPeriodicPickerEntryState(entry, session = entry?.session) {
-    if (!entry) return;
-    if (entry.periodicPickerScriptId && session && !session.closed) {
-      await session
-        .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.periodicPickerScriptId })
-        .catch(() => {});
-    }
-    entry.periodicPickerScriptId = null;
-    entry.periodicPickerMounted = false;
-    entry.lastPeriodicPickerSig = '';
-    entry.lastPeriodicPickerScriptSig = '';
-  }
-
-  async _syncPeriodicPickerOnEntry(
-    entry,
-    cfgNow,
-    {
-      expr = null,
-      hash = '',
-      enabled = null,
-      probe = null,
-      forceReplaceScript = false,
-      forceEval = false,
-      runCleanup = false,
-      evalTimeoutMs = 4500,
-      cleanupTimeoutMs = 3500,
-    } = {}
-  ) {
+  async _removeInlineDiffBinding(entry, timeoutMs = 2000) {
     if (!entry || entry.session.closed) return;
-    const isEnabled = enabled !== null ? Boolean(enabled) : this._hasPeriodicPickerFile() && this._isPeriodicPickerEnabled(cfgNow);
-    if (isEnabled) {
-      const activeExpr = expr || this.periodicPickerExpr || this._buildPeriodicPickerExprForConfig(cfgNow);
-      if (!activeExpr) return;
-      const ppHash = hash || this._getPeriodicPickerExprHash(activeExpr);
-      const ppSig = `${this._getPeriodicPickerCfgSig(cfgNow)}:${ppHash}`;
-      if (forceReplaceScript || !entry.periodicPickerScriptId || entry.lastPeriodicPickerScriptSig !== ppSig) {
-        if (entry.periodicPickerScriptId) {
-          await entry.session
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.periodicPickerScriptId })
-            .catch(() => {});
-          entry.periodicPickerScriptId = null;
-        }
-        const ppAdd = await entry.session
-          .send('Page.addScriptToEvaluateOnNewDocument', { source: activeExpr })
-          .catch(() => null);
-        if (ppAdd && ppAdd.identifier) {
-          entry.periodicPickerScriptId = ppAdd.identifier;
-          entry.lastPeriodicPickerScriptSig = ppSig;
-        } else {
-          entry.lastPeriodicPickerScriptSig = '';
-        }
-      }
-      const needsEval = forceEval || !probe || !probe.hasPeriodicPicker || Boolean(ppHash && probe.periodicPickerCodeHash !== ppHash);
-      if (needsEval && !entry.session.closed) {
-        const evalRes =
-          evalTimeoutMs > 0
-            ? await entry.session.evaluate(activeExpr, false, evalTimeoutMs).catch(() => null)
-            : await entry.session.evaluate(activeExpr).catch(() => null);
-        if (evalRes && evalRes.ok) {
-          entry.periodicPickerMounted = true;
-          entry.lastPeriodicPickerSig = ppSig;
-        }
-      }
-      return;
-    }
-
-    const hadBefore = Boolean(entry.periodicPickerScriptId || entry.periodicPickerMounted);
-    if (entry.periodicPickerScriptId) {
-      await entry.session
-        .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.periodicPickerScriptId })
-        .catch(() => {});
-      entry.periodicPickerScriptId = null;
-    }
-    if ((runCleanup || hadBefore || probe?.hasPeriodicPicker) && !entry.session.closed) {
-      if (cleanupTimeoutMs > 0) {
-        await entry.session.evaluate(this._getPeriodicPickerCleanupExpression(), false, cleanupTimeoutMs).catch(() => null);
-      } else {
-        await entry.session.evaluate(this._getPeriodicPickerCleanupExpression()).catch(() => null);
-      }
-    }
-    entry.periodicPickerMounted = false;
-    entry.lastPeriodicPickerSig = '';
-    entry.lastPeriodicPickerScriptSig = '';
+    const bindingName = this.cdp?.INLINE_DIFF_BINDING || INLINE_DIFF_BINDING;
+    await entry.session
+      .send('Runtime.removeBinding', { name: bindingName }, timeoutMs)
+      .catch(() => {});
+    entry.inlineDiffBindingAdded = false;
   }
 
-  // ── 第九通道：设置面板 + 全量 8 语言词典按需下发（仅当设置弹窗打开时触发） ──────────
+  async _recordInlineDiffEvalOutcome(entry, evalRes, inlineDiffHash) {
+    const isSkipped = Boolean(
+      evalRes && typeof evalRes.status === 'string' && evalRes.status.startsWith('skipped-')
+    );
+    if (evalRes && evalRes.ok) {
+      entry.inlineDiffMounted = true;
+      entry.inlineDiffSkipped = false;
+      entry.lastInlineDiffHash = inlineDiffHash;
+    } else if (isSkipped) {
+      entry.inlineDiffMounted = false;
+      entry.inlineDiffSkipped = true;
+      entry.lastInlineDiffHash = inlineDiffHash;
+      if (evalRes.status === 'skipped-non-host') {
+        await this._removeInlineDiffBinding(entry);
+      }
+    } else {
+      entry.inlineDiffMounted = false;
+      entry.inlineDiffSkipped = false;
+      entry.lastInlineDiffHash = '';
+    }
+  }
+
+  // ── Channel 9: Settings Panel (on-demand) ──────────────────────────────────
   _ensureSettingsExpr(cacheOpts = undefined) {
     if (this.settingsExpr) return this.settingsExpr;
     if (typeof this.cdp?.buildSettingsChannelExpression !== 'function') return '';
@@ -5395,8 +2244,6 @@ export class PrismDaemon {
     if (!expr) return false;
     entry._settingsChannelInFlight = true;
     try {
-      await this._ensureWallpaperBinding(entry).catch(() => {});
-      await this._ensureSuggesterBinding(entry).catch(() => {});
       const evalParams = { expression: expr, returnByValue: true };
       if (typeof executionContextId === 'number' && executionContextId > 0) {
         evalParams.contextId = executionContextId;
@@ -5412,7 +2259,7 @@ export class PrismDaemon {
     }
   }
 
-  // ── 第十通道：双桌宠按配置门控独立注入（mascot === 'off' 时零注入） ─────────────────
+  // ── Channel 10: Mascot Rig ─────────────────────────────────────────────────
   _hasMascotFile() {
     try {
       return fs.existsSync(path.join(this.rootDir, 'dual-mascot-rig.js'));
@@ -5442,19 +2289,11 @@ export class PrismDaemon {
     }
   }
 
-  _extractMascotCodeHash(expr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    const m = /const targetHash = "([^"]+)"/.exec(str);
-    if (m && m[1]) return m[1];
-    return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
-  }
-
   _setMascotExpr(expr) {
     const next = typeof expr === 'string' ? expr : '';
     this.mascotExpr = next;
     this._mascotHashSource = next;
-    this.mascotCodeHash = this._extractMascotCodeHash(next);
+    this.mascotCodeHash = this._resolveExprHash(next);
     return next;
   }
 
@@ -5483,7 +2322,7 @@ export class PrismDaemon {
     if (str === this._mascotHashSource && this.mascotCodeHash) {
       return this.mascotCodeHash;
     }
-    const hash = this._extractMascotCodeHash(str);
+    const hash = this._resolveExprHash(str);
     if (str === this.mascotExpr) {
       this._mascotHashSource = str;
       this.mascotCodeHash = hash;
@@ -5494,7 +2333,7 @@ export class PrismDaemon {
   _getMascotCleanupExpression() {
     return (
       this.cdp?.MASCOT_REMOVE_EXPRESSION ||
-      "(() => { try { window.__agDualMascotRig?.dispose?.(); } catch {} try { window.__agPrism?.unmountMascot?.(); } catch {} try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {} try { document.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop').forEach((n) => { try { n.__agMascotApi?.dispose?.(); } catch {} n.remove?.(); }); } catch {} try { document.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach((n) => n.removeAttribute?.('data-ag-cs-crab-anchor')); } catch {} try { document.documentElement?.removeAttribute?.('data-ag-cs-has-crab'); document.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag'); } catch {} try { delete window.__agDualMascotRig; delete globalThis.__agDualMascotRig; delete window.__agPrismMascotArt; delete globalThis.__agPrismMascotArt; } catch {} return { ok: true, status: 'off' }; })()"
+      "(() => { try { window.__agDualMascotRig?.dispose?.(); } catch {} try { window.__agPrism?.unmountMascot?.(); } catch {} try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {} try { document.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage').forEach((n) => { try { n.__agMascotApi?.dispose?.(); } catch {} n.remove?.(); }); } catch {} try { document.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach((n) => n.removeAttribute?.('data-ag-cs-crab-anchor')); } catch {} try { document.documentElement?.removeAttribute?.('data-ag-cs-has-crab'); document.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag'); } catch {} try { delete window.__agDualMascotRig; delete globalThis.__agDualMascotRig; delete window.__agPrismMascotArt; delete globalThis.__agPrismMascotArt; } catch {} return { ok: true, status: 'off' }; })()"
     );
   }
 
@@ -5550,7 +2389,10 @@ export class PrismDaemon {
           entry.lastMascotScriptSig = '';
         }
       }
-      const needsEval = forceEval || !probe || !probe.hasMascot || Boolean(mHash && probe.mascotCodeHash !== mHash);
+      const inPageHashMismatch = Boolean(
+        this._hasStructuredExprHash() && mHash && probe && probe.mascotCodeHash !== mHash
+      );
+      const needsEval = forceEval || !probe || !probe.hasMascot || inPageHashMismatch;
       if (needsEval && !entry.session.closed) {
         const evalRes =
           evalTimeoutMs > 0
@@ -5583,7 +2425,7 @@ export class PrismDaemon {
     entry.lastMascotScriptSig = '';
   }
 
-  // ── 第十二通道：Studio 首页仪表盘按配置门控独立延迟注入（homeLayout !== 'studio' 时零注入） ──
+  // ── Channel 12: Home Studio (on-demand / delayed) ──────────────────────────
   _hasHomeStudioFile() {
     try {
       return fs.existsSync(path.join(this.rootDir, 'home-studio-panel.js'));
@@ -5598,6 +2440,7 @@ export class PrismDaemon {
       if (typeof this.cdp?.shouldEnableHomeStudio === 'function') {
         return Boolean(this.cdp.shouldEnableHomeStudio(cfg));
       }
+      if (cfg?.homeStudio === 'off' || cfg?.homeStudio === false) return false;
       return (cfg?.homeLayout || cfg?.homeMode || 'studio') === 'studio';
     } catch {
       return true;
@@ -5607,25 +2450,17 @@ export class PrismDaemon {
   _getHomeStudioCfgSig(cfgOverride = null) {
     try {
       const cfg = cfgOverride || this.cdp?.readConfig?.() || {};
-      return (cfg.homeLayout || cfg.homeMode || 'studio') === 'studio' ? 'studio' : 'off';
+      return this._isHomeStudioEnabled(cfg) ? 'studio' : 'off';
     } catch {
       return 'studio';
     }
-  }
-
-  _extractHomeStudioCodeHash(expr) {
-    const str = typeof expr === 'string' ? expr : '';
-    if (!str) return '';
-    const m = /const targetHash = "([^"]+)"/.exec(str);
-    if (m && m[1]) return m[1];
-    return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
   }
 
   _setHomeStudioExpr(expr) {
     const next = typeof expr === 'string' ? expr : '';
     this.homeStudioExpr = next;
     this._homeStudioHashSource = next;
-    this.homeStudioCodeHash = this._extractHomeStudioCodeHash(next);
+    this.homeStudioCodeHash = this._resolveExprHash(next);
     return next;
   }
 
@@ -5654,7 +2489,7 @@ export class PrismDaemon {
     if (str === this._homeStudioHashSource && this.homeStudioCodeHash) {
       return this.homeStudioCodeHash;
     }
-    const hash = this._extractHomeStudioCodeHash(str);
+    const hash = this._resolveExprHash(str);
     if (str === this.homeStudioExpr) {
       this._homeStudioHashSource = str;
       this.homeStudioCodeHash = hash;
@@ -5721,7 +2556,10 @@ export class PrismDaemon {
           entry.lastHomeStudioScriptSig = '';
         }
       }
-      const needsEval = forceEval || !probe || !probe.hasHomeStudio || Boolean(hsHash && probe.homeStudioCodeHash !== hsHash);
+      const inPageHashMismatch = Boolean(
+        this._hasStructuredExprHash() && hsHash && probe && probe.homeStudioCodeHash !== hsHash
+      );
+      const needsEval = forceEval || !probe || !probe.hasHomeStudio || inPageHashMismatch;
       if (needsEval && !entry.session.closed) {
         const evalRes =
           evalTimeoutMs > 0
@@ -5796,10 +2634,16 @@ export class PrismDaemon {
     }
   }
 
+  // ── Telemetry, Metrics & Usage Rollup (120s idle release) ──────────────────
   _isTelemetryDisabled(cfgOverride = null) {
     try {
       const cfg = cfgOverride || this.cdp?.readConfig?.();
-      return cfg?.telemetryModule === 'off';
+      return (
+        cfg?.telemetryModule === 'off' ||
+        cfg?.telemetryModule === false ||
+        cfg?.telemetryPulse === 'off' ||
+        cfg?.telemetryPulse === false
+      );
     } catch {
       return false;
     }
@@ -5842,422 +2686,6 @@ export class PrismDaemon {
       } catch {}
     }
     return true;
-  }
-
-  _buildSidebarCleanupExpression(force = false) {
-    const residueGuard = force
-      ? ''
-      : `const hasResidue = Boolean(
-          window.__agPrismSidebar ||
-          document.getElementById('ag-prism-sidebar-studio-css') ||
-          document.querySelector('[data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal')
-        );
-        if (!hasResidue) return { ok: true, status: 'clean' };`;
-    return `(() => {
-      try {
-        ${residueGuard}
-        if (document.documentElement) {
-          document.documentElement.setAttribute('data-ag-prism-sidebar-studio', 'off');
-        }
-        try { window.__agPrismSidebar?.destroy?.({ preserveRuntimeState: false }); } catch {}
-        try { delete window.__agPrismSidebar; } catch {}
-        try { delete window.${SIDEBAR_BINDING}; } catch {}
-        document.getElementById('ag-prism-sidebar-studio-css')?.remove();
-        document.querySelectorAll('[data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal').forEach((n) => n.remove());
-        if (document.documentElement) {
-          ['data-ag-prism-mode', 'data-ag-prism-chat-kind', 'data-ag-prism-chat-telemetry', 'data-ag-cs-space', 'data-ag-cs-space-palette', 'data-ag-cs-space-accent'].forEach((a) => document.documentElement.removeAttribute(a));
-        }
-        return { ok: true, status: 'cleaned' };
-      } catch {}
-      return { ok: true, status: 'disabled' };
-    })()`;
-  }
-
-  _findCurrentMainDefaultContextId(entry) {
-    if (!entry?.contextFrames || !entry.mainFrameId) return null;
-    let found = null;
-    for (const [id, meta] of entry.contextFrames.entries()) {
-      if (
-        meta &&
-        meta.isDefault === true &&
-        meta.type === 'default' &&
-        meta.frameId === entry.mainFrameId &&
-        (typeof meta.docGen !== 'number' || meta.docGen === entry.sidebarDocument)
-      ) {
-        found = id;
-      }
-    }
-    return found;
-  }
-
-  _markSidebarHostVerified(entry, expectedDoc, ok) {
-    if (!entry || expectedDoc !== entry.sidebarDocument) return;
-    if (ok) {
-      entry.sidebarHostVerified = true;
-      entry.sidebarVerifiedDocument = expectedDoc;
-      entry.sidebarHostContextId = this._findCurrentMainDefaultContextId(entry);
-    } else {
-      entry.sidebarHostVerified = false;
-      entry.sidebarVerifiedDocument = -1;
-      entry.sidebarHostContextId = null;
-    }
-  }
-
-  _buildSidebarExprForCurrentClient(cacheOpts = undefined) {
-    if (typeof this.cdp.buildSidebarStudioExpression !== 'function') return '';
-    const meta = this._getSidebarServerMeta();
-    if (!this._hasSafeV2SidebarClientFile()) {
-      return this.cdp.buildSidebarStudioExpression(meta, '');
-    }
-    const opts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
-    const expr = opts
-      ? this.cdp.buildSidebarStudioExpression(meta, null, opts)
-      : this.cdp.buildSidebarStudioExpression(meta);
-    if (cacheOpts === undefined && opts && this.running) {
-      this._scheduleBundleCacheFlush();
-    }
-    return expr;
-  }
-
-  _pickActiveSidebarHostEntry() {
-    for (const entry of this.sessions.values()) {
-      if (entry && !entry.session?.closed && entry.sidebarHostVerified === true) {
-        return entry;
-      }
-    }
-    return null;
-  }
-
-  _getSidebarServerMeta() {
-    return {
-      binding: SIDEBAR_BINDING,
-      version: this.cdp?.PLUGIN_VERSION || '1.0.8-beta.2',
-      schemaVersion: 2,
-      serviceReady: !this._sidebarStopped && typeof this.sidebarService?.handleRpc === 'function' &&
-        !this.sidebarService.getBootDiagnostic?.(),
-    };
-  }
-
-  async _ensureSidebarBinding(entry, timeoutMs = 2600, force = false) {
-    if (!entry || entry.session.closed) return false;
-    if (!force && entry.sidebarBindingAdded) return true;
-    const ok = await entry.session
-      .send('Runtime.addBinding', { name: SIDEBAR_BINDING }, timeoutMs)
-      .then(() => true)
-      .catch(() => false);
-    if (ok) entry.sidebarBindingAdded = true;
-    return ok;
-  }
-
-  async _removeSidebarBinding(entry, timeoutMs = 2000) {
-    if (!entry || entry.session.closed) return;
-    if (!entry.sidebarBindingAdded) return;
-    await entry.session
-      .send('Runtime.removeBinding', { name: SIDEBAR_BINDING }, timeoutMs)
-      .catch(() => {});
-    entry.sidebarBindingAdded = false;
-  }
-
-  async _ensureInlineDiffBinding(entry, timeoutMs = 2600, force = false) {
-    if (!entry || entry.session.closed) return false;
-    if (!force && entry.inlineDiffBindingAdded) return true;
-    const ok = await entry.session
-      .send('Runtime.addBinding', { name: INLINE_DIFF_BINDING }, timeoutMs)
-      .then(() => true)
-      .catch(() => false);
-    if (ok) entry.inlineDiffBindingAdded = true;
-    return ok;
-  }
-
-  async _removeInlineDiffBinding(entry, timeoutMs = 2000) {
-    if (!entry || entry.session.closed) return;
-    await entry.session
-      .send('Runtime.removeBinding', { name: INLINE_DIFF_BINDING }, timeoutMs)
-      .catch(() => {});
-    entry.inlineDiffBindingAdded = false;
-  }
-
-  async _recordInlineDiffEvalOutcome(entry, evalRes, inlineDiffHash) {
-    const isSkipped = Boolean(
-      evalRes && typeof evalRes.status === 'string' && evalRes.status.startsWith('skipped-')
-    );
-    if (evalRes && evalRes.ok) {
-      entry.inlineDiffMounted = true;
-      entry.inlineDiffSkipped = false;
-      entry.lastInlineDiffHash = inlineDiffHash;
-    } else if (isSkipped) {
-      entry.inlineDiffMounted = false;
-      entry.inlineDiffSkipped = true;
-      entry.lastInlineDiffHash = inlineDiffHash;
-      if (evalRes.status === 'skipped-non-host') {
-        await this._removeInlineDiffBinding(entry);
-      }
-    } else {
-      entry.inlineDiffMounted = false;
-      entry.inlineDiffSkipped = false;
-      entry.lastInlineDiffHash = '';
-    }
-  }
-
-  async _ensureWallpaperBinding(entry, timeoutMs = 2600, force = false) {
-    if (!entry || entry.session.closed) return false;
-    if (!force && entry.wallpaperBindingAdded) return true;
-    const bindingName = this.cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING;
-    const ok = await entry.session
-      .send('Runtime.addBinding', { name: bindingName }, timeoutMs)
-      .then(() => true)
-      .catch(() => false);
-    if (ok) entry.wallpaperBindingAdded = true;
-    return ok;
-  }
-
-  async _removeWallpaperBinding(entry, timeoutMs = 2000) {
-    if (!entry || entry.session.closed) return;
-    const bindingName = this.cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING;
-    await entry.session
-      .send('Runtime.removeBinding', { name: bindingName }, timeoutMs)
-      .catch(() => {});
-    entry.wallpaperBindingAdded = false;
-  }
-
-  async _recordWallpaperEvalOutcome(entry, evalRes, wallpaperHash) {
-    const isSkipped = Boolean(
-      evalRes && typeof evalRes.status === 'string' && evalRes.status.startsWith('skipped-')
-    );
-    if (evalRes && evalRes.ok) {
-      entry.wallpaperMounted = true;
-      entry.wallpaperSkipped = false;
-      entry.lastWallpaperHash = wallpaperHash;
-    } else if (isSkipped) {
-      entry.wallpaperMounted = false;
-      entry.wallpaperSkipped = true;
-      entry.lastWallpaperHash = wallpaperHash;
-      if (evalRes.status === 'skipped-non-host') {
-        await this._removeWallpaperBinding(entry);
-      }
-    } else {
-      entry.wallpaperMounted = false;
-      entry.wallpaperSkipped = false;
-      entry.lastWallpaperHash = '';
-    }
-  }
-
-  async ensureWallpaperService() {
-    if (this._wallpaperStopped) return null;
-    if (this._lazyWallpaperService) return this._lazyWallpaperService;
-    if (this._wallpaperServicePromise) return this._wallpaperServicePromise;
-    this._wallpaperServicePromise = (async () => {
-      const svcPath = path.join(this.rootDir, 'vendor', 'wallpaper', 'wallpaper-service.mjs');
-      if (!fs.existsSync(svcPath)) {
-        return null;
-      }
-      const mod = await import(pathToFileURL(svcPath).href);
-      const factory = mod?.createWallpaperService || mod?.default;
-      if (this._wallpaperStopped || typeof factory !== 'function') return null;
-      const svc = factory({ logger: (m) => this.log(m) });
-      if (this._wallpaperStopped) {
-        try {
-          if (typeof svc?.dispose === 'function') await svc.dispose();
-        } catch {}
-        return null;
-      }
-      this._lazyWallpaperService = svc;
-      return svc;
-    })();
-    try {
-      return await this._wallpaperServicePromise;
-    } finally {
-      this._wallpaperServicePromise = null;
-    }
-  }
-
-  async _ensureSuggesterBinding(entry, timeoutMs = 2600, force = false) {
-    if (!entry || entry.session.closed) return false;
-    if (!force && entry.suggesterBindingAdded) return true;
-    const bindingName = this.cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING;
-    const ok = await entry.session
-      .send('Runtime.addBinding', { name: bindingName }, timeoutMs)
-      .then(() => true)
-      .catch(() => false);
-    if (ok) entry.suggesterBindingAdded = true;
-    return ok;
-  }
-
-  async _removeSuggesterBinding(entry, timeoutMs = 2000) {
-    if (!entry || entry.session.closed) return;
-    const bindingName = this.cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING;
-    await entry.session
-      .send('Runtime.removeBinding', { name: bindingName }, timeoutMs)
-      .catch(() => {});
-    entry.suggesterBindingAdded = false;
-  }
-
-  async _recordSuggesterEvalOutcome(entry, evalRes, suggesterHash) {
-    const isSkipped = Boolean(
-      evalRes && typeof evalRes.status === 'string' && evalRes.status.startsWith('skipped-')
-    );
-    if (evalRes && evalRes.ok) {
-      entry.suggesterMounted = true;
-      entry.suggesterSkipped = false;
-      entry.lastSuggesterHash = suggesterHash;
-    } else if (isSkipped) {
-      entry.suggesterMounted = false;
-      entry.suggesterSkipped = true;
-      entry.lastSuggesterHash = suggesterHash;
-      if (evalRes.status === 'skipped-non-host') {
-        await this._removeSuggesterBinding(entry);
-      }
-    } else {
-      entry.suggesterMounted = false;
-      entry.suggesterSkipped = false;
-      entry.lastSuggesterHash = '';
-    }
-  }
-
-  async ensureSuggesterService() {
-    if (this._suggesterStopped) return null;
-    if (this._lazySuggesterService) return this._lazySuggesterService;
-    if (this._suggesterServicePromise) return this._suggesterServicePromise;
-    this._suggesterServicePromise = (async () => {
-      const svcPath = path.join(this.rootDir, 'vendor', 'prompt-suggester', 'suggester-service.mjs');
-      if (!fs.existsSync(svcPath)) {
-        return null;
-      }
-      const mod = await import(pathToFileURL(svcPath).href);
-      const factory = mod?.createPromptSuggesterService || mod?.default;
-      if (this._suggesterStopped || typeof factory !== 'function') return null;
-      const svc = factory({
-        getTranslatorService: () => this.ensureThoughtService(),
-      });
-      if (this._suggesterStopped) {
-        try {
-          if (typeof svc?.dispose === 'function') await svc.dispose();
-        } catch {}
-        return null;
-      }
-      this._lazySuggesterService = svc;
-      return svc;
-    })();
-    try {
-      return await this._suggesterServicePromise;
-    } finally {
-      this._suggesterServicePromise = null;
-    }
-  }
-
-  // 校验目标窗口是否具备受信任的主帧默认上下文，供跨窗口双向同步广播复用
-  _resolveTrustedBroadcastContextId(other) {
-    if (!other || other.session?.closed) return { ok: false, contextId: undefined };
-    if (other.sidebarHostVerified !== true) return { ok: false, contextId: undefined };
-    const hasTrackedFrames = Boolean(
-      other.hasFrameTree || other.mainFrameId || (other.contextFrames instanceof Map && other.contextFrames.size > 0)
-    );
-    if (!hasTrackedFrames) {
-      return isAutomatedTestRuntime()
-        ? { ok: true, contextId: typeof other.sidebarHostContextId === 'number' ? other.sidebarHostContextId : undefined }
-        : { ok: false, contextId: undefined };
-    }
-    if (typeof other.sidebarHostContextId !== 'number') return { ok: false, contextId: undefined };
-    if (
-      typeof other.sidebarDocument === 'number' &&
-      typeof other.sidebarVerifiedDocument === 'number' &&
-      other.sidebarVerifiedDocument !== other.sidebarDocument
-    ) {
-      return { ok: false, contextId: undefined };
-    }
-    const otherCtx = other.contextFrames instanceof Map ? other.contextFrames.get(other.sidebarHostContextId) : null;
-    if (
-      !otherCtx ||
-      otherCtx.isDefault !== true ||
-      (otherCtx.type && otherCtx.type !== 'default') ||
-      !other.mainFrameId ||
-      otherCtx.frameId !== other.mainFrameId
-    ) {
-      return { ok: false, contextId: undefined };
-    }
-    if (
-      typeof other.sidebarDocument === 'number' &&
-      typeof otherCtx.docGen === 'number' &&
-      otherCtx.docGen !== other.sidebarDocument
-    ) {
-      return { ok: false, contextId: undefined };
-    }
-    return { ok: true, contextId: other.sidebarHostContextId };
-  }
-
-  async ensureSidebarService() {
-    if (this._sidebarStopped) return null;
-    if (this.sidebarService) return this.sidebarService;
-    if (this._sidebarServicePromise) return this._sidebarServicePromise;
-    this._sidebarServicePromise = (async () => {
-      const svcPath = path.join(this.rootDir, 'vendor', 'sidebar-studio', 'sidebar-service.mjs');
-      if (!fs.existsSync(svcPath)) {
-        return null;
-      }
-      const mod = await import(pathToFileURL(svcPath).href);
-      const Ctor = mod?.SidebarStudioService || mod?.default;
-      if (this._sidebarStopped || typeof Ctor !== 'function') return null;
-
-      let hostAdapter = null;
-      const adapterPath = path.join(this.rootDir, 'vendor', 'sidebar-studio', 'live-host-adapter.mjs');
-      if (fs.existsSync(adapterPath)) {
-        try {
-          const adapterMod = await import(pathToFileURL(adapterPath).href);
-          if (typeof adapterMod?.createLiveHostAdapter === 'function') {
-            hostAdapter = adapterMod.createLiveHostAdapter({
-              logger: (m) => this.log(m),
-              evaluateInHost: async (expr, timeoutMs = 4500) => {
-                const entry = this._pickActiveSidebarHostEntry();
-                if (!entry || entry.session.closed) {
-                  return { ok: false, error: 'no-verified-host-window' };
-                }
-                return entry.session.evaluate(expr, true, timeoutMs);
-              },
-            });
-          }
-        } catch {}
-      }
-
-      const svc = new Ctor({ logger: (m) => this.log(m), hostAdapter });
-      this.sidebarService = svc;
-      if (typeof this.cdp.buildSidebarStudioExpression === 'function') {
-        this.sidebarExpr = this._buildSidebarExprForCurrentClient();
-      }
-      return svc;
-    })();
-    try {
-      return await this._sidebarServicePromise;
-    } finally {
-      this._sidebarServicePromise = null;
-    }
-  }
-
-  async ensureOmniServer() {
-    if (this.omniServer && this.omniServer.running) return this.omniServer;
-    if (this._omniServerPromise) return this._omniServerPromise;
-    this._omniServerPromise = (async () => {
-      const srv = new OmniServer({
-        rootDir: this.rootDir,
-        execHooks: this._omniExecHooks,
-      });
-      await srv.start();
-      this.omniServer = srv;
-      if (typeof this.cdp.buildOmniClientExpression === 'function') {
-        const opts = this._getChannelCacheOpts(true);
-        this.omniExpr = opts
-          ? this.cdp.buildOmniClientExpression(srv.getServerInfo(), null, opts)
-          : this.cdp.buildOmniClientExpression(srv.getServerInfo());
-        if (opts && this.running) {
-          this._scheduleBundleCacheFlush();
-        }
-      }
-      return srv;
-    })();
-    try {
-      return await this._omniServerPromise;
-    } finally {
-      this._omniServerPromise = null;
-    }
   }
 
   resolveTelemetryDataDir() {
@@ -6330,7 +2758,6 @@ export class PrismDaemon {
         const url = String(entry.url || '');
         if (/^(?:devtools|chrome-extension|chrome|about):/i.test(url)) continue;
         const entryScope = this._resolveEntryScopeKey(entry);
-        // 严格环境隔离：指定了 targetScope 或 preferredEntry 时，仅允许同 scope 候选回退，严禁 SSH 与 Local 互相跨路由
         if (targetScope && entryScope !== targetScope) continue;
         const isLocalHost = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(url);
         const isLocalScope = entryScope === 'local';
@@ -6375,7 +2802,7 @@ export class PrismDaemon {
     const routeOpts = opts || (asyncCtx && asyncCtx.daemon === this ? asyncCtx : null);
     const candidates = this._getRendererRpcCandidates(routeOpts);
     if (!candidates.length) {
-      throw new Error('等待 Antigravity 主窗口连接');
+      throw new Error('Waiting for Antigravity host window connection');
     }
     const expr = buildRendererRpcExpression(method, body);
     const timeoutMs = method === 'Probe' ? 2600 : 12000;
@@ -6413,7 +2840,6 @@ export class PrismDaemon {
           if (inferredRemote) {
             entry.detectedScopeKey = inferredRemote;
             entry._usageScopeVerified = true;
-            // 若调用方显式锁定 local（如本机 MetricsStore）且未指定该窗口探针，严禁把远程窗口会话写入本机遥测
             if (routeOpts?.scopeKey === 'local' && !routeOpts?.preferredEntry) {
               lastErr = new Error('renderer_scope_mismatch');
               continue;
@@ -6436,7 +2862,7 @@ export class PrismDaemon {
         lastErr = err;
       }
     }
-    throw lastErr || new Error('Antigravity 渲染器遥测通道暂不可用');
+    throw lastErr || new Error('Antigravity renderer telemetry channel unavailable');
   }
 
   async ensureMetricsCollector() {
@@ -6476,14 +2902,6 @@ export class PrismDaemon {
       ...(activePort ? { cdpPort: activePort } : {}),
     });
     return this.ensureMetricsCollector();
-  }
-
-  async ensureThoughtService() {
-    if (this._lazyThoughtService) return this._lazyThoughtService;
-    const modUrl = new URL('../../vendor/thought-translator/translator-service.mjs', import.meta.url);
-    const { ThoughtTranslatorService } = await import(modUrl.href);
-    this._lazyThoughtService = new ThoughtTranslatorService();
-    return this._lazyThoughtService;
   }
 
   async ensureLsClient() {
@@ -6671,7 +3089,6 @@ export class PrismDaemon {
         byId.set(id.toLowerCase(), item);
       }
 
-      // 动态二次校准 scopeKey：在扫描本机磁盘前检查该窗口返回的工作区 URI 与 renderer scopeHint
       if (scopeKey === 'local') {
         const inferredScope = resolveUsageScopeKey({
           explicitScopeKey: raw?._scopeHint || entry?.detectedScopeKey || '',
@@ -6685,7 +3102,6 @@ export class PrismDaemon {
             entry._usageScopeVerified = true;
           }
         } else if (entry && typeof entry === 'object') {
-          // 仅当渲染器明确返回 local scopeHint 或包含本机 file:// 工作区路径时，才确认该窗口为可信 local
           const hasExplicitLocalHint = normalizeUsageScopeKey(raw?._scopeHint || '') === 'local';
           const hasLocalFileWs = list.some(
             (it) =>
@@ -6702,7 +3118,6 @@ export class PrismDaemon {
 
       if (client?.server?.mode === 'renderer-proxy') {
         const subMap = this._getDiscoveredSubagents(scopeKey);
-        // 严格隔离：仅已确认的本地窗口（或无 entry 直调）允许补充扫描本机磁盘会话；未验证窗口与 Remote-SSH 窗口绝不混入本机磁盘对话
         const allowLocalDiskScan = scopeKey === 'local' && (!entry || entry._usageScopeVerified === true);
         if (allowLocalDiskScan) {
           try {
@@ -6712,7 +3127,6 @@ export class PrismDaemon {
             for (const localEntry of localRes?.conversations || []) {
               const lid = String(localEntry?.id || '').toLowerCase();
               if (!GUID_RE.test(lid)) continue;
-              // 严格以主 .db 的 mtime 与 size 作指纹（绝不看 .db-shm），防重启刷 mtime 穿透缓存
               const hasDbMtime = Number.isFinite(localEntry?.dbMtimeMs) && localEntry.dbMtimeMs > 0;
               const rawMtimeMs = hasDbMtime
                 ? localEntry.dbMtimeMs
@@ -6739,7 +3153,6 @@ export class PrismDaemon {
 
               const existingItem = byId.get(lid);
               if (existingItem) {
-                // v2.34+ searchConversations/Redux 摘要常返回 stepCount:0：为其补齐主 .db 指纹并直接回填缓存步数，根除缓存穿透
                 if (mtimeSec > 0 && !existingItem.dbMtimeSec) existingItem.dbMtimeSec = mtimeSec;
                 if (dbSize > 0 && !existingItem.dbSize) existingItem.dbSize = dbSize;
                 const sameRpcMod = Boolean(
@@ -6757,7 +3170,6 @@ export class PrismDaemon {
               }
 
               if (diskUnchanged) {
-                // 文件未变：直接用 diskCache 中的真实 stepCount 与 lastModifiedSec 回填，0 穿透、0 GetCascadeTrajectory RPC
                 const cleanDiskRec = sanitizeUsageRecord(lid, diskHit.record);
                 const rawCachedPid = String(knownSub?.parentId || cleanDiskRec?.parentId || '').trim();
                 const safeCachedPid = rawCachedPid && rawCachedPid.toLowerCase() !== lid ? rawCachedPid : '';
@@ -6781,7 +3193,6 @@ export class PrismDaemon {
                 coldCandidates.push({ lid, mtimeSec, dbSize, knownSub });
               }
             }
-            // 取消首页无上限全盘唤醒：未缓存沉睡 .db 按最新时间排序，单轮仅放行前 LOCAL_COLD_WAKEUP_CAP 个，其余标 dormant 不强唤 LS
             coldCandidates.sort((a, b) => (b.mtimeSec || 0) - (a.mtimeSec || 0));
             for (let i = 0; i < coldCandidates.length; i += 1) {
               const { lid, mtimeSec, dbSize, knownSub } = coldCandidates[i];
@@ -6932,7 +3343,6 @@ export class PrismDaemon {
                 if (parsedBucket.size > 0) scopesMap.set(sc, parsedBucket);
               }
             } else {
-              // 向下兼容 v1 平铺格式：统一归入 local 分区
               const localBucket = parseScopeEntries(raw);
               if (localBucket.size > 0) scopesMap.set('local', localBucket);
             }
@@ -6982,7 +3392,6 @@ export class PrismDaemon {
     const bucket = this._getUsageDiskCacheScope(safeScope, true);
     const key = id.toLowerCase();
     const existing = bucket.get(key);
-    // 保护：绝不用空统计覆盖已有真实非空统计；若仅补充主 .db 指纹则保留原真实记录
     if (existing && hasRealUsageRecord(existing.record) && !hasRealUsageRecord(cleanRec)) {
       const cleanExisting = sanitizeUsageRecord(id, existing.record);
       if (
@@ -7037,7 +3446,6 @@ export class PrismDaemon {
       }
       assertNotSymlinkSync(dir, 'usage cache directory');
 
-      // 1) 单 scope 限额 1200 条，按 lastModifiedSec 降序保留最新记录
       const normalizedScopes = [];
       let totalCount = 0;
       for (const [rawScope, bucket] of this._usageDiskCache.entries()) {
@@ -7053,13 +3461,11 @@ export class PrismDaemon {
         normalizedScopes.push({ scope: sc, entries, newestSec });
         totalCount += entries.length;
       }
-      // 最多保留 USAGE_CACHE_MAX_SCOPES 个最活跃 scope
       normalizedScopes.sort((a, b) => b.newestSec - a.newestSec);
       if (normalizedScopes.length > USAGE_CACHE_MAX_SCOPES) {
         normalizedScopes.length = USAGE_CACHE_MAX_SCOPES;
       }
 
-      // 2) 跨 scope 总条目限额控制
       if (totalCount > USAGE_CACHE_MAX_TOTAL_RECORDS) {
         const allItems = [];
         for (const s of normalizedScopes) {
@@ -7082,7 +3488,6 @@ export class PrismDaemon {
         }
       }
 
-      // 3) 序列化并严格保证 <= 4 MB 上限（超限时按最老条目逐步裁剪）
       normalizedScopes.sort((a, b) => (b.newestSec || 0) - (a.newestSec || 0));
       const buildPayload = () => {
         const scopesObj = Object.create(null);
@@ -7104,7 +3509,6 @@ export class PrismDaemon {
           }
         }
         if (!trimmed) {
-          // 各 scope 均仅剩 <=1 条仍超 4MB 时，从最老 scope 起弹出尾部记录，避免死锁放弃落盘
           for (let i = normalizedScopes.length - 1; i >= 0; i--) {
             if (normalizedScopes[i].entries.length > 0) {
               normalizedScopes[i].entries.pop();
@@ -7172,7 +3576,6 @@ export class PrismDaemon {
             cachedRecords.push({ id: sid, mode: 'full', record: sanitizeUsageRecord(sid, hit.record) });
           }
         }
-        // PR #41 (Co-authored-by: @OyatsuSuki): 同步返回同 scopeKey 下已删除/已归档但有真实消耗的历史账本记录（零 RPC、严格 scope 隔离）
         for (const [key, hit] of diskCache.entries()) {
           if (presentIds.has(key)) continue;
           if (hit?.record?.days && hasRealUsageRecord(hit.record)) {
@@ -7303,14 +3706,7 @@ export class PrismDaemon {
                   workspace,
                   parentId,
                 });
-                this._putUsageDiskCache(
-                  id,
-                  effSteps,
-                  effModSec,
-                  merged,
-                  scopeKey,
-                  diskMeta
-                );
+                this._putUsageDiskCache(id, effSteps, effModSec, merged, scopeKey, diskMeta);
               }
               records.push({
                 id,
@@ -7368,7 +3764,6 @@ export class PrismDaemon {
               if (totalGm !== null && curOffset >= totalGm) break;
             }
             if (totalGm !== null && totalGm < gmOffset) {
-              // Rewound/reverted conversation: rebuild cleanly from offset 0
               const fullMeta = await this._fetchFullGeneratorMetadata(client, id);
               const realStepCount = Math.max(stepCount, Number(fullMeta?.numTotalSteps || 0));
               const fullRec = usageCore.analyzeTrajectoryForUsage(fullMeta, { ...summaryStub, stepCount: realStepCount }, id);
@@ -7460,6 +3855,7 @@ export class PrismDaemon {
     });
   }
 
+  // ── Config Mutation, Frame Context Trust & Broadcast ───────────────────────
   updateConfigBatch(entriesObj) {
     if (!entriesObj || typeof entriesObj !== 'object' || Array.isArray(entriesObj)) return false;
     const validPatch = {};
@@ -7479,10 +3875,6 @@ export class PrismDaemon {
     this._selfConfigWriteUntil = Date.now() + 650;
     writeFileAtomicSync(cfgPath, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
     this.cdp?.invalidateConfigCache?.();
-    if (Object.prototype.hasOwnProperty.call(expandedPatch, 'autoArchiveOnExit')) {
-      this._storageHealthCache = null;
-      this._storageHealthAt = 0;
-    }
     this._configSeq += 1;
     return true;
   }
@@ -7497,6 +3889,36 @@ export class PrismDaemon {
     const next = prev.then(() => fn(), () => fn());
     entry._opChain = next.catch(() => {});
     return next;
+  }
+
+  _findCurrentMainDefaultContextId(entry) {
+    if (!entry?.contextFrames || !entry.mainFrameId) return null;
+    let found = null;
+    for (const [id, meta] of entry.contextFrames.entries()) {
+      if (
+        meta &&
+        meta.isDefault === true &&
+        meta.type === 'default' &&
+        meta.frameId === entry.mainFrameId &&
+        (typeof meta.docGen !== 'number' || meta.docGen === entry.docGen)
+      ) {
+        found = id;
+      }
+    }
+    return found;
+  }
+
+  _markHostDomVerified(entry, expectedDocGen, ok) {
+    if (!entry || expectedDocGen !== entry.docGen) return;
+    if (ok) {
+      entry.hostDomVerified = true;
+      entry.verifiedDocGen = expectedDocGen;
+      entry.hostContextId = this._findCurrentMainDefaultContextId(entry);
+    } else {
+      entry.hostDomVerified = false;
+      entry.verifiedDocGen = -1;
+      entry.hostContextId = null;
+    }
   }
 
   _hasMainDefaultContext(entry) {
@@ -7528,8 +3950,8 @@ export class PrismDaemon {
         if (typeof topFrameId === 'string' && topFrameId) {
           entry.mainFrameId = topFrameId;
           entry.hasFrameTree = true;
-          if (entry.sidebarHostVerified === true && entry.sidebarHostContextId == null) {
-            entry.sidebarHostContextId = this._findCurrentMainDefaultContextId(entry);
+          if (entry.hostDomVerified === true && entry.hostContextId == null) {
+            entry.hostContextId = this._findCurrentMainDefaultContextId(entry);
           }
           return topFrameId;
         }
@@ -7561,7 +3983,6 @@ export class PrismDaemon {
       return true;
     }
 
-    // 真实帧树、已识别主帧、已登记上下文映射或带有未登记/已销毁 executionContextId 时一律 fail-closed
     if (entry.hasFrameTree || entry.mainFrameId) {
       return false;
     }
@@ -7571,7 +3992,6 @@ export class PrismDaemon {
     if (hasCtxId) {
       return false;
     }
-    // 非测试运行时未拿到帧树时 fail-closed；仅兼容无帧树且无上下文 ID 的极简单测 mock
     if (!isAutomatedTestRuntime()) {
       return false;
     }
@@ -7627,71 +4047,33 @@ export class PrismDaemon {
             continue;
           }
         }
-        const preSidebarEnabled = preCfg?.sidebarStudio === 'on';
-        if (preSidebarEnabled) {
-          await this.ensureSidebarService().catch(() => null);
-          if (this._configSeq !== snapSeq) {
-            restoreAllAcks();
-            this._broadcastPending = true;
-            continue;
-          }
-        }
-        // Warm-cache rebuild updates `this.injectExpr` bootCfg in < 3ms without re-minifying modules!
+
         this.rebuildBundle({ deferDiskCacheWrite: true });
         const injectSnap = this.injectExpr;
         const omniSnap = this.omniExpr;
-        const sidebarSnap = this.sidebarExpr;
-        const hostI18nSnap = this.hostI18nExpr;
-        let thoughtSnap = this.thoughtExpr;
         let inlineDiffSnap = this.inlineDiffExpr;
-        let wallpaperSnap = this.wallpaperExpr;
-        let periodicPickerSnap = this.periodicPickerExpr;
         let mascotSnap = this.mascotExpr;
-        let suggesterSnap = this.suggesterExpr;
         let homeStudioSnap = this.homeStudioExpr;
         const currentCfg = typeof this.cdp.readConfig === 'function' ? this.cdp.readConfig() : {};
-        if (currentCfg?.telemetryModule === 'off') {
+        if (this._isTelemetryDisabled(currentCfg)) {
           this._releaseIdleTelemetry(true);
         }
-        const { channel: syncedUpdateChannel, changed: updateChannelChanged } = this._syncUpdateServiceChannel(currentCfg);
-        if (updateChannelChanged && this.running && this._enableAutoUpdateTimer && this._getAutoUpdateSetting() === 'on') {
-          void this.runUpdateCheck({ force: true, manual: false, allowAutoApply: false, channel: syncedUpdateChannel }).catch(() => {});
-        }
+
         const omniEnabled = this._isOmniEnabled(currentCfg);
-        const sidebarEnabled = currentCfg?.sidebarStudio === 'on';
-        const hostI18nEnabled = this._isHostI18nEnabled(currentCfg);
-        const hostI18nSig = hostI18nEnabled ? this._getHostI18nCfgSig(currentCfg) : '';
-        const thoughtEnabled = this._isThoughtEnabled(currentCfg);
-        if (thoughtEnabled && !thoughtSnap && typeof this.cdp.buildThoughtExpression === 'function') {
-          thoughtSnap = this._buildThoughtExprForConfig(currentCfg);
-        }
-        const thoughtSig = thoughtEnabled ? this._getThoughtCfgSig(currentCfg, thoughtSnap) : '';
-        if (!inlineDiffSnap && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
+        const omniBindingName = this.cdp?.OMNI_BINDING || OMNI_BINDING;
+        const inlineDiffEnabled = this._isInlineDiffEnabled(currentCfg);
+        if (inlineDiffEnabled && !inlineDiffSnap && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
           inlineDiffSnap = this._buildInlineDiffExprForConfig(currentCfg);
         }
         const inlineDiffHash = inlineDiffSnap ? this._getInlineDiffExprHash(inlineDiffSnap) : '';
-        if (!wallpaperSnap && typeof this.cdp.buildWallpaperExpression === 'function') {
-          wallpaperSnap = this._buildWallpaperExprForConfig(currentCfg);
-        }
-        const wallpaperHash = wallpaperSnap ? this._getWallpaperExprHash(wallpaperSnap) : '';
-        const periodicPickerEnabled = this._hasPeriodicPickerFile() && this._isPeriodicPickerEnabled(currentCfg);
-        if (periodicPickerEnabled && !periodicPickerSnap && typeof this.cdp.buildPeriodicPickerExpression === 'function') {
-          periodicPickerSnap = this._buildPeriodicPickerExprForConfig(currentCfg);
-        }
-        const periodicPickerHash = periodicPickerSnap ? this._getPeriodicPickerExprHash(periodicPickerSnap) : '';
-        const periodicPickerSig = periodicPickerEnabled
-          ? `${this._getPeriodicPickerCfgSig(currentCfg)}:${periodicPickerHash}`
-          : '';
+
         const mascotEnabled = this._hasMascotFile() && this._isMascotEnabled(currentCfg);
         if (mascotEnabled && !mascotSnap && typeof this.cdp.buildMascotChannelExpression === 'function') {
           mascotSnap = this._buildMascotExprForConfig(currentCfg);
         }
         const mascotHash = mascotSnap ? this._getMascotExprHash(mascotSnap) : '';
         const mascotSig = mascotEnabled ? `${this._getMascotCfgSig(currentCfg)}:${mascotHash}` : '';
-        if (!suggesterSnap && typeof this.cdp.buildSuggesterExpression === 'function') {
-          suggesterSnap = this._buildSuggesterExprForConfig(currentCfg);
-        }
-        const suggesterHash = suggesterSnap ? this._getSuggesterExprHash(suggesterSnap) : '';
+
         const anyHomeStudioMounted = activeItems.some((it) => Boolean(it?.homeStudioMounted));
         const homeStudioEnabled = this._hasHomeStudioFile() && this._isHomeStudioEnabled(currentCfg);
         if (homeStudioEnabled && anyHomeStudioMounted && !homeStudioSnap && typeof this.cdp.buildHomeStudioChannelExpression === 'function') {
@@ -7699,9 +4081,9 @@ export class PrismDaemon {
         }
         const homeStudioHash = homeStudioSnap ? this._getHomeStudioExprHash(homeStudioSnap) : '';
         const homeStudioSig = homeStudioEnabled ? `${this._getHomeStudioCfgSig(currentCfg)}:${homeStudioHash}` : '';
+
         const canFastRefresh = typeof this.cdp.buildConfigRefreshExpression === 'function';
         const baseRefreshExpr = canFastRefresh ? this.cdp.buildConfigRefreshExpression() : null;
-        await this._syncSwarmSessionsForConfig(currentCfg).catch(() => {});
         if (activeItems.length === 0) continue;
 
         await Promise.allSettled(
@@ -7721,14 +4103,10 @@ export class PrismDaemon {
               };
               if (abortIfStale()) return;
 
-              const hostI18nOffNow = false;
-              const isoPauseRes = null;
-
               const refreshExpr =
                 canFastRefresh && entryAck > 0
                   ? this.cdp.buildConfigRefreshExpression(null, { __ackEpoch: entryAck })
                   : baseRefreshExpr;
-              // Fast live refresh first for immediate UI responsiveness
               let refreshedFast = false;
               let skippedStale = false;
               if (refreshExpr) {
@@ -7744,154 +4122,41 @@ export class PrismDaemon {
                 await entry.session.evaluate(injectSnap).catch(() => {});
               }
               if (abortIfStale()) return;
+
               const hadOmni = Boolean(entry.omniScriptId || entry.lastOmniExpr);
               const omniChanged = Boolean(omniEnabled && omniSnap && (entry.lastOmniExpr !== omniSnap || !entry.omniScriptId));
               if (omniEnabled && omniSnap) {
                 if (!skippedStale && !entry.session.closed && (!refreshedFast || omniChanged)) {
-                  await entry.session.send('Runtime.addBinding', { name: OMNI_BINDING }).catch(() => {});
+                  await entry.session.send('Runtime.addBinding', { name: omniBindingName }).catch(() => {});
                   await entry.session.evaluate(omniSnap).catch(() => {});
                 }
               } else if (hadOmni && !skippedStale && !entry.session.closed) {
                 await entry.session.evaluate(this._buildOmniCleanupExpression()).catch(() => {});
               }
               if (abortIfStale()) return;
-              const hadSidebar = Boolean(entry.sidebarScriptId || entry.sidebarMounted || entry.sidebarBindingAdded);
-              if (sidebarEnabled) {
-                if (!skippedStale && !entry.session.closed) {
-                  await this._ensureSidebarBinding(entry);
-                  if (sidebarSnap && !entry.session.closed) {
-                    await entry.session.evaluate(sidebarSnap).catch(() => {});
-                    entry.sidebarMounted = true;
-                  }
-                }
-              } else if (hadSidebar && !skippedStale && !entry.session.closed) {
-                // on -> off 切换：移除绑定并仅下发轻量清理脚本，绝不下发完整 sidebar-client.js 载荷
-                await this._removeSidebarBinding(entry);
-                await entry.session.evaluate(this._buildSidebarCleanupExpression(true)).catch(() => {});
-                entry.sidebarMounted = false;
-              } else {
-                await this._removeSidebarBinding(entry);
-                entry.sidebarMounted = false;
-              }
-              if (abortIfStale()) return;
-              const hadHostI18n = Boolean(entry.hostI18nScriptId || entry.hostI18nMounted);
-              const hostI18nSkippedSameSig = Boolean(entry.hostI18nSkippedByLiveCfg && entry.lastHostI18nSig === hostI18nSig);
-              const hostI18nChanged = Boolean(
-                hostI18nEnabled &&
-                  hostI18nSnap &&
-                  !hostI18nSkippedSameSig &&
-                  (entry.lastHostI18nSig !== hostI18nSig || !entry.hostI18nScriptId || !entry.hostI18nMounted)
-              );
-              if (hostI18nEnabled && hostI18nSnap) {
-                let evaluatedHostI18nFresh = false;
-                if (!skippedStale && !entry.session.closed && (!refreshedFast || hostI18nChanged)) {
-                  const evalRes = await entry.session.evaluate(hostI18nSnap).catch(() => null);
-                  if (evalRes?.skippedByLiveCfg) {
-                    entry.hostI18nMounted = false;
-                    entry.hostI18nSkippedByLiveCfg = true;
-                    entry.lastHostI18nSig = hostI18nSig;
-                  } else if (evalRes && evalRes.ok) {
-                    entry.hostI18nMounted = true;
-                    entry.hostI18nSkippedByLiveCfg = false;
-                    entry.lastHostI18nSig = hostI18nSig;
-                    evaluatedHostI18nFresh = !evalRes.reused;
-                  }
-                }
-                if (hostI18nOffNow && isoPauseRes && isoPauseRes.newlyPaused && !evaluatedHostI18nFresh && !skippedStale && !entry.session.closed) {
-                  await this._forceMainWorldHostI18nOffRescan(entry);
-                }
-              } else if (hadHostI18n && !skippedStale && !entry.session.closed) {
-                await entry.session.evaluate(this._getHostI18nCleanupExpression()).catch(() => {});
-                entry.hostI18nMounted = false;
-                entry.hostI18nSkippedByLiveCfg = false;
-                entry.lastHostI18nSig = '';
-              }
-              if (!hostI18nOffNow && entry.isolatedHostI18nPaused && !skippedStale && !entry.session.closed) {
-                await this._syncIsolatedHostI18n(entry, false);
-              }
-              if (abortIfStale()) return;
-              const hadThought = Boolean(entry.thoughtScriptId || entry.thoughtMounted);
-              const thoughtChanged = Boolean(
-                thoughtEnabled &&
-                  thoughtSnap &&
-                  (entry.lastThoughtSig !== thoughtSig || !entry.thoughtScriptId || !entry.thoughtMounted)
-              );
-              if (thoughtEnabled && thoughtSnap) {
-                if (!skippedStale && !entry.session.closed && (!refreshedFast || thoughtChanged)) {
-                  await entry.session.send('Runtime.addBinding', { name: THOUGHT_BINDING }).catch(() => {});
-                  const evalRes = await entry.session.evaluate(thoughtSnap).catch(() => null);
-                  if (evalRes && evalRes.ok) {
-                    entry.thoughtMounted = true;
-                    entry.lastThoughtSig = thoughtSig;
-                  }
-                }
-              } else if (hadThought && !skippedStale && !entry.session.closed) {
-                await entry.session.evaluate(this._getThoughtCleanupExpression()).catch(() => {});
-                entry.thoughtMounted = false;
-                entry.lastThoughtSig = '';
-              }
-              if (abortIfStale()) return;
+
               const hadInlineDiff = Boolean(entry.inlineDiffScriptId || entry.inlineDiffMounted);
               const inlineDiffChanged = Boolean(
-                inlineDiffSnap &&
+                inlineDiffEnabled &&
+                  inlineDiffSnap &&
                   !entry.inlineDiffSkipped &&
                   (entry.lastInlineDiffHash !== inlineDiffHash || !entry.inlineDiffScriptId || !entry.inlineDiffMounted)
               );
-              if (inlineDiffSnap) {
+              if (inlineDiffEnabled && inlineDiffSnap) {
                 if (!skippedStale && !entry.session.closed && !entry.inlineDiffSkipped && (!refreshedFast || inlineDiffChanged)) {
                   await this._ensureInlineDiffBinding(entry);
                   const evalRes = await entry.session.evaluate(inlineDiffSnap).catch(() => null);
                   await this._recordInlineDiffEvalOutcome(entry, evalRes, inlineDiffHash);
                 }
               } else if (hadInlineDiff && !skippedStale && !entry.session.closed) {
+                await this._removeInlineDiffBinding(entry);
                 await entry.session.evaluate(this._getInlineDiffCleanupExpression()).catch(() => {});
                 entry.inlineDiffMounted = false;
                 entry.inlineDiffSkipped = false;
                 entry.lastInlineDiffHash = '';
               }
               if (abortIfStale()) return;
-              const hadWallpaper = Boolean(entry.wallpaperScriptId || entry.wallpaperMounted);
-              const wallpaperChanged = Boolean(
-                wallpaperSnap &&
-                  !entry.wallpaperSkipped &&
-                  (entry.lastWallpaperHash !== wallpaperHash || !entry.wallpaperScriptId || !entry.wallpaperMounted)
-              );
-              if (wallpaperSnap) {
-                if (!skippedStale && !entry.session.closed && !entry.wallpaperSkipped && (!refreshedFast || wallpaperChanged)) {
-                  await this._ensureWallpaperBinding(entry);
-                  const evalRes = await entry.session.evaluate(wallpaperSnap).catch(() => null);
-                  await this._recordWallpaperEvalOutcome(entry, evalRes, wallpaperHash);
-                }
-              } else if (hadWallpaper && !skippedStale && !entry.session.closed) {
-                await this._removeWallpaperBinding(entry);
-                await entry.session.evaluate(this._getWallpaperCleanupExpression()).catch(() => {});
-                entry.wallpaperMounted = false;
-                entry.wallpaperSkipped = false;
-                entry.lastWallpaperHash = '';
-              }
-              if (abortIfStale()) return;
-              const hadPeriodicPicker = Boolean(entry.periodicPickerScriptId || entry.periodicPickerMounted);
-              const periodicPickerChanged = Boolean(
-                periodicPickerEnabled &&
-                  periodicPickerSnap &&
-                  (entry.lastPeriodicPickerSig !== periodicPickerSig || !entry.periodicPickerScriptId || !entry.periodicPickerMounted)
-              );
-              if (periodicPickerEnabled && periodicPickerSnap) {
-                if (!skippedStale && !entry.session.closed && (!refreshedFast || periodicPickerChanged)) {
-                  const evalRes = await entry.session.evaluate(periodicPickerSnap).catch(() => null);
-                  if (evalRes && evalRes.ok) {
-                    entry.periodicPickerMounted = true;
-                    entry.lastPeriodicPickerSig = periodicPickerSig;
-                  }
-                }
-              } else if ((hadPeriodicPicker || !this._isPeriodicPickerEnabled(currentCfg)) && !skippedStale && !entry.session.closed) {
-                if (hadPeriodicPicker) {
-                  await entry.session.evaluate(this._getPeriodicPickerCleanupExpression()).catch(() => {});
-                }
-                entry.periodicPickerMounted = false;
-                entry.lastPeriodicPickerSig = '';
-              }
-              if (abortIfStale()) return;
+
               const hadMascot = Boolean(entry.mascotScriptId || entry.mascotMounted);
               const mascotChanged = Boolean(
                 mascotEnabled &&
@@ -7914,26 +4179,7 @@ export class PrismDaemon {
                 entry.lastMascotSig = '';
               }
               if (abortIfStale()) return;
-              const hadSuggester = Boolean(entry.suggesterScriptId || entry.suggesterMounted);
-              const suggesterChanged = Boolean(
-                suggesterSnap &&
-                  !entry.suggesterSkipped &&
-                  (entry.lastSuggesterHash !== suggesterHash || !entry.suggesterScriptId || !entry.suggesterMounted)
-              );
-              if (suggesterSnap) {
-                if (!skippedStale && !entry.session.closed && !entry.suggesterSkipped && (!refreshedFast || suggesterChanged)) {
-                  await this._ensureSuggesterBinding(entry);
-                  const evalRes = await entry.session.evaluate(suggesterSnap).catch(() => null);
-                  await this._recordSuggesterEvalOutcome(entry, evalRes, suggesterHash);
-                }
-              } else if (hadSuggester && !skippedStale && !entry.session.closed) {
-                await this._removeSuggesterBinding(entry);
-                await entry.session.evaluate(this._getSuggesterCleanupExpression()).catch(() => {});
-                entry.suggesterMounted = false;
-                entry.suggesterSkipped = false;
-                entry.lastSuggesterHash = '';
-              }
-              if (abortIfStale()) return;
+
               const hadHomeStudio = Boolean(entry.homeStudioScriptId || entry.homeStudioMounted);
               const homeStudioChanged = Boolean(
                 homeStudioEnabled &&
@@ -7949,13 +4195,13 @@ export class PrismDaemon {
                     entry.lastHomeStudioSig = homeStudioSig;
                   }
                 }
-              } else if ((hadHomeStudio && !homeStudioEnabled) && !skippedStale && !entry.session.closed) {
+              } else if (hadHomeStudio && !homeStudioEnabled && !skippedStale && !entry.session.closed) {
                 await entry.session.evaluate(this._getHomeStudioCleanupExpression()).catch(() => {});
                 entry.homeStudioMounted = false;
                 entry.lastHomeStudioSig = '';
               }
 
-              // Coalesce persistent NewDocument script replacement if a newer mutation is already queued!
+              // Coalesce persistent NewDocument script replacement if a newer mutation is already queued
               if (this._broadcastPending || this._configSeq !== snapSeq || entry.session.closed) {
                 return;
               }
@@ -7971,6 +4217,7 @@ export class PrismDaemon {
               if (addRes && addRes.identifier) {
                 entry.scriptId = addRes.identifier;
               }
+
               if (!omniSnap) {
                 if (entry.omniScriptId) {
                   await entry.session
@@ -7994,67 +4241,8 @@ export class PrismDaemon {
                   entry.lastOmniExpr = omniSnap;
                 }
               }
-              if (entry.sidebarScriptId) {
-                await entry.session
-                  .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId })
-                  .catch(() => {});
-                entry.sidebarScriptId = null;
-              }
-              if (sidebarSnap && sidebarEnabled && !entry.session.closed) {
-                const sbAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: sidebarSnap })
-                  .catch(() => null);
-                if (sbAdd && sbAdd.identifier) {
-                  entry.sidebarScriptId = sbAdd.identifier;
-                }
-              }
-              if (!hostI18nEnabled || !hostI18nSnap) {
-                if (entry.hostI18nScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId })
-                    .catch(() => {});
-                  entry.hostI18nScriptId = null;
-                }
-                entry.lastHostI18nScriptSig = '';
-              } else if ((entry.lastHostI18nScriptSig !== hostI18nSig || !entry.hostI18nScriptId) && !entry.session.closed) {
-                if (entry.hostI18nScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId })
-                    .catch(() => {});
-                  entry.hostI18nScriptId = null;
-                }
-                const hiAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: hostI18nSnap })
-                  .catch(() => null);
-                if (hiAdd && hiAdd.identifier) {
-                  entry.hostI18nScriptId = hiAdd.identifier;
-                  entry.lastHostI18nScriptSig = hostI18nSig;
-                }
-              }
-              if (!thoughtEnabled || !thoughtSnap) {
-                if (entry.thoughtScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId })
-                    .catch(() => {});
-                  entry.thoughtScriptId = null;
-                }
-                entry.lastThoughtScriptSig = '';
-              } else if ((entry.lastThoughtScriptSig !== thoughtSig || !entry.thoughtScriptId) && !entry.session.closed) {
-                if (entry.thoughtScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId })
-                    .catch(() => {});
-                  entry.thoughtScriptId = null;
-                }
-                const thoughtAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: thoughtSnap })
-                  .catch(() => null);
-                if (thoughtAdd && thoughtAdd.identifier) {
-                  entry.thoughtScriptId = thoughtAdd.identifier;
-                  entry.lastThoughtScriptSig = thoughtSig;
-                }
-              }
-              if (!inlineDiffSnap) {
+
+              if (!inlineDiffEnabled || !inlineDiffSnap) {
                 if (entry.inlineDiffScriptId) {
                   await entry.session
                     .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId })
@@ -8077,52 +4265,7 @@ export class PrismDaemon {
                   entry.lastInlineDiffScriptHash = inlineDiffHash;
                 }
               }
-              if (!wallpaperSnap) {
-                if (entry.wallpaperScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId })
-                    .catch(() => {});
-                  entry.wallpaperScriptId = null;
-                }
-                entry.lastWallpaperScriptHash = '';
-              } else if ((entry.lastWallpaperScriptHash !== wallpaperHash || !entry.wallpaperScriptId) && !entry.session.closed) {
-                if (entry.wallpaperScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId })
-                    .catch(() => {});
-                  entry.wallpaperScriptId = null;
-                }
-                const wallpaperAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: wallpaperSnap })
-                  .catch(() => null);
-                if (wallpaperAdd && wallpaperAdd.identifier) {
-                  entry.wallpaperScriptId = wallpaperAdd.identifier;
-                  entry.lastWallpaperScriptHash = wallpaperHash;
-                }
-              }
-              if (!periodicPickerEnabled || !periodicPickerSnap) {
-                if (entry.periodicPickerScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.periodicPickerScriptId })
-                    .catch(() => {});
-                  entry.periodicPickerScriptId = null;
-                }
-                entry.lastPeriodicPickerScriptSig = '';
-              } else if ((entry.lastPeriodicPickerScriptSig !== periodicPickerSig || !entry.periodicPickerScriptId) && !entry.session.closed) {
-                if (entry.periodicPickerScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.periodicPickerScriptId })
-                    .catch(() => {});
-                  entry.periodicPickerScriptId = null;
-                }
-                const ppAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: periodicPickerSnap })
-                  .catch(() => null);
-                if (ppAdd && ppAdd.identifier) {
-                  entry.periodicPickerScriptId = ppAdd.identifier;
-                  entry.lastPeriodicPickerScriptSig = periodicPickerSig;
-                }
-              }
+
               if (!mascotEnabled || !mascotSnap) {
                 if (entry.mascotScriptId) {
                   await entry.session
@@ -8146,29 +4289,7 @@ export class PrismDaemon {
                   entry.lastMascotScriptSig = mascotSig;
                 }
               }
-              if (!suggesterSnap) {
-                if (entry.suggesterScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId })
-                    .catch(() => {});
-                  entry.suggesterScriptId = null;
-                }
-                entry.lastSuggesterScriptHash = '';
-              } else if ((entry.lastSuggesterScriptHash !== suggesterHash || !entry.suggesterScriptId) && !entry.session.closed) {
-                if (entry.suggesterScriptId) {
-                  await entry.session
-                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId })
-                    .catch(() => {});
-                  entry.suggesterScriptId = null;
-                }
-                const suggesterAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: suggesterSnap })
-                  .catch(() => null);
-                if (suggesterAdd && suggesterAdd.identifier) {
-                  entry.suggesterScriptId = suggesterAdd.identifier;
-                  entry.lastSuggesterScriptHash = suggesterHash;
-                }
-              }
+
               if (!homeStudioEnabled || !homeStudioSnap || !entry.homeStudioMounted) {
                 if (!homeStudioEnabled && entry.homeStudioScriptId) {
                   await entry.session
@@ -8271,12 +4392,9 @@ export class PrismDaemon {
       if (omniEnabledInit) {
         await this.ensureOmniServer().catch(() => null);
       }
-      const sidebarEnabledInit = this._isSidebarStudioEnabled(cfg);
-      if (sidebarEnabledInit) {
-        await this.ensureSidebarService().catch(() => null);
-      }
-      if (!this.injectExpr) this.rebuildBundle();
-      else {
+      if (!this.injectExpr) {
+        this.rebuildBundle();
+      } else {
         const curCfg = getCurrentCfg();
         const chOpts = this._getChannelCacheOpts(true);
         let usedChCache = false;
@@ -8288,40 +4406,15 @@ export class PrismDaemon {
             : this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo());
           if (chOpts) usedChCache = true;
         }
-        if (sidebarEnabledInit && !this.sidebarExpr && typeof this.cdp.buildSidebarStudioExpression === 'function') {
-          this.sidebarExpr = this._buildSidebarExprForCurrentClient(chOpts);
-          if (chOpts) usedChCache = true;
-        }
-        if (!this.hostI18nExpr && this._isHostI18nEnabled(curCfg) && typeof this.cdp.buildHostI18nExpression === 'function') {
-          this.hostI18nExpr = chOpts
-            ? this.cdp.buildHostI18nExpression(curCfg, null, chOpts)
-            : this.cdp.buildHostI18nExpression(curCfg);
-          if (chOpts) usedChCache = true;
-        }
-        if (!this.thoughtExpr && this._isThoughtEnabled(curCfg) && typeof this.cdp.buildThoughtExpression === 'function') {
-          this._buildThoughtExprForConfig(curCfg, chOpts);
-          if (chOpts) usedChCache = true;
-        }
-        if (!this.inlineDiffExpr && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
+        if (!this.inlineDiffExpr && this._isInlineDiffEnabled(curCfg) && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
           this._buildInlineDiffExprForConfig(curCfg, chOpts);
           if (chOpts && this.inlineDiffExpr) usedChCache = true;
-        }
-        if (!this.wallpaperExpr && this._isWallpaperEnabled(curCfg) && typeof this.cdp.buildWallpaperExpression === 'function') {
-          this._buildWallpaperExprForConfig(curCfg, chOpts);
-          if (chOpts && this.wallpaperExpr) usedChCache = true;
-        }
-        if (!this.periodicPickerExpr && this._hasPeriodicPickerFile() && this._isPeriodicPickerEnabled(curCfg) && typeof this.cdp.buildPeriodicPickerExpression === 'function') {
-          this._buildPeriodicPickerExprForConfig(curCfg, chOpts);
-          if (chOpts && this.periodicPickerExpr) usedChCache = true;
-        }
-        if (!this.suggesterExpr && this._isSuggesterEnabled(curCfg) && typeof this.cdp.buildSuggesterExpression === 'function') {
-          this._buildSuggesterExprForConfig(curCfg, chOpts);
-          if (chOpts && this.suggesterExpr) usedChCache = true;
         }
         if (usedChCache && this.running) {
           this._scheduleBundleCacheFlush();
         }
       }
+
       if (entry.scriptId) {
         await entry.session
           .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.scriptId })
@@ -8334,9 +4427,9 @@ export class PrismDaemon {
       if (addRes && addRes.identifier) {
         entry.scriptId = addRes.identifier;
       }
-      const sidebarDocument = entry.sidebarDocument;
+      const expectedDocGen = entry.docGen;
       const mainRes = await entry.session.evaluate(this.injectExpr);
-      this._markSidebarHostVerified(entry, sidebarDocument, mainRes?.status === 'ok');
+      this._markHostDomVerified(entry, expectedDocGen, mainRes?.status === 'ok');
 
       if (mainRes && mainRes.status === 'skipped-non-host') {
         if (entry.scriptId) {
@@ -8351,72 +4444,24 @@ export class PrismDaemon {
             .catch(() => {});
           entry.omniScriptId = null;
         }
-        if (entry.sidebarScriptId) {
-          await entry.session
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId })
-            .catch(() => {});
-          entry.sidebarScriptId = null;
-        }
-        if (entry.hostI18nScriptId) {
-          await entry.session
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId })
-            .catch(() => {});
-          entry.hostI18nScriptId = null;
-        }
-        if (entry.thoughtScriptId) {
-          await entry.session
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId })
-            .catch(() => {});
-          entry.thoughtScriptId = null;
-        }
         if (entry.inlineDiffScriptId) {
           await entry.session
             .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId })
             .catch(() => {});
           entry.inlineDiffScriptId = null;
         }
-        if (entry.wallpaperScriptId) {
-          await entry.session
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId })
-            .catch(() => {});
-          entry.wallpaperScriptId = null;
-        }
-        if (entry.suggesterScriptId) {
-          await entry.session
-            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId })
-            .catch(() => {});
-          entry.suggesterScriptId = null;
-        }
-        await this._removeSidebarBinding(entry);
         await this._removeInlineDiffBinding(entry);
-        await this._removeWallpaperBinding(entry);
-        await this._removeSuggesterBinding(entry);
-        entry.sidebarMounted = false;
-        entry.hostI18nMounted = false;
-        entry.hostI18nSkippedByLiveCfg = false;
-        entry.lastHostI18nSig = '';
-        entry.lastHostI18nScriptSig = '';
-        entry.thoughtMounted = false;
-        entry.lastThoughtSig = '';
-        entry.lastThoughtScriptSig = '';
         entry.inlineDiffMounted = false;
         entry.inlineDiffSkipped = true;
         entry.lastInlineDiffHash = '';
         entry.lastInlineDiffScriptHash = '';
-        entry.wallpaperMounted = false;
-        entry.wallpaperSkipped = true;
-        entry.lastWallpaperHash = '';
-        entry.lastWallpaperScriptHash = '';
-        entry.suggesterMounted = false;
-        entry.suggesterSkipped = true;
-        entry.lastSuggesterHash = '';
-        entry.lastSuggesterScriptHash = '';
-        await this._resetPeriodicPickerEntryState(entry);
+        await this._resetMascotEntryState(entry);
         await this._resetHomeStudioEntryState(entry);
         return mainRes;
       }
 
       const cfgNow = getCurrentCfg();
+      const omniBindingName = this.cdp?.OMNI_BINDING || OMNI_BINDING;
       const hadOmniBefore = Boolean(entry.omniScriptId || entry.lastOmniExpr);
       if (entry.omniScriptId) {
         await entry.session
@@ -8426,7 +4471,7 @@ export class PrismDaemon {
       }
       const omniEnabledNow = this._isOmniEnabled(cfgNow);
       if (omniEnabledNow && this.omniExpr) {
-        await entry.session.send('Runtime.addBinding', { name: OMNI_BINDING }).catch(() => {});
+        await entry.session.send('Runtime.addBinding', { name: omniBindingName }).catch(() => {});
         const omniAdd = await entry.session
           .send('Page.addScriptToEvaluateOnNewDocument', { source: this.omniExpr })
           .catch(() => null);
@@ -8441,133 +4486,7 @@ export class PrismDaemon {
         }
         entry.lastOmniExpr = '';
       }
-      const hadSidebarBefore = Boolean(entry.sidebarScriptId || entry.sidebarMounted);
-      if (entry.sidebarScriptId) {
-        await entry.session
-          .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId })
-          .catch(() => {});
-        entry.sidebarScriptId = null;
-      }
-      const sidebarEnabledNow = this._isSidebarStudioEnabled(cfgNow);
-      if (sidebarEnabledNow) {
-        if (!this.sidebarService) {
-          await this.ensureSidebarService().catch(() => null);
-        }
-        await this._ensureSidebarBinding(entry);
-        if (!this.sidebarExpr && typeof this.cdp.buildSidebarStudioExpression === 'function') {
-          this.sidebarExpr = this._buildSidebarExprForCurrentClient();
-        }
-        if (this.sidebarExpr) {
-          const sbAdd = await entry.session
-            .send('Page.addScriptToEvaluateOnNewDocument', { source: this.sidebarExpr })
-            .catch(() => null);
-          if (sbAdd && sbAdd.identifier) {
-            entry.sidebarScriptId = sbAdd.identifier;
-          }
-          await entry.session.evaluate(this.sidebarExpr).catch(() => null);
-          entry.sidebarMounted = true;
-        }
-      } else {
-        await this._removeSidebarBinding(entry);
-        // 关闭态免向新页面下发完整 sidebar-client.js 载荷；仅对已有残留或此前已挂载页面执行轻量清理
-        await entry.session.evaluate(this._buildSidebarCleanupExpression(hadSidebarBefore)).catch(() => null);
-        entry.sidebarMounted = false;
-      }
-      const hadHostI18nBefore = Boolean(entry.hostI18nScriptId || entry.hostI18nMounted);
-      if (entry.hostI18nScriptId) {
-        await entry.session
-          .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId })
-          .catch(() => {});
-        entry.hostI18nScriptId = null;
-      }
-      const hostI18nEnabledNow = this._isHostI18nEnabled(cfgNow);
-      const hostI18nOffAtInject = false;
-      if (hostI18nEnabledNow) {
-        if (!this.hostI18nExpr && typeof this.cdp.buildHostI18nExpression === 'function') {
-          const chOpts = this._getChannelCacheOpts(true);
-          this.hostI18nExpr = chOpts
-            ? this.cdp.buildHostI18nExpression(cfgNow, null, chOpts)
-            : this.cdp.buildHostI18nExpression(cfgNow);
-          if (chOpts && this.running) this._scheduleBundleCacheFlush();
-        }
-        if (this.hostI18nExpr) {
-          const hiAdd = await entry.session
-            .send('Page.addScriptToEvaluateOnNewDocument', { source: this.hostI18nExpr })
-            .catch(() => null);
-          if (hiAdd && hiAdd.identifier) {
-            entry.hostI18nScriptId = hiAdd.identifier;
-          }
-          const evalRes = await entry.session.evaluate(this.hostI18nExpr).catch(() => null);
-          const hiSig = this._getHostI18nCfgSig(cfgNow);
-          if (evalRes?.skippedByLiveCfg) {
-            entry.hostI18nMounted = false;
-            entry.hostI18nSkippedByLiveCfg = true;
-            entry.lastHostI18nSig = hiSig;
-          } else if (evalRes && evalRes.ok) {
-            entry.hostI18nMounted = true;
-            entry.hostI18nSkippedByLiveCfg = false;
-            entry.lastHostI18nSig = hiSig;
-          }
-          if (hiAdd && hiAdd.identifier) {
-            entry.lastHostI18nScriptSig = hiSig;
-          }
-        }
-      } else {
-        if (hadHostI18nBefore) {
-          await entry.session.evaluate(this._getHostI18nCleanupExpression()).catch(() => null);
-        }
-        entry.hostI18nMounted = false;
-        entry.hostI18nSkippedByLiveCfg = false;
-        entry.lastHostI18nSig = '';
-        entry.lastHostI18nScriptSig = '';
-      }
-      if (!hostI18nOffAtInject && entry.isolatedHostI18nPaused && !entry.session.closed) {
-        await this._syncIsolatedHostI18n(entry, false);
-      }
-      const hadThoughtBefore = Boolean(entry.thoughtScriptId || entry.thoughtMounted);
-      if (entry.thoughtScriptId) {
-        await entry.session
-          .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId })
-          .catch(() => {});
-        entry.thoughtScriptId = null;
-      }
-      const thoughtCfgNow = getCurrentCfg();
-      const thoughtEnabledNow = this._isThoughtEnabled(thoughtCfgNow);
-      if (thoughtEnabledNow) {
-        if (!this.thoughtExpr && typeof this.cdp.buildThoughtExpression === 'function') {
-          this._buildThoughtExprForConfig(thoughtCfgNow);
-        }
-        if (this.thoughtExpr) {
-          await entry.session.send('Runtime.addBinding', { name: THOUGHT_BINDING }).catch(() => {});
-          const thoughtAdd = await entry.session
-            .send('Page.addScriptToEvaluateOnNewDocument', { source: this.thoughtExpr })
-            .catch(() => null);
-          if (thoughtAdd && thoughtAdd.identifier) {
-            entry.thoughtScriptId = thoughtAdd.identifier;
-          }
-          const evalRes = await entry.session.evaluate(this.thoughtExpr).catch(() => null);
-          const thoughtSig = this._getThoughtCfgSig(thoughtCfgNow);
-          if (evalRes && evalRes.ok) {
-            entry.thoughtMounted = true;
-            entry.lastThoughtSig = thoughtSig;
-          } else {
-            entry.thoughtMounted = false;
-            entry.lastThoughtSig = '';
-          }
-          if (thoughtAdd && thoughtAdd.identifier) {
-            entry.lastThoughtScriptSig = thoughtSig;
-          } else {
-            entry.lastThoughtScriptSig = '';
-          }
-        }
-      } else {
-        if (hadThoughtBefore) {
-          await entry.session.evaluate(this._getThoughtCleanupExpression()).catch(() => null);
-        }
-        entry.thoughtMounted = false;
-        entry.lastThoughtSig = '';
-        entry.lastThoughtScriptSig = '';
-      }
+
       const hadInlineDiffBefore = Boolean(entry.inlineDiffScriptId || entry.inlineDiffMounted);
       if (entry.inlineDiffScriptId) {
         await entry.session
@@ -8576,10 +4495,11 @@ export class PrismDaemon {
         entry.inlineDiffScriptId = null;
       }
       const inlineDiffCfgNow = getCurrentCfg();
-      if (!this.inlineDiffExpr && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
+      const inlineDiffEnabledNow = this._isInlineDiffEnabled(inlineDiffCfgNow);
+      if (inlineDiffEnabledNow && !this.inlineDiffExpr && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
         this._buildInlineDiffExprForConfig(inlineDiffCfgNow);
       }
-      if (this.inlineDiffExpr) {
+      if (inlineDiffEnabledNow && this.inlineDiffExpr) {
         await this._ensureInlineDiffBinding(entry);
         const inlineDiffAdd = await entry.session
           .send('Page.addScriptToEvaluateOnNewDocument', { source: this.inlineDiffExpr })
@@ -8597,6 +4517,7 @@ export class PrismDaemon {
         }
       } else {
         if (hadInlineDiffBefore) {
+          await this._removeInlineDiffBinding(entry);
           await entry.session.evaluate(this._getInlineDiffCleanupExpression()).catch(() => null);
         }
         entry.inlineDiffMounted = false;
@@ -8604,92 +4525,24 @@ export class PrismDaemon {
         entry.lastInlineDiffHash = '';
         entry.lastInlineDiffScriptHash = '';
       }
-      const hadWallpaperBefore = Boolean(entry.wallpaperScriptId || entry.wallpaperMounted);
-      if (entry.wallpaperScriptId) {
-        await entry.session
-          .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId })
-          .catch(() => {});
-        entry.wallpaperScriptId = null;
-      }
-      const wallpaperCfgNow = getCurrentCfg();
-      if (!this.wallpaperExpr && typeof this.cdp.buildWallpaperExpression === 'function') {
-        this._buildWallpaperExprForConfig(wallpaperCfgNow);
-      }
-      if (this.wallpaperExpr) {
-        await this._ensureWallpaperBinding(entry);
-        const wallpaperAdd = await entry.session
-          .send('Page.addScriptToEvaluateOnNewDocument', { source: this.wallpaperExpr })
-          .catch(() => null);
-        if (wallpaperAdd && wallpaperAdd.identifier) {
-          entry.wallpaperScriptId = wallpaperAdd.identifier;
-        }
-        const evalRes = await entry.session.evaluate(this.wallpaperExpr).catch(() => null);
-        const wallpaperHash = this._getWallpaperExprHash(this.wallpaperExpr);
-        await this._recordWallpaperEvalOutcome(entry, evalRes, wallpaperHash);
-        if (wallpaperAdd && wallpaperAdd.identifier) {
-          entry.lastWallpaperScriptHash = wallpaperHash;
-        } else {
-          entry.lastWallpaperScriptHash = '';
-        }
-      } else {
-        if (hadWallpaperBefore) {
-          await this._removeWallpaperBinding(entry);
-          await entry.session.evaluate(this._getWallpaperCleanupExpression()).catch(() => null);
-        }
-        entry.wallpaperMounted = false;
-        entry.wallpaperSkipped = false;
-        entry.lastWallpaperHash = '';
-        entry.lastWallpaperScriptHash = '';
-      }
-      await this._syncPeriodicPickerOnEntry(entry, getCurrentCfg(), {
-        forceReplaceScript: true,
-        forceEval: true,
-        evalTimeoutMs: 0,
-        cleanupTimeoutMs: 0,
-      });
+
       await this._syncMascotOnEntry(entry, getCurrentCfg(), {
         forceReplaceScript: true,
         forceEval: true,
         evalTimeoutMs: 0,
         cleanupTimeoutMs: 0,
       });
-      const hadSuggesterBefore = Boolean(entry.suggesterScriptId || entry.suggesterMounted);
-      if (entry.suggesterScriptId) {
-        await entry.session
-          .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId })
-          .catch(() => {});
-        entry.suggesterScriptId = null;
+
+      if (entry.homeStudioMounted || entry.homeStudioScriptId) {
+        await this._syncHomeStudioOnEntry(entry, getCurrentCfg(), {
+          forceReplaceScript: true,
+          forceEval: true,
+          evalTimeoutMs: 0,
+          cleanupTimeoutMs: 0,
+        });
       }
-      const suggesterCfgNow = getCurrentCfg();
-      if (!this.suggesterExpr && typeof this.cdp.buildSuggesterExpression === 'function') {
-        this._buildSuggesterExprForConfig(suggesterCfgNow);
-      }
-      if (this.suggesterExpr) {
-        await this._ensureSuggesterBinding(entry);
-        const suggesterAdd = await entry.session
-          .send('Page.addScriptToEvaluateOnNewDocument', { source: this.suggesterExpr })
-          .catch(() => null);
-        if (suggesterAdd && suggesterAdd.identifier) {
-          entry.suggesterScriptId = suggesterAdd.identifier;
-        }
-        const evalRes = await entry.session.evaluate(this.suggesterExpr).catch(() => null);
-        const suggesterHash = this._getSuggesterExprHash(this.suggesterExpr);
-        await this._recordSuggesterEvalOutcome(entry, evalRes, suggesterHash);
-        if (suggesterAdd && suggesterAdd.identifier) {
-          entry.lastSuggesterScriptHash = suggesterHash;
-        } else {
-          entry.lastSuggesterScriptHash = '';
-        }
-      } else {
-        if (hadSuggesterBefore) {
-          await this._removeSuggesterBinding(entry);
-          await entry.session.evaluate(this._getSuggesterCleanupExpression()).catch(() => null);
-        }
-        entry.suggesterMounted = false;
-        entry.suggesterSkipped = false;
-        entry.lastSuggesterHash = '';
-        entry.lastSuggesterScriptHash = '';
-      }
+      entry.settingsChannelDelivered = false;
+
       entry.lastVerifyAt = Date.now();
       entry.healthyStreak = 1;
       entry.verifyDirty = false;
@@ -8698,6 +4551,7 @@ export class PrismDaemon {
     });
   }
 
+  // ── 5 Active Bindings Dispatcher ───────────────────────────────────────────
   async handleBindingCall(entry, { name, payload, executionContextId }) {
     if (!this._isTrustedMainFrameBindingCall(entry, executionContextId)) {
       if (!entry || entry.mainFrameId || entry.session?.closed) return;
@@ -8707,6 +4561,8 @@ export class PrismDaemon {
       await this._ensureMainFrameId(entry, 3000, 0);
       if (!this._isTrustedMainFrameBindingCall(entry, executionContextId)) return;
     }
+
+    // 1. SETTING_BINDING + LEGACY_SETTING_BINDING
     if (name === this.cdp.SETTING_BINDING || name === this.cdp.LEGACY_SETTING_BINDING) {
       if (typeof payload !== 'string' || payload.length > 8192) return;
       try {
@@ -8716,7 +4572,7 @@ export class PrismDaemon {
           await this._deliverSettingsChannelToEntry(entry, executionContextId);
           return;
         }
-        if (parsed.action === 'request-home-studio-panel') {
+        if (parsed.action === 'request-home-studio-panel' || parsed.action === 'request-home-studio') {
           await this._deliverHomeStudioChannelToEntry(entry, executionContextId);
           return;
         }
@@ -8734,80 +4590,7 @@ export class PrismDaemon {
       return;
     }
 
-    if (name === REPO_BINDING) {
-      if (typeof payload !== 'string' || payload.length > 4096) return;
-      let parsed;
-      try {
-        parsed = JSON.parse(payload);
-      } catch {
-        return;
-      }
-      const reqId = parsed && Number.isSafeInteger(parsed.id) ? parsed.id : null;
-      const action =
-        parsed?.action ||
-        parsed?.type ||
-        parsed?.input?.action ||
-        parsed?.payload?.action ||
-        'status';
-
-      const inputPayload =
-        parsed?.input && typeof parsed.input === 'object' && !Array.isArray(parsed.input)
-          ? { ...parsed.input }
-          : parsed?.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload)
-            ? { ...parsed.payload }
-            : {};
-      delete inputPayload._testOverrides;
-      delete inputPayload.forceBusy;
-      delete inputPayload.convDir;
-      delete inputPayload.archiveDir;
-      if (inputPayload.confirm === undefined && parsed?.confirm !== undefined) inputPayload.confirm = parsed.confirm;
-      if (inputPayload.purgeData === undefined && parsed?.purgeData !== undefined) inputPayload.purgeData = parsed.purgeData;
-      if (inputPayload.force === undefined && parsed?.force !== undefined) inputPayload.force = parsed.force;
-      if (inputPayload.manual === undefined && parsed?.manual !== undefined) inputPayload.manual = parsed.manual;
-      if (inputPayload.channel === undefined && parsed?.channel !== undefined) inputPayload.channel = parsed.channel;
-      if (inputPayload.updateChannel === undefined && parsed?.updateChannel !== undefined) inputPayload.updateChannel = parsed.updateChannel;
-      if (inputPayload.version === undefined && parsed?.version !== undefined) inputPayload.version = parsed.version;
-      if (inputPayload.version === undefined && typeof parsed?.input === 'string') inputPayload.version = parsed.input;
-      if (inputPayload.value === undefined && parsed?.value !== undefined) inputPayload.value = parsed.value;
-      if (inputPayload.batchName === undefined && parsed?.batchName !== undefined) inputPayload.batchName = parsed.batchName;
-      if (inputPayload.batch === undefined && parsed?.batch !== undefined) inputPayload.batch = parsed.batch;
-      if (inputPayload.lang === undefined && parsed?.lang !== undefined) inputPayload.lang = parsed.lang;
-      if (inputPayload.mode === undefined && parsed?.mode !== undefined) inputPayload.mode = parsed.mode;
-      if (inputPayload.oldMain === undefined && parsed?.oldMain !== undefined) inputPayload.oldMain = parsed.oldMain;
-      if (inputPayload.hours === undefined && parsed?.hours !== undefined) inputPayload.hours = parsed.hours;
-      if (inputPayload.listOnly === undefined && parsed?.listOnly !== undefined) inputPayload.listOnly = parsed.listOnly;
-      if (inputPayload.autoArchiveOnExit === undefined && parsed?.autoArchiveOnExit !== undefined) {
-        inputPayload.autoArchiveOnExit = parsed.autoArchiveOnExit;
-      }
-      if (inputPayload.addonId === undefined && parsed?.addonId !== undefined) inputPayload.addonId = parsed.addonId;
-      if (inputPayload.manifestUrl === undefined && parsed?.manifestUrl !== undefined) {
-        inputPayload.manifestUrl = parsed.manifestUrl;
-      }
-      if (
-        inputPayload.expectedManifestSha256 === undefined &&
-        parsed?.expectedManifestSha256 !== undefined
-      ) {
-        inputPayload.expectedManifestSha256 = parsed.expectedManifestSha256;
-      }
-
-      const result = await this.executeRepoAction({ ...inputPayload, action });
-      if (reqId !== null) {
-        const safeId = Number(reqId) | 0;
-        const jsonRes = serializeJsonForEval(result);
-        const expr = `(() => {
-          if (window.__agPrismRepoBridge && typeof window.__agPrismRepoBridge.resolve === 'function') {
-            window.__agPrismRepoBridge.resolve(${safeId}, ${jsonRes});
-          } else if (typeof window.__agPrismRepoResolve === 'function') {
-            window.__agPrismRepoResolve(${safeId}, ${jsonRes});
-          }
-        })()`;
-        const evalParams = { expression: expr, returnByValue: true };
-        if (executionContextId) evalParams.contextId = executionContextId;
-        await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
-      }
-      return;
-    }
-
+    // 2. METRICS_BINDING
     if (name === METRICS_BINDING) {
       if (typeof payload !== 'string' || payload.length > 4096) return;
       let parsed;
@@ -8856,148 +4639,7 @@ export class PrismDaemon {
       return;
     }
 
-    if (name === THOUGHT_BINDING) {
-      if (typeof payload !== 'string' || payload.length > 131072) return;
-      let parsed;
-      try {
-        parsed = JSON.parse(payload);
-      } catch {
-        return;
-      }
-      const reqId = parsed && Number.isSafeInteger(parsed.id) ? parsed.id : null;
-      if (reqId === null) return;
-      const input = parsed?.input && typeof parsed.input === 'object' ? parsed.input : {};
-      const action = parsed?.action || input.action || 'get-config';
-
-      let result;
-      try {
-        const svc = await this.ensureThoughtService();
-        if (action === 'get-config') {
-          result = svc.getSanitizedConfig();
-        } else if (action === 'save-config') {
-          result = svc.saveConfig(input);
-        } else if (action === 'get-cache') {
-          if (typeof svc._ensureCacheLoadedAsync === 'function') {
-            await svc._ensureCacheLoadedAsync();
-          }
-          result = svc.getWarmCacheSnapshot(
-            Number(input.limit) > 0 ? Number(input.limit) : 40,
-            Number(input.maxChars) > 0 ? Number(input.maxChars) : 80000
-          );
-        } else if (action === 'cache-stats') {
-          if (typeof svc._ensureCacheLoadedAsync === 'function') {
-            await svc._ensureCacheLoadedAsync();
-          }
-          result = svc.getCacheStats();
-        } else if (action === 'clear-cache') {
-          result = svc.clearCache();
-        } else if (action === 'cancel-translate') {
-          result = svc.cancelPending(
-            input.requestId !== undefined || input.key !== undefined
-              ? input
-              : parsed?.requestId ?? parsed?.key ?? input
-          );
-        } else if (action === 'fetch-models') {
-          result = await svc.fetchModels(input);
-        } else if (action === 'test-connection') {
-          result = await svc.testConnection(input);
-        } else if (action === 'diagnose') {
-          if (typeof svc.diagnose === 'function') {
-            result = await svc.diagnose(input);
-          } else {
-            result = { ok: false, error: 'diagnose_not_supported' };
-          }
-        } else if (action === 'translate-stream') {
-          let lastSent = '';
-          let pendingPartial = null;
-          let sendingPartial = false;
-          const flushPartial = async () => {
-            if (sendingPartial) return;
-            sendingPartial = true;
-            try {
-              while (pendingPartial !== null) {
-                if (!entry || entry.session.closed) {
-                  pendingPartial = null;
-                  break;
-                }
-                const target = pendingPartial;
-                pendingPartial = null;
-                if (target === lastSent) continue;
-                const payload =
-                  lastSent.length > 0 && target.startsWith(lastSent)
-                    ? { a: target.slice(lastSent.length), o: lastSent.length }
-                    : target;
-                const safeId = Number(reqId) | 0;
-                const chunkExpr = `window.__agPrismThoughtOnChunk && window.__agPrismThoughtOnChunk(${safeId}, ${serializeJsonForEval(payload)})`;
-                const chunkParams = { expression: chunkExpr, returnByValue: true };
-                if (executionContextId) chunkParams.contextId = executionContextId;
-                try {
-                  await entry.session.send('Runtime.evaluate', chunkParams);
-                  lastSent = target;
-                } catch {
-                  // Delivery failed: reset cursor so the next chunk resyncs cleanly via full-string reset frame
-                  lastSent = '';
-                }
-              }
-            } finally {
-              sendingPartial = false;
-            }
-          };
-          result = await svc.translateThought({
-            text: input.text || '',
-            mode: input.mode || 'ai',
-            priority: Number(input.priority || 0),
-            requestId: input.requestId ? String(input.requestId) : '',
-            force: Boolean(input.force),
-            bypassCache: Boolean(input.bypassCache),
-            targetLang: input.targetLang || input.lang || '',
-            onPartial: (partialText) => {
-              if (!entry || entry.session.closed) return;
-              pendingPartial = String(partialText || '');
-              void flushPartial();
-            },
-          });
-        } else {
-          result = { ok: false, error: `Unknown thought action: ${action}` };
-        }
-      } catch (err) {
-        result = { ok: false, error: sanitizeSecretText(err?.message || err) };
-      }
-
-      if (!entry.session.closed) {
-        const safeId = Number(reqId) | 0;
-        const safeJson = serializeJsonForEval(result);
-        const payloadExpr = safeJson.length > 4096 ? `JSON.parse(${serializeJsonForEval(safeJson)})` : safeJson;
-        const resolveExpr = `window.__agPrismThoughtResolve && window.__agPrismThoughtResolve(${safeId}, ${payloadExpr})`;
-        const evalParams = { expression: resolveExpr, returnByValue: true };
-        if (executionContextId) evalParams.contextId = executionContextId;
-        await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
-      }
-      // P0 双向凭据同步：思考转译保存渠道/密钥后，反向通知当前窗口及其他受信任主窗口的 Suggester UI 重载 profiles，杜绝陈旧状态覆写新密钥
-      if (action === 'save-config' && result && result.ok) {
-        const selfNotifyExpr = `(() => { try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} try { window.__agPrismSuggester?.sync?.(); } catch {} })()`;
-        const peerNotifyExpr = `(() => { try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} try { window.__agPrismSuggester?.sync?.(); } catch {} try { const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'); sec?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {} })()`;
-        const notifyTasks = [];
-        if (!entry.session.closed) {
-          const selfParams = { expression: selfNotifyExpr, returnByValue: true, awaitPromise: false };
-          if (typeof executionContextId === 'number') selfParams.contextId = executionContextId;
-          notifyTasks.push(entry.session.send('Runtime.evaluate', selfParams, 2000).catch(() => {}));
-        }
-        for (const other of this.sessions.values()) {
-          if (!other || other === entry) continue;
-          const target = this._resolveTrustedBroadcastContextId(other);
-          if (!target.ok) continue;
-          const peerParams = { expression: peerNotifyExpr, returnByValue: true, awaitPromise: false };
-          if (typeof target.contextId === 'number') peerParams.contextId = target.contextId;
-          notifyTasks.push(other.session.send('Runtime.evaluate', peerParams, 2000).catch(() => {}));
-        }
-        if (notifyTasks.length > 0) {
-          await Promise.allSettled(notifyTasks);
-        }
-      }
-      return;
-    }
-
+    // 3. USAGE_BINDING
     if (name === USAGE_BINDING) {
       if (typeof payload !== 'string' || payload.length > 65536) return;
       let parsed;
@@ -9035,12 +4677,14 @@ export class PrismDaemon {
       return;
     }
 
-    if (name === INLINE_DIFF_BINDING) {
+    // 4. INLINE_DIFF_BINDING
+    const activeInlineDiffBinding = this.cdp?.INLINE_DIFF_BINDING || INLINE_DIFF_BINDING;
+    if (name === INLINE_DIFF_BINDING || name === activeInlineDiffBinding) {
       const context = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
-      const expectedDocGen = typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : null;
+      const expectedDocGen = typeof entry.docGen === 'number' ? entry.docGen : null;
       const isCurrentContext = () => {
         if (!entry || entry.session?.closed) return false;
-        if (entry.sidebarHostVerified !== true) return false;
+        if (entry.hostDomVerified !== true) return false;
         if (!this._isTrustedMainFrameBindingCall(entry, executionContextId)) return false;
         if (typeof executionContextId !== 'number' || !context) return false;
         if (context.isDefault !== true || (context.type && context.type !== 'default')) return false;
@@ -9048,18 +4692,18 @@ export class PrismDaemon {
         if (!(entry.contextFrames instanceof Map) || entry.contextFrames.get(executionContextId) !== context) {
           return false;
         }
-        if (typeof entry.sidebarDocument === 'number') {
-          if (typeof entry.sidebarVerifiedDocument === 'number' && entry.sidebarVerifiedDocument !== entry.sidebarDocument) {
+        if (typeof entry.docGen === 'number') {
+          if (typeof entry.verifiedDocGen === 'number' && entry.verifiedDocGen !== entry.docGen) {
             return false;
           }
-          if (expectedDocGen !== null && entry.sidebarDocument !== expectedDocGen) {
+          if (expectedDocGen !== null && entry.docGen !== expectedDocGen) {
             return false;
           }
-          if (typeof context.docGen === 'number' && context.docGen !== entry.sidebarDocument) {
+          if (typeof context.docGen === 'number' && context.docGen !== entry.docGen) {
             return false;
           }
         }
-        if (typeof entry.sidebarHostContextId === 'number' && entry.sidebarHostContextId !== executionContextId) {
+        if (typeof entry.hostContextId === 'number' && entry.hostContextId !== executionContextId) {
           return false;
         }
         return true;
@@ -9093,7 +4737,6 @@ export class PrismDaemon {
       } catch {
         resp = { ok: false, error: 'internal_error' };
       }
-      // 异步返回前再次复检文档代际 docGen 与执行上下文仍有效，严防跨导航回注
       if (isCurrentContext()) {
         const resolveExpr = `window.__agPrismInlineDiffResolve?.(${reqId}, ${serializeJsonForEval(resp)})`;
         await entry.session
@@ -9107,7 +4750,9 @@ export class PrismDaemon {
       return resp;
     }
 
-    if (name === OMNI_BINDING) {
+    // 5. OMNI_BINDING
+    const activeOmniBinding = this.cdp?.OMNI_BINDING || OMNI_BINDING;
+    if (name === OMNI_BINDING || name === activeOmniBinding) {
       if (typeof payload !== 'string' || payload.length > 65536) return;
       let parsed;
       try {
@@ -9145,365 +4790,9 @@ export class PrismDaemon {
       }
       return;
     }
-
-    if (name === SIDEBAR_BINDING) {
-      const context = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
-      const isCurrentHost = () => {
-        if (this._sidebarStopped || entry.session.closed || entry.sidebarHostVerified !== true) return false;
-        if (!context || context.isDefault !== true || context.type !== 'default') return false;
-        if (!entry.mainFrameId || context.frameId !== entry.mainFrameId) return false;
-        if (entry.contextFrames.get(executionContextId) !== context) return false;
-        if (typeof entry.sidebarDocument === 'number') {
-          if (typeof entry.sidebarVerifiedDocument === 'number' && entry.sidebarVerifiedDocument !== entry.sidebarDocument) {
-            return false;
-          }
-          if (typeof context.docGen === 'number' && context.docGen !== entry.sidebarDocument) {
-            return false;
-          }
-        }
-        if (typeof entry.sidebarHostContextId === 'number' && entry.sidebarHostContextId !== executionContextId) {
-          return false;
-        }
-        return true;
-      };
-      if (!isCurrentHost()) return;
-      // 关闭态在 JSON.parse 之前直接硬拦截，杜绝关闭态触发解析或拉起后台服务
-      if (this.cdp?.readConfig?.()?.sidebarStudio !== 'on') {
-        return { ok: false, error: 'Chat Beta is disabled' };
-      }
-      if (typeof payload !== 'string') return;
-      const SIDEBAR_MAX_PAYLOAD_BYTES = 12 * 1024 * 1024;
-      if (payload.length > SIDEBAR_MAX_PAYLOAD_BYTES) return;
-      const payloadBytes = Buffer.byteLength(payload, 'utf8');
-      if (payloadBytes > SIDEBAR_MAX_PAYLOAD_BYTES) return;
-      let parsed;
-      try { parsed = JSON.parse(payload); } catch { return; }
-      if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(parsed.id) || parsed.id < 1) return;
-      if (parsed.action !== 'import-spark-file' && payloadBytes > 128 * 1024) return;
-      const { id, input: _transportCopy, ...request } = parsed;
-      const safeId = serializeJsonForEval(Math.trunc(Number(id)));
-      const unavailable = { ok: false, error: {
-        code: 'CAPABILITY_UNAVAILABLE', message: 'Sidebar Studio service unavailable', retryable: true,
-      } };
-      let result = unavailable;
-      try {
-        if (this.cdp?.readConfig?.()?.sidebarStudio === 'on') {
-          const svc = await this.ensureSidebarService();
-          if (!isCurrentHost()) return;
-          if (typeof svc?.handleRpc === 'function') result = await svc.handleRpc(request);
-        } else {
-          result = { ok: false, error: 'Chat Beta is disabled' };
-        }
-      } catch {
-        // 异常不把宿主栈、命令参数或本地路径回传到渲染进程。
-      }
-      if (isCurrentHost()) {
-        const jsonRes = serializeJsonForEval(result);
-        const resolveExpr = `(() => { const r = ${jsonRes}; const b = window.__agPrismSidebarBridge; if (b && typeof b.resolve === 'function') b.resolve(${safeId}, r); if (typeof window.__agPrismSidebarResolve === 'function' && (!b || window.__agPrismSidebarResolve !== b.resolve)) window.__agPrismSidebarResolve(${safeId}, r); })()`;
-        const evalParams = { expression: resolveExpr, returnByValue: true };
-        if (executionContextId) evalParams.contextId = executionContextId;
-        await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
-      }
-      return result;
-    }
-
-    const activeWallpaperBinding = this.cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING;
-    if (name === WALLPAPER_BINDING || name === activeWallpaperBinding) {
-      const context = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
-      const expectedDocGen = typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : null;
-      const hasTrackedFrames = Boolean(
-        entry.hasFrameTree || entry.mainFrameId || (entry.contextFrames instanceof Map && entry.contextFrames.size > 0)
-      );
-      const isCurrentContext = () => {
-        if (this._wallpaperStopped || !entry || entry.session?.closed) return false;
-        if (entry.sidebarHostVerified !== true) return false;
-        if (!this._isTrustedMainFrameBindingCall(entry, executionContextId)) return false;
-        if (hasTrackedFrames) {
-          if (typeof executionContextId !== 'number' || !context) return false;
-          if (context.isDefault !== true || (context.type && context.type !== 'default')) return false;
-          if (!entry.mainFrameId || context.frameId !== entry.mainFrameId) return false;
-          if (!(entry.contextFrames instanceof Map) || entry.contextFrames.get(executionContextId) !== context) {
-            return false;
-          }
-          if (typeof entry.sidebarDocument === 'number') {
-            if (typeof entry.sidebarVerifiedDocument === 'number' && entry.sidebarVerifiedDocument !== entry.sidebarDocument) {
-              return false;
-            }
-            if (expectedDocGen !== null && entry.sidebarDocument !== expectedDocGen) {
-              return false;
-            }
-            if (typeof context.docGen === 'number' && context.docGen !== entry.sidebarDocument) {
-              return false;
-            }
-          }
-          if (typeof entry.sidebarHostContextId === 'number' && entry.sidebarHostContextId !== executionContextId) {
-            return false;
-          }
-        } else {
-          if (!isAutomatedTestRuntime()) return false;
-        }
-        return true;
-      };
-      if (!isCurrentContext()) return;
-      if (typeof payload !== 'string') return;
-      if (payload.length > WALLPAPER_MAX_PAYLOAD_BYTES) return;
-      if (Buffer.byteLength(payload, 'utf8') > WALLPAPER_MAX_PAYLOAD_BYTES) return;
-      let parsed;
-      try {
-        parsed = JSON.parse(payload);
-      } catch {
-        return;
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-      const reqId = Number.isSafeInteger(parsed.id) && parsed.id >= 0 ? parsed.id : null;
-      if (reqId === null) return;
-      const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
-      if (!WALLPAPER_ALLOWED_ACTIONS.has(action)) {
-        const errRes = { ok: false, error: `Unknown wallpaper action: ${action || 'empty'}` };
-        if (isCurrentContext()) {
-          const safeId = Number(reqId) | 0;
-          const resolveExpr = `(() => { const r = ${serializeJsonForEval(errRes)}; if (typeof window.__agPrismWallpaperResolve === 'function') window.__agPrismWallpaperResolve(${safeId}, r); else if (window.__agPrismWallpaperBridge && typeof window.__agPrismWallpaperBridge.resolve === 'function') window.__agPrismWallpaperBridge.resolve(${safeId}, r); })()`;
-          const evalParams = { expression: resolveExpr, returnByValue: true };
-          if (typeof executionContextId === 'number') evalParams.contextId = executionContextId;
-          await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
-        }
-        return errRes;
-      }
-      const actionPayload =
-        parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload)
-          ? parsed.payload
-          : parsed.input && typeof parsed.input === 'object' && !Array.isArray(parsed.input)
-          ? parsed.input
-          : {};
-
-      let result;
-      let svc = null;
-      try {
-        svc = await this.ensureWallpaperService();
-        if (!svc || typeof svc.handleAction !== 'function') {
-          result = { ok: false, error: 'wallpaper_service_unavailable' };
-        } else {
-          result = await svc.handleAction(action, actionPayload);
-        }
-      } catch (err) {
-        result = { ok: false, error: sanitizeSecretText(err?.message || err) };
-      }
-
-      if (isCurrentContext()) {
-        const safeId = Number(reqId) | 0;
-        const safeJson = serializeJsonForEval(result);
-        const payloadExpr = safeJson.length > 4096 ? `JSON.parse(${serializeJsonForEval(safeJson)})` : safeJson;
-        const resolveExpr = `(() => { const r = ${payloadExpr}; if (typeof window.__agPrismWallpaperResolve === 'function') window.__agPrismWallpaperResolve(${safeId}, r); else if (window.__agPrismWallpaperBridge && typeof window.__agPrismWallpaperBridge.resolve === 'function') window.__agPrismWallpaperBridge.resolve(${safeId}, r); })()`;
-        const evalParams = { expression: resolveExpr, returnByValue: true };
-        if (typeof executionContextId === 'number') evalParams.contextId = executionContextId;
-        await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
-      }
-
-      // 多窗口同步：保存/选媒/清除壁纸后向其他合法主窗口广播最新安全配置
-      if (
-        result &&
-        result.ok &&
-        (action === 'save-config' || action === 'pick-media' || action === 'clear-media')
-      ) {
-        let latestCfg = result.config || null;
-        if (!latestCfg && svc && typeof svc.getConfigSync === 'function') {
-          try {
-            latestCfg = svc.getConfigSync();
-          } catch {}
-        }
-        if (latestCfg && typeof latestCfg === 'object') {
-          const syncExpr = `window.__agPrismWallpaper?.applyConfig?.(${serializeJsonForEval(latestCfg)})`;
-          for (const other of this.sessions.values()) {
-            if (!other || other === entry || other.session?.closed || other.wallpaperSkipped) continue;
-            if (other.sidebarHostVerified !== true) continue;
-            if (typeof other.sidebarHostContextId !== 'number') continue;
-            if (
-              typeof other.sidebarDocument === 'number' &&
-              typeof other.sidebarVerifiedDocument === 'number' &&
-              other.sidebarVerifiedDocument !== other.sidebarDocument
-            ) {
-              continue;
-            }
-            const otherCtx = other.contextFrames instanceof Map ? other.contextFrames.get(other.sidebarHostContextId) : null;
-            if (
-              !otherCtx ||
-              otherCtx.isDefault !== true ||
-              (otherCtx.type && otherCtx.type !== 'default') ||
-              !other.mainFrameId ||
-              otherCtx.frameId !== other.mainFrameId
-            ) {
-              continue;
-            }
-            if (
-              typeof other.sidebarDocument === 'number' &&
-              typeof otherCtx.docGen === 'number' &&
-              otherCtx.docGen !== other.sidebarDocument
-            ) {
-              continue;
-            }
-            void other.session
-              .send(
-                'Runtime.evaluate',
-                {
-                  expression: syncExpr,
-                  contextId: other.sidebarHostContextId,
-                  returnByValue: true,
-                  awaitPromise: false,
-                },
-                2000
-              )
-              .catch(() => {});
-          }
-        }
-        void this.broadcastConfigRefresh().catch(() => {});
-      }
-      return result;
-    }
-
-    const activeSuggesterBinding = this.cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING;
-    if (name === SUGGESTER_BINDING || name === activeSuggesterBinding) {
-      const context = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
-      const expectedDocGen = typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : null;
-      const hasTrackedFrames = Boolean(
-        entry.hasFrameTree || entry.mainFrameId || (entry.contextFrames instanceof Map && entry.contextFrames.size > 0)
-      );
-      const isCurrentContext = () => {
-        if (this._suggesterStopped || !entry || entry.session?.closed) return false;
-        if (entry.sidebarHostVerified !== true) return false;
-        if (!this._isTrustedMainFrameBindingCall(entry, executionContextId)) return false;
-        if (hasTrackedFrames) {
-          if (typeof executionContextId !== 'number' || !context) return false;
-          if (context.isDefault !== true || (context.type && context.type !== 'default')) return false;
-          if (!entry.mainFrameId || context.frameId !== entry.mainFrameId) return false;
-          if (!(entry.contextFrames instanceof Map) || entry.contextFrames.get(executionContextId) !== context) {
-            return false;
-          }
-          if (typeof entry.sidebarDocument === 'number') {
-            if (typeof entry.sidebarVerifiedDocument === 'number' && entry.sidebarVerifiedDocument !== entry.sidebarDocument) {
-              return false;
-            }
-            if (expectedDocGen !== null && entry.sidebarDocument !== expectedDocGen) {
-              return false;
-            }
-            if (typeof context.docGen === 'number' && context.docGen !== entry.sidebarDocument) {
-              return false;
-            }
-          }
-          if (typeof entry.sidebarHostContextId === 'number' && entry.sidebarHostContextId !== executionContextId) {
-            return false;
-          }
-        } else {
-          if (!isAutomatedTestRuntime()) return false;
-        }
-        return true;
-      };
-      if (!isCurrentContext()) return;
-      if (typeof payload !== 'string') return;
-      if (payload.length > SUGGESTER_MAX_PAYLOAD_BYTES) return;
-      if (Buffer.byteLength(payload, 'utf8') > SUGGESTER_MAX_PAYLOAD_BYTES) return;
-      let parsed;
-      try {
-        parsed = JSON.parse(payload);
-      } catch {
-        return;
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-      const reqId = Number.isSafeInteger(parsed.id) && parsed.id >= 0 ? parsed.id : null;
-      if (reqId === null) return;
-      const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
-      if (!SUGGESTER_ALLOWED_ACTIONS.has(action)) {
-        const errRes = { ok: false, error: `Unknown suggester action: ${action || 'empty'}` };
-        if (isCurrentContext()) {
-          const safeId = Number(reqId) | 0;
-          const resolveExpr = `(() => { const r = ${serializeJsonForEval(errRes)}; if (typeof window.__agPrismSuggesterResolve === 'function') window.__agPrismSuggesterResolve(${safeId}, r); else if (window.__agPrismSuggesterBridge && typeof window.__agPrismSuggesterBridge.resolve === 'function') window.__agPrismSuggesterBridge.resolve(${safeId}, r); })()`;
-          const evalParams = { expression: resolveExpr, returnByValue: true };
-          if (typeof executionContextId === 'number') evalParams.contextId = executionContextId;
-          await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
-        }
-        return errRes;
-      }
-      const actionPayload =
-        parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload)
-          ? parsed.payload
-          : parsed.input && typeof parsed.input === 'object' && !Array.isArray(parsed.input)
-          ? parsed.input
-          : {};
-
-      let result;
-      let svc = null;
-      try {
-        svc = await this.ensureSuggesterService();
-        if (!svc || typeof svc.handleAction !== 'function') {
-          result = { ok: false, error: 'suggester_service_unavailable' };
-        } else {
-          result = await svc.handleAction(action, actionPayload);
-        }
-      } catch (err) {
-        result = { ok: false, error: sanitizeSecretText(err?.message || err) };
-      }
-
-      if (isCurrentContext()) {
-        const safeId = Number(reqId) | 0;
-        const safeJson = serializeJsonForEval(result);
-        const payloadExpr = safeJson.length > 4096 ? `JSON.parse(${serializeJsonForEval(safeJson)})` : safeJson;
-        const resolveExpr = `(() => { const r = ${payloadExpr}; if (typeof window.__agPrismSuggesterResolve === 'function') window.__agPrismSuggesterResolve(${safeId}, r); else if (window.__agPrismSuggesterBridge && typeof window.__agPrismSuggesterBridge.resolve === 'function') window.__agPrismSuggesterBridge.resolve(${safeId}, r); })()`;
-        const evalParams = { expression: resolveExpr, returnByValue: true };
-        if (typeof executionContextId === 'number') evalParams.contextId = executionContextId;
-        await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
-      }
-
-      // P0 跨卡片/跨窗口凭据同步：save-config 成功或 test-connection（内含 saveWorkbenchConfig）完成后，同步全部受信任主窗口并通知思考转译 UI
-      const shouldBroadcastSync =
-        (action === 'save-config' && Boolean(result && result.ok)) ||
-        (action === 'test-connection' && Boolean(Array.isArray(actionPayload?.profiles) || (result && result.ok)));
-      if (shouldBroadcastSync) {
-        let syncConfig = result?.config && typeof result.config === 'object' ? result.config : null;
-        let syncBackend = result?.backend !== undefined ? result.backend : null;
-        if (!syncConfig && svc) {
-          try {
-            if (typeof svc.getPublicState === 'function') {
-              const pub = await svc.getPublicState();
-              if (pub && typeof pub === 'object') {
-                syncConfig = pub.config && typeof pub.config === 'object' ? pub.config : null;
-                syncBackend = pub.backend !== undefined ? pub.backend : null;
-              }
-            } else if (typeof svc.getConfigSync === 'function') {
-              syncConfig = svc.getConfigSync();
-            }
-          } catch {}
-        }
-        const applyStmt = syncConfig
-          ? `try { window.__agPrismSuggester?.applyConfig?.(${serializeJsonForEval(syncConfig)}, ${serializeJsonForEval(syncBackend)}); } catch {}`
-          : '';
-        const thoughtReloadStmt =
-          "try { const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'); sec?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {}";
-        const selfSyncExpr = `(() => { ${thoughtReloadStmt} ${applyStmt} })()`;
-        const peerSyncExpr = `(() => { ${applyStmt} try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} ${thoughtReloadStmt} })()`;
-        const broadcastTasks = [];
-        if (isCurrentContext()) {
-          const selfParams = { expression: selfSyncExpr, returnByValue: true, awaitPromise: false };
-          if (typeof executionContextId === 'number') selfParams.contextId = executionContextId;
-          broadcastTasks.push(entry.session.send('Runtime.evaluate', selfParams, 2000).catch(() => {}));
-        }
-        for (const other of this.sessions.values()) {
-          if (!other || other === entry || other.suggesterSkipped) continue;
-          const target = this._resolveTrustedBroadcastContextId(other);
-          if (!target.ok) continue;
-          const peerParams = { expression: peerSyncExpr, returnByValue: true, awaitPromise: false };
-          if (typeof target.contextId === 'number') peerParams.contextId = target.contextId;
-          broadcastTasks.push(other.session.send('Runtime.evaluate', peerParams, 2000).catch(() => {}));
-        }
-        if (broadcastTasks.length > 0) {
-          await Promise.allSettled(broadcastTasks);
-        }
-        if (action === 'save-config') {
-          void this.broadcastConfigRefresh().catch(() => {});
-        }
-      }
-      return result;
-    }
   }
 
+  // ── Target Attach, Self-Heal & Discovery ───────────────────────────────────
   async attachTarget(target) {
     const wsUrl = target.webSocketDebuggerUrl;
     if (this.isTargetIgnored(target)) return null;
@@ -9520,52 +4809,28 @@ export class PrismDaemon {
       session,
       scriptId: null,
       omniScriptId: null,
-      sidebarScriptId: null,
-      sidebarBindingAdded: false,
-      sidebarMounted: false,
-      hostI18nScriptId: null,
-      hostI18nMounted: false,
-      hostI18nSkippedByLiveCfg: false,
-      lastHostI18nSig: '',
-      lastHostI18nScriptSig: '',
-      isolatedHostI18nPaused: false,
-      isolatedHostI18nNoExtCtxs: new Set(),
-      _isoPauseTimers: new Set(),
-      thoughtScriptId: null,
-      thoughtMounted: false,
-      lastThoughtSig: '',
-      lastThoughtScriptSig: '',
+      lastOmniExpr: '',
       inlineDiffScriptId: null,
       inlineDiffBindingAdded: false,
       inlineDiffMounted: false,
       inlineDiffSkipped: false,
       lastInlineDiffHash: '',
       lastInlineDiffScriptHash: '',
-      wallpaperScriptId: null,
-      wallpaperBindingAdded: false,
-      wallpaperMounted: false,
-      wallpaperSkipped: false,
-      lastWallpaperHash: '',
-      lastWallpaperScriptHash: '',
-      suggesterScriptId: null,
-      suggesterBindingAdded: false,
-      suggesterMounted: false,
-      suggesterSkipped: false,
-      lastSuggesterHash: '',
-      lastSuggesterScriptHash: '',
-      periodicPickerScriptId: null,
-      periodicPickerMounted: false,
-      lastPeriodicPickerSig: '',
-      lastPeriodicPickerScriptSig: '',
+      settingsChannelDelivered: false,
+      _settingsChannelInFlight: false,
+      mascotScriptId: null,
+      mascotMounted: false,
+      lastMascotSig: '',
+      lastMascotScriptSig: '',
       homeStudioScriptId: null,
       homeStudioMounted: false,
       lastHomeStudioSig: '',
       lastHomeStudioScriptSig: '',
-      sidebarHostVerified: false,
-      sidebarVerifiedDocument: -1,
-      sidebarHostContextId: null,
-      sidebarDocument: 0,
-      lastOmniExpr: '',
+      _homeStudioChannelInFlight: false,
+      hostDomVerified: false,
+      verifiedDocGen: -1,
+      hostContextId: null,
+      docGen: 0,
       lastVerifyAt: 0,
       healthyStreak: 0,
       verifyDirty: true,
@@ -9573,9 +4838,10 @@ export class PrismDaemon {
       mainFrameId: null,
       hasFrameTree: false,
       contextFrames: new Map(),
-      swarmSubFrames: new Map(),
       pendingAckEpoch: 0,
       _healTimer: null,
+      _mainFrameInFlight: null,
+      _lastRuntimeResyncAt: 0,
       _opChain: Promise.resolve(),
     };
     this.sessions.set(wsUrl, entry);
@@ -9595,13 +4861,12 @@ export class PrismDaemon {
     };
 
     try {
-      const revokeSidebarHost = () => {
-        entry.sidebarHostVerified = false;
-        entry.sidebarVerifiedDocument = -1;
-        entry.sidebarHostContextId = null;
-        entry.sidebarDocument += 1;
+      const revokeHostVerification = () => {
+        entry.hostDomVerified = false;
+        entry.verifiedDocGen = -1;
+        entry.hostContextId = null;
+        entry.docGen += 1;
         entry.inlineDiffSkipped = false;
-        entry.wallpaperSkipped = false;
       };
       session.on('Runtime.executionContextCreated', (params) => {
         const ctx = params?.context;
@@ -9612,12 +4877,11 @@ export class PrismDaemon {
         const type = typeof aux.type === 'string' && aux.type ? aux.type : (isDefault ? 'default' : '');
         const isMainDefault = Boolean(entry.mainFrameId && frameId === entry.mainFrameId && isDefault && type === 'default');
         if (isMainDefault) {
-          // 同帧新建默认上下文时撤销旧文档授权并递增文档代际，防止新上下文继承旧授权
           if (
-            entry.sidebarHostVerified ||
-            (typeof entry.sidebarHostContextId === 'number' && entry.sidebarHostContextId !== ctx.id)
+            entry.hostDomVerified ||
+            (typeof entry.hostContextId === 'number' && entry.hostContextId !== ctx.id)
           ) {
-            revokeSidebarHost();
+            revokeHostVerification();
             entry.verifyDirty = true;
             entry.healthyStreak = 0;
           }
@@ -9626,53 +4890,23 @@ export class PrismDaemon {
           frameId,
           isDefault,
           type,
-          docGen: entry.sidebarDocument,
+          docGen: entry.docGen,
         });
-        // Path B：同进程子 Frame Swarm 兜底（严格仅针对非主 Frame，绝不放宽 isTrustedMainFrameContext）
-        if (!isMainDefault && isDefault && type === 'default' && frameId && frameId !== entry.mainFrameId) {
-          const ctxOriginOrUrl = String(ctx.origin || aux.url || '').trim();
-          const existingSub = entry.swarmSubFrames?.get(frameId);
-          const isSwarmSub = Boolean(existingSub) || (ctxOriginOrUrl && typeof this.cdp?.isSwarmSidecarUrl === 'function' && this.cdp.isSwarmSidecarUrl(ctxOriginOrUrl));
-          if (isSwarmSub && !this.swarmSessions.has(frameId)) {
-            if (!existingSub) {
-              entry.swarmSubFrames.set(frameId, {
-                url: this._redactSensitiveText(ctxOriginOrUrl),
-                contextId: ctx.id,
-                mounted: false,
-                codeHash: '',
-              });
-            } else {
-              existingSub.contextId = ctx.id;
-            }
-            if (this.running && !entry.session.closed) {
-              void this._injectSwarmIntoSubFrame(entry, frameId, ctx.id).catch(() => {});
-            }
-          }
-        }
       });
       session.on('Runtime.executionContextDestroyed', (params) => {
         if (typeof params?.executionContextId === 'number') {
           const destroyedId = params.executionContextId;
           const destroyedMeta = entry.contextFrames.get(destroyedId);
           entry.contextFrames.delete(destroyedId);
-          entry.isolatedHostI18nNoExtCtxs?.delete(destroyedId);
-          if (entry.swarmSubFrames instanceof Map) {
-            for (const sub of entry.swarmSubFrames.values()) {
-              if (sub && sub.contextId === destroyedId) {
-                sub.contextId = null;
-                sub.mounted = false;
-              }
-            }
-          }
           const wasMainDefault = Boolean(
             destroyedMeta &&
-            destroyedMeta.isDefault === true &&
-            destroyedMeta.type === 'default' &&
-            entry.mainFrameId &&
-            destroyedMeta.frameId === entry.mainFrameId
+              destroyedMeta.isDefault === true &&
+              destroyedMeta.type === 'default' &&
+              entry.mainFrameId &&
+              destroyedMeta.frameId === entry.mainFrameId
           );
-          if (destroyedId === entry.sidebarHostContextId || wasMainDefault) {
-            revokeSidebarHost();
+          if (destroyedId === entry.hostContextId || wasMainDefault) {
+            revokeHostVerification();
             entry.verifyDirty = true;
             entry.healthyStreak = 0;
           }
@@ -9680,70 +4914,45 @@ export class PrismDaemon {
       });
       session.on('Runtime.executionContextsCleared', () => {
         entry.contextFrames.clear();
-        entry.swarmSubFrames?.clear();
-        entry.isolatedHostI18nNoExtCtxs?.clear();
-        entry.isolatedHostI18nPaused = false;
-        revokeSidebarHost();
+        revokeHostVerification();
         entry.pendingAckEpoch = 0;
+        entry.settingsChannelDelivered = false;
       });
       session.on('Page.frameNavigated', (params) => {
         const frame = params?.frame;
         if (frame && !frame.parentId && typeof frame.id === 'string' && frame.id) {
           entry.mainFrameId = frame.id;
           entry.hasFrameTree = true;
-          revokeSidebarHost();
+          revokeHostVerification();
           entry.pendingAckEpoch = 0;
+          entry.settingsChannelDelivered = false;
           entry.verifyDirty = true;
           entry.healthyStreak = 0;
           if (typeof frame.url === 'string' && frame.url) {
             entry.url = frame.url;
           }
-        } else if (frame && frame.parentId && typeof frame.id === 'string' && frame.id) {
-          const fid = frame.id;
-          if (this._isSwarmTargetInfo({ type: 'iframe', url: frame.url }) && !this.swarmSessions.has(fid)) {
-            let subCtxId = null;
-            for (const [cid, meta] of entry.contextFrames.entries()) {
-              if (meta && meta.frameId === fid && meta.isDefault === true && meta.type === 'default') {
-                subCtxId = cid;
-                break;
-              }
-            }
-            entry.swarmSubFrames.set(fid, {
-              url: this._redactSensitiveText(frame.url || ''),
-              contextId: subCtxId,
-              mounted: false,
-              codeHash: '',
-            });
-            if (typeof subCtxId === 'number' && this.running && !entry.session.closed) {
-              void this._injectSwarmIntoSubFrame(entry, fid, subCtxId).catch(() => {});
-            }
-          } else if (entry.swarmSubFrames.has(fid)) {
-            entry.swarmSubFrames.delete(fid);
-          }
         }
       });
+
       await session.send('Page.enable');
       await this._ensureMainFrameId(entry, 4500, 1);
       await session.send('Runtime.enable');
       session.on('Runtime.bindingCalled', (params) => {
         void this.handleBindingCall(entry, params || {});
       });
+
+      const inlineDiffBindingName = this.cdp?.INLINE_DIFF_BINDING || INLINE_DIFF_BINDING;
+      const omniBindingName = this.cdp?.OMNI_BINDING || OMNI_BINDING;
       await session.send('Runtime.addBinding', { name: this.cdp.SETTING_BINDING });
       await session.send('Runtime.addBinding', { name: this.cdp.LEGACY_SETTING_BINDING }).catch(() => {});
       await session.send('Runtime.addBinding', { name: METRICS_BINDING });
-      await session.send('Runtime.addBinding', { name: REPO_BINDING });
-      if (this._isThoughtEnabled()) {
-        await session.send('Runtime.addBinding', { name: THOUGHT_BINDING });
-      }
       await session.send('Runtime.addBinding', { name: USAGE_BINDING });
-      await session.send('Runtime.addBinding', { name: INLINE_DIFF_BINDING });
-      entry.inlineDiffBindingAdded = true;
-      if (this._isOmniEnabled()) {
-        await session.send('Runtime.addBinding', { name: OMNI_BINDING });
+      if (this._isInlineDiffEnabled()) {
+        await session.send('Runtime.addBinding', { name: inlineDiffBindingName });
+        entry.inlineDiffBindingAdded = true;
       }
-      if (this._isSidebarStudioEnabled()) {
-        await session.send('Runtime.addBinding', { name: SIDEBAR_BINDING });
-        entry.sidebarBindingAdded = true;
+      if (this._isOmniEnabled()) {
+        await session.send('Runtime.addBinding', { name: omniBindingName });
       }
 
       const healOnNav = () => {
@@ -9786,19 +4995,6 @@ export class PrismDaemon {
         if (entry.omniScriptId) {
           await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId });
         }
-        if (entry.sidebarScriptId) {
-          await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId });
-        }
-        if (entry.hostI18nScriptId) {
-          await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId });
-        }
-        if (entry.thoughtScriptId) {
-          await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId });
-          entry.thoughtScriptId = null;
-        }
-        entry.thoughtMounted = false;
-        entry.lastThoughtSig = '';
-        entry.lastThoughtScriptSig = '';
         if (entry.inlineDiffScriptId) {
           await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId });
           entry.inlineDiffScriptId = null;
@@ -9806,22 +5002,8 @@ export class PrismDaemon {
         entry.inlineDiffMounted = false;
         entry.lastInlineDiffHash = '';
         entry.lastInlineDiffScriptHash = '';
-        if (entry.wallpaperScriptId) {
-          await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId });
-          entry.wallpaperScriptId = null;
-        }
-        entry.wallpaperMounted = false;
-        entry.lastWallpaperHash = '';
-        entry.lastWallpaperScriptHash = '';
-        if (entry.suggesterScriptId) {
-          await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId });
-          entry.suggesterScriptId = null;
-        }
-        entry.suggesterMounted = false;
-        entry.lastSuggesterHash = '';
-        entry.lastSuggesterScriptHash = '';
-        await this._resetPeriodicPickerEntryState(entry, session);
         await this._resetMascotEntryState(entry, session);
+        await this._resetHomeStudioEntryState(entry, session);
       } catch {}
       session.close();
       this.sessions.delete(wsUrl);
@@ -9837,34 +5019,15 @@ export class PrismDaemon {
   async _verifyAndHealEntryUnlocked(entry, force = false) {
     if (!entry || entry.session.closed) return { alive: false, ready: false, isHostDom: false };
     const cfg = typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null;
-    const thoughtEnabled = this._isThoughtEnabled(cfg);
     const hasCtxMap = entry.contextFrames instanceof Map;
     const needsBindingHeal = hasCtxMap && (!entry.mainFrameId || !this._hasMainDefaultContext(entry));
-    const thoughtNeedsSync = thoughtEnabled
-      ? !entry.thoughtScriptId || !entry.thoughtMounted
-      : Boolean(entry.thoughtScriptId || entry.thoughtMounted);
-    const inlineDiffAvailable = Boolean(this.inlineDiffExpr || this._hasInlineDiffClientFile());
+
+    const inlineDiffAvailable =
+      this._isInlineDiffEnabled(cfg) && Boolean(this.inlineDiffExpr || this._hasInlineDiffClientFile());
     const inlineDiffNeedsSync = inlineDiffAvailable
       ? !entry.inlineDiffSkipped && (!entry.inlineDiffScriptId || !entry.inlineDiffMounted)
       : Boolean(entry.inlineDiffScriptId || entry.inlineDiffMounted);
-    const wallpaperAvailable = this._isWallpaperEnabled(cfg) && Boolean(this.wallpaperExpr || this._hasWallpaperClientFile());
-    const wallpaperNeedsSync = wallpaperAvailable
-      ? !entry.wallpaperSkipped && (!entry.wallpaperScriptId || !entry.wallpaperMounted)
-      : Boolean(entry.wallpaperScriptId || entry.wallpaperMounted);
-    const suggesterAvailable = this._isSuggesterEnabled(cfg) && Boolean(this.suggesterExpr || this._hasSuggesterClientFile());
-    const suggesterNeedsSync = suggesterAvailable
-      ? !entry.suggesterSkipped && (!entry.suggesterScriptId || !entry.suggesterMounted)
-      : Boolean(entry.suggesterScriptId || entry.suggesterMounted);
-    const periodicPickerAvailable = this._isPeriodicPickerEnabled(cfg) && this._hasPeriodicPickerFile();
-    const expectedPeriodicEarlySig =
-      periodicPickerAvailable && this.periodicPickerExpr
-        ? `${this._getPeriodicPickerCfgSig(cfg)}:${this._getPeriodicPickerExprHash(this.periodicPickerExpr)}`
-        : '';
-    const periodicPickerNeedsSync = periodicPickerAvailable
-      ? !entry.periodicPickerScriptId ||
-        !entry.periodicPickerMounted ||
-        Boolean(expectedPeriodicEarlySig && (entry.lastPeriodicPickerSig !== expectedPeriodicEarlySig || entry.lastPeriodicPickerScriptSig !== expectedPeriodicEarlySig))
-      : Boolean(entry.periodicPickerScriptId || entry.periodicPickerMounted);
+
     const mascotAvailable = this._isMascotEnabled(cfg) && this._hasMascotFile();
     const expectedMascotEarlySig =
       mascotAvailable && this.mascotExpr
@@ -9875,6 +5038,7 @@ export class PrismDaemon {
         !entry.mascotMounted ||
         Boolean(expectedMascotEarlySig && (entry.lastMascotSig !== expectedMascotEarlySig || entry.lastMascotScriptSig !== expectedMascotEarlySig))
       : Boolean(entry.mascotScriptId || entry.mascotMounted);
+
     const homeStudioAvailable = this._isHomeStudioEnabled(cfg) && this._hasHomeStudioFile();
     const expectedHomeStudioEarlySig =
       homeStudioAvailable && this.homeStudioExpr
@@ -9883,16 +5047,13 @@ export class PrismDaemon {
     const homeStudioNeedsSync = homeStudioAvailable
       ? Boolean(entry.homeStudioMounted && expectedHomeStudioEarlySig && entry.lastHomeStudioSig !== expectedHomeStudioEarlySig)
       : Boolean(entry.homeStudioScriptId || entry.homeStudioMounted);
+
     const now = Date.now();
     const hashMatches = !this.codeHash || entry.lastVerifiedCodeHash === this.codeHash;
     if (
       !force &&
       !needsBindingHeal &&
-      !thoughtNeedsSync &&
       !inlineDiffNeedsSync &&
-      !wallpaperNeedsSync &&
-      !suggesterNeedsSync &&
-      !periodicPickerNeedsSync &&
       !mascotNeedsSync &&
       !homeStudioNeedsSync &&
       !entry.verifyDirty &&
@@ -9908,6 +5069,7 @@ export class PrismDaemon {
         return { alive: true, ready: true, isHostDom: true, skipped: true };
       }
     }
+
     try {
       if (!entry.mainFrameId) {
         await this._ensureMainFrameId(entry, 3000, 0);
@@ -9918,11 +5080,12 @@ export class PrismDaemon {
           entry._lastRuntimeResyncAt = Date.now();
           await entry.session.send('Runtime.disable', {}, 2000).catch(() => {});
           await entry.session.send('Runtime.enable', {}, 2600).catch(() => {});
-          if (entry.sidebarHostVerified === true && entry.sidebarHostContextId == null) {
-            entry.sidebarHostContextId = this._findCurrentMainDefaultContextId(entry);
+          if (entry.hostDomVerified === true && entry.hostContextId == null) {
+            entry.hostContextId = this._findCurrentMainDefaultContextId(entry);
           }
         }
       }
+
       const probe = await entry.session.evaluate(
         `(() => {
         const root = typeof document !== 'undefined' && document.documentElement;
@@ -9938,10 +5101,9 @@ export class PrismDaemon {
             )
         );
         const st = api && typeof api.getState === 'function' ? api.getState() : null;
-        const telMode = st?.cfg?.telemetryModule || 'auto';
-        const omniMode = st?.cfg?.omniModule || 'on';
-        const sidebarMode = st?.cfg?.sidebarStudio === 'on' ? 'on' : 'off';
-        const needTelCheck = Boolean(api && telMode !== 'off');
+        const telMode = st?.cfg?.telemetryModule ?? st?.cfg?.telemetryPulse ?? 'auto';
+        const omniMode = st?.cfg?.omniModule ?? st?.cfg?.omniViewer ?? 'on';
+        const needTelCheck = Boolean(api && telMode !== 'off' && telMode !== false);
         const hasPulseBar = needTelCheck && Boolean(
           (typeof document.getElementById === 'function' &&
             (document.getElementById('ag-prism-pulse-bar') || document.getElementById('ag-pulse-status-bar'))) ||
@@ -9957,24 +5119,20 @@ export class PrismDaemon {
           scopeAttr: root.getAttribute('data-ag-prism-scope') || '',
           prismAttr: root.getAttribute('data-ag-prism') || '',
           hasPrism: Boolean(api),
-          hasRepoBridge: Boolean(window.__agPrismRepoBridge),
-          hasThoughtBridge: Boolean(window.__agPrismThoughtBridge && typeof window.__agPrismThoughtBridge.cacheStats === 'function'),
           hasUsageBridge: Boolean(window.__agPrismUsageBridge && typeof window.__agPrismUsageBridge.listSummaries === 'function'),
           hasOmniBridge: Boolean(window.__agPrismOmniBridge && typeof window.__agPrismOmniBridge.call === 'function'),
           hasOmniServerMeta: Boolean(window.__agPrismOmniServerMeta && window.__agPrismOmniServerMeta.baseUrl && window.__agPrismOmniServerMeta.token),
           hasOmni: Boolean(window.__agPrismOmni),
           omniMode,
-          hasSidebarBridge: Boolean(window.__agPrismSidebarBridge && typeof window.__agPrismSidebarBridge.call === 'function'),
-          hasSidebar: Boolean(window.__agPrismSidebar),
-          sidebarMode,
-          hasHostI18n: Boolean(window.__agPrismHostI18n),
-          hostI18nMode: String(window.__agPrismHostI18n?.getStatus?.()?.mode || ''),
+          hasInlineDiff: Boolean(window.__agPrismInlineDiff && !window.__agPrismInlineDiff.getDebugState?.()?.destroyed),
           hasMascot: Boolean(window.__agDualMascotRig || globalThis.__agDualMascotRig),
           mascotCodeHash: String((window.__agDualMascotRig || globalThis.__agDualMascotRig)?.__prismCodeHash || ''),
           hasHomeStudio: Boolean(window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel),
           homeStudioCodeHash: String((window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel)?.__prismCodeHash || ''),
           needsHomeStudioChannel: Boolean(
-            st?.cfg?.homeLayout === 'studio' &&
+            (st?.cfg?.homeLayout ?? st?.cfg?.homeMode ?? 'studio') === 'studio' &&
+              st?.cfg?.homeStudio !== 'off' &&
+              st?.cfg?.homeStudio !== false &&
               document.querySelector('.agy-home') &&
               !(window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel)
           ),
@@ -9982,22 +5140,9 @@ export class PrismDaemon {
             (document.querySelector('[role="dialog"]') || document.getElementById('ag-cs-settings-sec')) &&
               (!window.__agPrismSettingsPanel || !(window.__agCsLocales && window.__agCsLocales.__isFullLocales))
           ),
-          hasThought: Boolean(window.__agPrismThought),
-          hasThoughtSettingsUi: Boolean(window.__agPrismThoughtSettingsUi),
-          hasInlineDiff: Boolean(window.__agPrismInlineDiff && !window.__agPrismInlineDiff.getDebugState?.()?.destroyed),
-          hasWallpaper: Boolean(window.__agPrismWallpaper && !window.__agPrismWallpaper.getDebugState?.()?.destroyed),
-          hasWallpaperUi: Boolean(typeof window.__prismMountWallpaperUi === 'function'),
-          hasSuggester: Boolean(window.__agPrismSuggester && !window.__agPrismSuggester.getDebugState?.()?.destroyed),
-          hasSuggesterUi: Boolean(typeof window.__prismMountSuggesterUi === 'function'),
-          hasPeriodicPicker: Boolean(
-            window.__agPrismPeriodicPicker &&
-            window.__agPrismPeriodicPicker.getStatus?.()?.status !== 'destroyed' &&
-            window.__agPrismPeriodicPicker.getStatus?.()?.status !== 'off'
-          ),
-          periodicPickerCodeHash: String(window.__agPrismPeriodicPicker?.__prismCodeHash || ''),
           codeHash: (api && api.codeHash) || '',
           hasLegacyCss: Boolean(document.getElementById('ag-claude-style-css')),
-          needsDashboardSync: Boolean(api && telMode !== 'off' && !isHome && hasModelBtn && !hasPulseBar),
+          needsDashboardSync: Boolean(api && telMode !== 'off' && telMode !== false && !isHome && hasModelBtn && !hasPulseBar),
         };
       })()`,
         false,
@@ -10010,7 +5155,9 @@ export class PrismDaemon {
         const probedScope = normalizeUsageScopeKey(probe.scopeAttr);
         if (probedScope && probedScope !== 'local') entry.detectedScopeKey = probedScope;
       }
-      const omniEnabled = this._isOmniEnabled(cfg) && probe.omniMode !== 'off';
+
+      const omniBindingName = this.cdp?.OMNI_BINDING || OMNI_BINDING;
+      const omniEnabled = this._isOmniEnabled(cfg) && probe.omniMode !== 'off' && probe.omniMode !== false;
       const hasClientOnDisk = omniEnabled && this._hasOmniClientFile();
       const needsOmniHeal =
         omniEnabled &&
@@ -10019,70 +5166,14 @@ export class PrismDaemon {
           (hasClientOnDisk && !probe.hasOmni));
       const needsOmniCleanup =
         !omniEnabled && Boolean(probe.hasOmni || entry.omniScriptId || entry.lastOmniExpr);
-      const sidebarEnabled = this._isSidebarStudioEnabled(cfg);
-      const hasSafeSidebarOnDisk = sidebarEnabled && this._hasSafeV2SidebarClientFile();
-      const needsSidebarHeal =
-        sidebarEnabled && (!probe.hasSidebarBridge || (hasSafeSidebarOnDisk && !probe.hasSidebar));
-      const needsSidebarCleanup =
-        !sidebarEnabled && Boolean(probe.hasSidebar || entry.sidebarScriptId || entry.sidebarMounted || entry.sidebarBindingAdded);
-      const hostI18nEnabled = this._isHostI18nEnabled(cfg);
-      const expectedHostI18nMode = cfg?.hostLocalization === 'on' ? 'on' : cfg?.hostLocalization === 'off' ? 'off' : 'auto';
-      const hostI18nSig = hostI18nEnabled ? this._getHostI18nCfgSig(cfg) : '';
-      const hostI18nSkippedSameSig = Boolean(entry.hostI18nSkippedByLiveCfg && entry.lastHostI18nSig === hostI18nSig);
-      const uncheckedIsoCtxs = [];
-      const needsIsoHostI18nSync = Boolean(entry.isolatedHostI18nPaused);
-      const needsHostI18nHeal =
-        hostI18nEnabled &&
-        !hostI18nSkippedSameSig &&
-        (!probe.hasHostI18n || !entry.hostI18nScriptId || (probe.hostI18nMode && probe.hostI18nMode !== expectedHostI18nMode));
-      const needsHostI18nCleanup =
-        (!hostI18nEnabled && Boolean(probe.hasHostI18n || entry.hostI18nScriptId || entry.hostI18nMounted)) ||
-        (expectedHostI18nMode !== 'off' && Boolean(entry.isolatedHostI18nPaused) && !hostI18nEnabled);
-      const needsThoughtHeal =
-        thoughtEnabled &&
-        (!probe.hasThought || !probe.hasThoughtSettingsUi || !entry.thoughtScriptId || !entry.thoughtMounted);
-      const needsThoughtCleanup =
-        !thoughtEnabled &&
-        Boolean(probe.hasThought || probe.hasThoughtSettingsUi || entry.thoughtScriptId || entry.thoughtMounted);
+
       const needsInlineDiffHeal =
         inlineDiffAvailable &&
         !entry.inlineDiffSkipped &&
         (!probe.hasInlineDiff || !entry.inlineDiffScriptId || !entry.inlineDiffMounted);
       const needsInlineDiffCleanup =
         !inlineDiffAvailable && Boolean(probe.hasInlineDiff || entry.inlineDiffScriptId || entry.inlineDiffMounted);
-      const needsWallpaperHeal =
-        wallpaperAvailable &&
-        !entry.wallpaperSkipped &&
-        (!probe.hasWallpaper || !probe.hasWallpaperUi || !entry.wallpaperScriptId || !entry.wallpaperMounted);
-      const needsWallpaperCleanup =
-        !wallpaperAvailable && Boolean(probe.hasWallpaper || entry.wallpaperScriptId || entry.wallpaperMounted);
-      const needsSuggesterHeal =
-        suggesterAvailable &&
-        !entry.suggesterSkipped &&
-        (probe.hasSuggester === false || probe.hasSuggesterUi === false || !entry.suggesterScriptId || !entry.suggesterMounted);
-      const needsSuggesterCleanup =
-        !suggesterAvailable && Boolean(probe.hasSuggester || entry.suggesterScriptId || entry.suggesterMounted);
-      const periodicPickerEnabled = this._isPeriodicPickerEnabled(cfg);
-      const hasPeriodicPickerOnDisk = periodicPickerEnabled && this._hasPeriodicPickerFile();
-      if (hasPeriodicPickerOnDisk && !this.periodicPickerExpr && typeof this.cdp.buildPeriodicPickerExpression === 'function') {
-        this._buildPeriodicPickerExprForConfig(cfg);
-      }
-      const expectedPeriodicHash = hasPeriodicPickerOnDisk && this.periodicPickerExpr
-        ? this._getPeriodicPickerExprHash(this.periodicPickerExpr)
-        : '';
-      const expectedPeriodicSig = hasPeriodicPickerOnDisk && this.periodicPickerExpr
-        ? `${this._getPeriodicPickerCfgSig(cfg)}:${expectedPeriodicHash}`
-        : '';
-      const periodicPickerHashMismatch = Boolean(
-        expectedPeriodicHash && probe.periodicPickerCodeHash !== expectedPeriodicHash
-      );
-      const periodicPickerScriptStale = Boolean(
-        !entry.periodicPickerScriptId || (expectedPeriodicSig && entry.lastPeriodicPickerScriptSig !== expectedPeriodicSig)
-      );
-      const needsPeriodicPickerHeal =
-        hasPeriodicPickerOnDisk && (!probe.hasPeriodicPicker || periodicPickerHashMismatch || periodicPickerScriptStale);
-      const needsPeriodicPickerCleanup =
-        !periodicPickerEnabled && Boolean(probe.hasPeriodicPicker || entry.periodicPickerScriptId || entry.periodicPickerMounted);
+
       const mascotEnabled = this._isMascotEnabled(cfg);
       const hasMascotOnDisk = mascotEnabled && this._hasMascotFile();
       if (hasMascotOnDisk && !this.mascotExpr && typeof this.cdp.buildMascotChannelExpression === 'function') {
@@ -10090,10 +5181,13 @@ export class PrismDaemon {
       }
       const expectedMascotHash = hasMascotOnDisk && this.mascotExpr ? this._getMascotExprHash(this.mascotExpr) : '';
       const expectedMascotSig = hasMascotOnDisk && this.mascotExpr ? `${this._getMascotCfgSig(cfg)}:${expectedMascotHash}` : '';
-      const mascotHashMismatch = Boolean(expectedMascotHash && probe.mascotCodeHash !== expectedMascotHash);
+      const mascotHashMismatch = Boolean(
+        this._hasStructuredExprHash() && expectedMascotHash && probe.mascotCodeHash !== expectedMascotHash
+      );
       const mascotScriptStale = Boolean(!entry.mascotScriptId || (expectedMascotSig && entry.lastMascotScriptSig !== expectedMascotSig));
       const needsMascotHeal = hasMascotOnDisk && (!probe.hasMascot || mascotHashMismatch || mascotScriptStale);
       const needsMascotCleanup = !mascotEnabled && Boolean(probe.hasMascot || entry.mascotScriptId || entry.mascotMounted);
+
       const homeStudioEnabled = this._isHomeStudioEnabled(cfg);
       const hasHomeStudioOnDisk = homeStudioEnabled && this._hasHomeStudioFile();
       if (
@@ -10106,45 +5200,47 @@ export class PrismDaemon {
       }
       const expectedHomeStudioHash = hasHomeStudioOnDisk && this.homeStudioExpr ? this._getHomeStudioExprHash(this.homeStudioExpr) : '';
       const expectedHomeStudioSig = hasHomeStudioOnDisk && this.homeStudioExpr ? `${this._getHomeStudioCfgSig(cfg)}:${expectedHomeStudioHash}` : '';
-      const homeStudioHashMismatch = Boolean(expectedHomeStudioHash && probe.hasHomeStudio && probe.homeStudioCodeHash !== expectedHomeStudioHash);
-      const homeStudioScriptStale = Boolean(probe.hasHomeStudio && (!entry.homeStudioScriptId || (expectedHomeStudioSig && entry.lastHomeStudioScriptSig !== expectedHomeStudioSig)));
+      const homeStudioHashMismatch = Boolean(
+        this._hasStructuredExprHash() &&
+          expectedHomeStudioHash &&
+          probe.hasHomeStudio &&
+          probe.homeStudioCodeHash !== expectedHomeStudioHash
+      );
+      const homeStudioScriptStale = Boolean(
+        probe.hasHomeStudio && (!entry.homeStudioScriptId || (expectedHomeStudioSig && entry.lastHomeStudioScriptSig !== expectedHomeStudioSig))
+      );
       const needsHomeStudioHeal = hasHomeStudioOnDisk && Boolean(probe.needsHomeStudioChannel || homeStudioHashMismatch || homeStudioScriptStale);
       const needsHomeStudioCleanup = !homeStudioEnabled && Boolean(probe.hasHomeStudio || entry.homeStudioScriptId || entry.homeStudioMounted);
+
       let healed = false;
+      const mainCodeHashMismatch = Boolean(
+        this._hasStructuredExprHash() && this.codeHash && probe.codeHash && probe.codeHash !== this.codeHash
+      );
       if (
-        (entry.sidebarHostVerified === false && probe.isHostDom) ||
+        (entry.hostDomVerified === false && probe.isHostDom) ||
         !probe.hasPrism ||
-        !probe.hasRepoBridge ||
-        !probe.hasThoughtBridge ||
         !probe.hasUsageBridge ||
         probe.prismAttr !== this.cdp.PLUGIN_VERSION ||
         probe.hasLegacyCss ||
-        (this.codeHash && probe.codeHash && probe.codeHash !== this.codeHash)
+        mainCodeHashMismatch
       ) {
         healed = true;
         if (omniEnabled) {
           await this.ensureOmniServer().catch(() => null);
         }
-        if (sidebarEnabled) {
-          await this.ensureSidebarService().catch(() => null);
-        }
         await entry.session.send('Runtime.addBinding', { name: this.cdp.SETTING_BINDING }, 2600).catch(() => {});
+        await entry.session.send('Runtime.addBinding', { name: this.cdp.LEGACY_SETTING_BINDING }, 2600).catch(() => {});
         await entry.session.send('Runtime.addBinding', { name: METRICS_BINDING }, 2600).catch(() => {});
-        await entry.session.send('Runtime.addBinding', { name: REPO_BINDING }, 2600).catch(() => {});
-        if (thoughtEnabled) {
-          await entry.session.send('Runtime.addBinding', { name: THOUGHT_BINDING }, 2600).catch(() => {});
-        }
         await entry.session.send('Runtime.addBinding', { name: USAGE_BINDING }, 2600).catch(() => {});
-        await this._ensureInlineDiffBinding(entry, 2600, true);
+        if (inlineDiffAvailable) {
+          await this._ensureInlineDiffBinding(entry, 2600, true);
+        }
         if (omniEnabled) {
-          await entry.session.send('Runtime.addBinding', { name: OMNI_BINDING }, 2600).catch(() => {});
+          await entry.session.send('Runtime.addBinding', { name: omniBindingName }, 2600).catch(() => {});
         }
-        if (sidebarEnabled) {
-          await this._ensureSidebarBinding(entry, 2600, true);
-        }
-        const sidebarDocument = entry.sidebarDocument;
+        const expectedDocGen = entry.docGen;
         const healRes = await entry.session.evaluate(this.injectExpr, false, 4500);
-        this._markSidebarHostVerified(entry, sidebarDocument, healRes?.status === 'ok');
+        this._markHostDomVerified(entry, expectedDocGen, healRes?.status === 'ok');
         if (healRes && healRes.status === 'skipped-non-host') {
           if (entry.scriptId) {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.scriptId }).catch(() => {});
@@ -10154,55 +5250,15 @@ export class PrismDaemon {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId }).catch(() => {});
             entry.omniScriptId = null;
           }
-          if (entry.sidebarScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId }).catch(() => {});
-            entry.sidebarScriptId = null;
-          }
-          if (entry.hostI18nScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId }).catch(() => {});
-            entry.hostI18nScriptId = null;
-          }
-          if (entry.thoughtScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId }).catch(() => {});
-            entry.thoughtScriptId = null;
-          }
           if (entry.inlineDiffScriptId) {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId }).catch(() => {});
             entry.inlineDiffScriptId = null;
           }
-          if (entry.wallpaperScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId }).catch(() => {});
-            entry.wallpaperScriptId = null;
-          }
-          if (entry.suggesterScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId }).catch(() => {});
-            entry.suggesterScriptId = null;
-          }
-          await this._removeSidebarBinding(entry);
           await this._removeInlineDiffBinding(entry);
-          await this._removeWallpaperBinding(entry);
-          await this._removeSuggesterBinding(entry);
-          entry.sidebarMounted = false;
-          entry.hostI18nMounted = false;
-          entry.hostI18nSkippedByLiveCfg = false;
-          entry.lastHostI18nSig = '';
-          entry.lastHostI18nScriptSig = '';
-          entry.thoughtMounted = false;
-          entry.lastThoughtSig = '';
-          entry.lastThoughtScriptSig = '';
           entry.inlineDiffMounted = false;
           entry.inlineDiffSkipped = true;
           entry.lastInlineDiffHash = '';
           entry.lastInlineDiffScriptHash = '';
-          entry.wallpaperMounted = false;
-          entry.wallpaperSkipped = true;
-          entry.lastWallpaperHash = '';
-          entry.lastWallpaperScriptHash = '';
-          entry.suggesterMounted = false;
-          entry.suggesterSkipped = true;
-          entry.lastSuggesterHash = '';
-          entry.lastSuggesterScriptHash = '';
-          await this._resetPeriodicPickerEntryState(entry);
           await this._resetMascotEntryState(entry);
           await this._resetHomeStudioEntryState(entry);
           this._markTargetIgnored({ id: entry.pageId, webSocketDebuggerUrl: entry.wsUrl }, probe.href || entry.url);
@@ -10211,6 +5267,7 @@ export class PrismDaemon {
           this.log(`[↷] Detached & ignored deferred non-host target: ${this._formatSafeTargetLogLabel(entry)}`);
           return { alive: false, ready: true, isHostDom: false };
         }
+
         if (omniEnabled) {
           if (!this.omniExpr && this.omniServer && typeof this.cdp.buildOmniClientExpression === 'function') {
             const chOpts = this._getChannelCacheOpts(true);
@@ -10239,140 +5296,7 @@ export class PrismDaemon {
           entry.lastOmniExpr = '';
           await entry.session.evaluate(this._buildOmniCleanupExpression(), false, 3500).catch(() => {});
         }
-        if (sidebarEnabled) {
-          if (!this.sidebarExpr && typeof this.cdp.buildSidebarStudioExpression === 'function') {
-            this.sidebarExpr = this._buildSidebarExprForCurrentClient();
-          }
-          if (this.sidebarExpr) {
-            await entry.session.evaluate(this.sidebarExpr, false, 3500).catch(() => {});
-            entry.sidebarMounted = true;
-          }
-        } else if (needsSidebarCleanup) {
-          if (entry.sidebarScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId }).catch(() => {});
-            entry.sidebarScriptId = null;
-          }
-          await this._removeSidebarBinding(entry);
-          await entry.session.evaluate(this._buildSidebarCleanupExpression(true), false, 3500).catch(() => {});
-          entry.sidebarMounted = false;
-        }
-        if (hostI18nEnabled && !hostI18nSkippedSameSig) {
-          let isoHealRes = null;
-          if (expectedHostI18nMode === 'off') {
-            isoHealRes = await this._syncIsolatedHostI18n(entry, true, { skipNoExt: true });
-          }
-          let evaluatedHostI18nHeal = false;
-          if (!probe.hasHostI18n || !entry.hostI18nScriptId || (probe.hostI18nMode && probe.hostI18nMode !== expectedHostI18nMode)) {
-            if (!this.hostI18nExpr && typeof this.cdp.buildHostI18nExpression === 'function') {
-              const chOpts = this._getChannelCacheOpts(true);
-              this.hostI18nExpr = chOpts
-                ? this.cdp.buildHostI18nExpression(cfg, null, chOpts)
-                : this.cdp.buildHostI18nExpression(cfg);
-              if (chOpts && this.running) this._scheduleBundleCacheFlush();
-            }
-            if (this.hostI18nExpr) {
-              const hiSig = this._getHostI18nCfgSig(cfg);
-              if (!entry.hostI18nScriptId) {
-                const hiAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: this.hostI18nExpr })
-                  .catch(() => null);
-                if (hiAdd && hiAdd.identifier) {
-                  entry.hostI18nScriptId = hiAdd.identifier;
-                  entry.lastHostI18nScriptSig = hiSig;
-                }
-              }
-              if (!probe.hasHostI18n || (probe.hostI18nMode && probe.hostI18nMode !== expectedHostI18nMode)) {
-                const evalRes = await entry.session.evaluate(this.hostI18nExpr, false, 4500).catch(() => null);
-                if (evalRes?.skippedByLiveCfg) {
-                  entry.hostI18nMounted = false;
-                  entry.hostI18nSkippedByLiveCfg = true;
-                  entry.lastHostI18nSig = hiSig;
-                } else if (evalRes && evalRes.ok) {
-                  entry.hostI18nMounted = true;
-                  entry.hostI18nSkippedByLiveCfg = false;
-                  entry.lastHostI18nSig = hiSig;
-                  evaluatedHostI18nHeal = !evalRes.reused;
-                }
-              }
-            }
-          }
-          if (expectedHostI18nMode === 'off' && isoHealRes && isoHealRes.newlyPaused && !evaluatedHostI18nHeal) {
-            await this._forceMainWorldHostI18nOffRescan(entry);
-          } else if (expectedHostI18nMode !== 'off' && entry.isolatedHostI18nPaused) {
-            await this._syncIsolatedHostI18n(entry, false);
-          }
-        } else if (needsHostI18nCleanup) {
-          if (entry.hostI18nScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId }).catch(() => {});
-            entry.hostI18nScriptId = null;
-          }
-          await entry.session.evaluate(this._getHostI18nCleanupExpression(), false, 3500).catch(() => {});
-          entry.hostI18nMounted = false;
-          entry.hostI18nSkippedByLiveCfg = false;
-          entry.lastHostI18nSig = '';
-          entry.lastHostI18nScriptSig = '';
-          if (entry.isolatedHostI18nPaused) {
-            await this._syncIsolatedHostI18n(entry, false);
-          }
-        } else if (expectedHostI18nMode !== 'off' && entry.isolatedHostI18nPaused) {
-          await this._syncIsolatedHostI18n(entry, false);
-        }
-        if ((periodicPickerEnabled && needsPeriodicPickerHeal) || (!periodicPickerEnabled && needsPeriodicPickerCleanup)) {
-          await this._syncPeriodicPickerOnEntry(entry, cfg, {
-            enabled: periodicPickerEnabled,
-            probe,
-            runCleanup: needsPeriodicPickerCleanup,
-          });
-        }
-        if ((mascotEnabled && needsMascotHeal) || (!mascotEnabled && needsMascotCleanup)) {
-          await this._syncMascotOnEntry(entry, cfg, {
-            enabled: mascotEnabled,
-            probe,
-            runCleanup: needsMascotCleanup,
-          });
-        }
-        if ((homeStudioEnabled && (needsHomeStudioHeal || probe.needsHomeStudioChannel)) || (!homeStudioEnabled && needsHomeStudioCleanup)) {
-          await this._syncHomeStudioOnEntry(entry, cfg, {
-            enabled: homeStudioEnabled && hasHomeStudioOnDisk,
-            probe,
-            forceEval: Boolean(probe.needsHomeStudioChannel),
-            runCleanup: needsHomeStudioCleanup,
-          });
-        }
-        if (thoughtEnabled) {
-          if (!this.thoughtExpr && typeof this.cdp.buildThoughtExpression === 'function') {
-            this._buildThoughtExprForConfig(cfg);
-          }
-          if (this.thoughtExpr) {
-            const thoughtSig = this._getThoughtCfgSig(cfg);
-            if (!entry.thoughtScriptId) {
-              const thoughtAdd = await entry.session
-                .send('Page.addScriptToEvaluateOnNewDocument', { source: this.thoughtExpr })
-                .catch(() => null);
-              if (thoughtAdd && thoughtAdd.identifier) {
-                entry.thoughtScriptId = thoughtAdd.identifier;
-                entry.lastThoughtScriptSig = thoughtSig;
-              }
-            }
-            const evalRes = await entry.session.evaluate(this.thoughtExpr, false, 4500).catch(() => null);
-            if (evalRes && evalRes.ok) {
-              entry.thoughtMounted = true;
-              entry.lastThoughtSig = thoughtSig;
-            } else {
-              entry.thoughtMounted = false;
-              entry.lastThoughtSig = '';
-            }
-          }
-        } else if (needsThoughtCleanup) {
-          if (entry.thoughtScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId }).catch(() => {});
-            entry.thoughtScriptId = null;
-          }
-          await entry.session.evaluate(this._getThoughtCleanupExpression(), false, 3500).catch(() => {});
-          entry.thoughtMounted = false;
-          entry.lastThoughtSig = '';
-          entry.lastThoughtScriptSig = '';
-        }
+
         if (inlineDiffAvailable) {
           if (!this.inlineDiffExpr && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
             this._buildInlineDiffExprForConfig(cfg);
@@ -10396,80 +5320,38 @@ export class PrismDaemon {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId }).catch(() => {});
             entry.inlineDiffScriptId = null;
           }
+          await this._removeInlineDiffBinding(entry);
           await entry.session.evaluate(this._getInlineDiffCleanupExpression(), false, 3500).catch(() => {});
           entry.inlineDiffMounted = false;
           entry.inlineDiffSkipped = false;
           entry.lastInlineDiffHash = '';
           entry.lastInlineDiffScriptHash = '';
         }
-        if (wallpaperAvailable) {
-          await this._ensureWallpaperBinding(entry, 2600, true);
-          if (!this.wallpaperExpr && typeof this.cdp.buildWallpaperExpression === 'function') {
-            this._buildWallpaperExprForConfig(cfg);
-          }
-          if (this.wallpaperExpr) {
-            const wallpaperHash = this._getWallpaperExprHash(this.wallpaperExpr);
-            if (!entry.wallpaperScriptId) {
-              const wallpaperAdd = await entry.session
-                .send('Page.addScriptToEvaluateOnNewDocument', { source: this.wallpaperExpr })
-                .catch(() => null);
-              if (wallpaperAdd && wallpaperAdd.identifier) {
-                entry.wallpaperScriptId = wallpaperAdd.identifier;
-                entry.lastWallpaperScriptHash = wallpaperHash;
-              }
-            }
-            const evalRes = await entry.session.evaluate(this.wallpaperExpr, false, 4500).catch(() => null);
-            await this._recordWallpaperEvalOutcome(entry, evalRes, wallpaperHash);
-          }
-        } else if (needsWallpaperCleanup) {
-          if (entry.wallpaperScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId }).catch(() => {});
-            entry.wallpaperScriptId = null;
-          }
-          await this._removeWallpaperBinding(entry);
-          await entry.session.evaluate(this._getWallpaperCleanupExpression(), false, 3500).catch(() => {});
-          entry.wallpaperMounted = false;
-          entry.wallpaperSkipped = false;
-          entry.lastWallpaperHash = '';
-          entry.lastWallpaperScriptHash = '';
+
+        if ((mascotEnabled && needsMascotHeal) || (!mascotEnabled && needsMascotCleanup)) {
+          await this._syncMascotOnEntry(entry, cfg, {
+            enabled: mascotEnabled,
+            probe,
+            runCleanup: needsMascotCleanup,
+          });
         }
-        if (suggesterAvailable) {
-          await this._ensureSuggesterBinding(entry, 2600, true);
-          if (!this.suggesterExpr && typeof this.cdp.buildSuggesterExpression === 'function') {
-            this._buildSuggesterExprForConfig(cfg);
-          }
-          if (this.suggesterExpr) {
-            const suggesterHash = this._getSuggesterExprHash(this.suggesterExpr);
-            if (!entry.suggesterScriptId) {
-              const suggesterAdd = await entry.session
-                .send('Page.addScriptToEvaluateOnNewDocument', { source: this.suggesterExpr })
-                .catch(() => null);
-              if (suggesterAdd && suggesterAdd.identifier) {
-                entry.suggesterScriptId = suggesterAdd.identifier;
-                entry.lastSuggesterScriptHash = suggesterHash;
-              }
-            }
-            const evalRes = await entry.session.evaluate(this.suggesterExpr, false, 4500).catch(() => null);
-            await this._recordSuggesterEvalOutcome(entry, evalRes, suggesterHash);
-          }
-        } else if (needsSuggesterCleanup) {
-          if (entry.suggesterScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId }).catch(() => {});
-            entry.suggesterScriptId = null;
-          }
-          await this._removeSuggesterBinding(entry);
-          await entry.session.evaluate(this._getSuggesterCleanupExpression(), false, 3500).catch(() => {});
-          entry.suggesterMounted = false;
-          entry.suggesterSkipped = false;
-          entry.lastSuggesterHash = '';
-          entry.lastSuggesterScriptHash = '';
+        if ((homeStudioEnabled && (needsHomeStudioHeal || probe.needsHomeStudioChannel)) || (!homeStudioEnabled && needsHomeStudioCleanup)) {
+          await this._syncHomeStudioOnEntry(entry, cfg, {
+            enabled: homeStudioEnabled && hasHomeStudioOnDisk,
+            probe,
+            forceEval: Boolean(probe.needsHomeStudioChannel),
+            runCleanup: needsHomeStudioCleanup,
+          });
+        }
+        if (probe.needsSettingsChannel) {
+          await this._deliverSettingsChannelToEntry(entry);
         }
         this.log(`[↻] Hot-healed window to Obsidian Prism v${this.cdp.PLUGIN_VERSION}: ${this._formatSafeTargetLogLabel(entry)}`);
       } else {
         if (needsOmniHeal) {
           healed = true;
           await this.ensureOmniServer().catch(() => null);
-          await entry.session.send('Runtime.addBinding', { name: OMNI_BINDING }, 2600).catch(() => {});
+          await entry.session.send('Runtime.addBinding', { name: omniBindingName }, 2600).catch(() => {});
           if (!this.omniExpr && this.omniServer && typeof this.cdp.buildOmniClientExpression === 'function') {
             const chOpts = this._getChannelCacheOpts(true);
             this.omniExpr = chOpts
@@ -10498,153 +5380,7 @@ export class PrismDaemon {
           entry.lastOmniExpr = '';
           await entry.session.evaluate(this._buildOmniCleanupExpression(), false, 3500).catch(() => {});
         }
-        if (needsSidebarHeal) {
-          healed = true;
-          await this.ensureSidebarService().catch(() => null);
-          await this._ensureSidebarBinding(entry, 2600, true);
-          if (!this.sidebarExpr && typeof this.cdp.buildSidebarStudioExpression === 'function') {
-            this.sidebarExpr = this._buildSidebarExprForCurrentClient();
-          }
-          if (this.sidebarExpr) {
-            await entry.session.evaluate(this.sidebarExpr, false, 3500).catch(() => {});
-            entry.sidebarMounted = true;
-          }
-        } else if (needsSidebarCleanup) {
-          healed = true;
-          if (entry.sidebarScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId }).catch(() => {});
-            entry.sidebarScriptId = null;
-          }
-          await this._removeSidebarBinding(entry);
-          await entry.session.evaluate(this._buildSidebarCleanupExpression(true), false, 3500).catch(() => {});
-          entry.sidebarMounted = false;
-        }
-        if (needsHostI18nHeal || needsIsoHostI18nSync) {
-          healed = true;
-          let isoHealRes2 = null;
-          if (expectedHostI18nMode === 'off') {
-            isoHealRes2 = await this._syncIsolatedHostI18n(entry, true, { skipNoExt: true });
-          }
-          let evaluatedHostI18nHeal2 = false;
-          if (hostI18nEnabled && !hostI18nSkippedSameSig && (!probe.hasHostI18n || !entry.hostI18nScriptId || (probe.hostI18nMode && probe.hostI18nMode !== expectedHostI18nMode))) {
-            if (!this.hostI18nExpr && typeof this.cdp.buildHostI18nExpression === 'function') {
-              const chOpts = this._getChannelCacheOpts(true);
-              this.hostI18nExpr = chOpts
-                ? this.cdp.buildHostI18nExpression(cfg, null, chOpts)
-                : this.cdp.buildHostI18nExpression(cfg);
-              if (chOpts && this.running) this._scheduleBundleCacheFlush();
-            }
-            if (this.hostI18nExpr) {
-              const hiSig = this._getHostI18nCfgSig(cfg);
-              if (!entry.hostI18nScriptId) {
-                const hiAdd = await entry.session
-                  .send('Page.addScriptToEvaluateOnNewDocument', { source: this.hostI18nExpr })
-                  .catch(() => null);
-                if (hiAdd && hiAdd.identifier) {
-                  entry.hostI18nScriptId = hiAdd.identifier;
-                  entry.lastHostI18nScriptSig = hiSig;
-                }
-              }
-              if (!probe.hasHostI18n || (probe.hostI18nMode && probe.hostI18nMode !== expectedHostI18nMode)) {
-                const evalRes = await entry.session.evaluate(this.hostI18nExpr, false, 4500).catch(() => null);
-                if (evalRes?.skippedByLiveCfg) {
-                  entry.hostI18nMounted = false;
-                  entry.hostI18nSkippedByLiveCfg = true;
-                  entry.lastHostI18nSig = hiSig;
-                } else if (evalRes && evalRes.ok) {
-                  entry.hostI18nMounted = true;
-                  entry.hostI18nSkippedByLiveCfg = false;
-                  entry.lastHostI18nSig = hiSig;
-                  evaluatedHostI18nHeal2 = !evalRes.reused;
-                }
-              }
-            }
-          }
-          if (expectedHostI18nMode === 'off' && isoHealRes2 && isoHealRes2.newlyPaused && !evaluatedHostI18nHeal2) {
-            await this._forceMainWorldHostI18nOffRescan(entry);
-          } else if (expectedHostI18nMode !== 'off' && entry.isolatedHostI18nPaused) {
-            await this._syncIsolatedHostI18n(entry, false);
-          }
-        } else if (needsHostI18nCleanup) {
-          healed = true;
-          if (entry.hostI18nScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId }).catch(() => {});
-            entry.hostI18nScriptId = null;
-          }
-          await entry.session.evaluate(this._getHostI18nCleanupExpression(), false, 3500).catch(() => {});
-          entry.hostI18nMounted = false;
-          entry.hostI18nSkippedByLiveCfg = false;
-          entry.lastHostI18nSig = '';
-          entry.lastHostI18nScriptSig = '';
-          if (entry.isolatedHostI18nPaused) {
-            await this._syncIsolatedHostI18n(entry, false);
-          }
-        }
-        if (needsPeriodicPickerHeal || needsPeriodicPickerCleanup) {
-          healed = true;
-          await this._syncPeriodicPickerOnEntry(entry, cfg, {
-            enabled: needsPeriodicPickerHeal,
-            probe,
-            runCleanup: needsPeriodicPickerCleanup,
-          });
-        }
-        if (needsMascotHeal || needsMascotCleanup) {
-          healed = true;
-          await this._syncMascotOnEntry(entry, cfg, {
-            enabled: needsMascotHeal,
-            probe,
-            runCleanup: needsMascotCleanup,
-          });
-        }
-        if (needsHomeStudioHeal || probe.needsHomeStudioChannel || needsHomeStudioCleanup) {
-          healed = true;
-          await this._syncHomeStudioOnEntry(entry, cfg, {
-            enabled: homeStudioEnabled && hasHomeStudioOnDisk,
-            probe,
-            forceEval: Boolean(probe.needsHomeStudioChannel),
-            runCleanup: needsHomeStudioCleanup,
-          });
-        }
-        if (probe.needsSettingsChannel) {
-          healed = true;
-          await this._deliverSettingsChannelToEntry(entry);
-        }
-        if (needsThoughtHeal) {
-          healed = true;
-          await entry.session.send('Runtime.addBinding', { name: THOUGHT_BINDING }, 2600).catch(() => {});
-          if (!this.thoughtExpr && typeof this.cdp.buildThoughtExpression === 'function') {
-            this._buildThoughtExprForConfig(cfg);
-          }
-          if (this.thoughtExpr) {
-            const thoughtSig = this._getThoughtCfgSig(cfg);
-            if (!entry.thoughtScriptId) {
-              const thoughtAdd = await entry.session
-                .send('Page.addScriptToEvaluateOnNewDocument', { source: this.thoughtExpr })
-                .catch(() => null);
-              if (thoughtAdd && thoughtAdd.identifier) {
-                entry.thoughtScriptId = thoughtAdd.identifier;
-                entry.lastThoughtScriptSig = thoughtSig;
-              }
-            }
-            if (!probe.hasThought || !probe.hasThoughtSettingsUi || !entry.thoughtMounted) {
-              const evalRes = await entry.session.evaluate(this.thoughtExpr, false, 4500).catch(() => null);
-              if (evalRes && evalRes.ok) {
-                entry.thoughtMounted = true;
-                entry.lastThoughtSig = thoughtSig;
-              }
-            }
-          }
-        } else if (needsThoughtCleanup) {
-          healed = true;
-          if (entry.thoughtScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId }).catch(() => {});
-            entry.thoughtScriptId = null;
-          }
-          await entry.session.evaluate(this._getThoughtCleanupExpression(), false, 3500).catch(() => {});
-          entry.thoughtMounted = false;
-          entry.lastThoughtSig = '';
-          entry.lastThoughtScriptSig = '';
-        }
+
         if (needsInlineDiffHeal) {
           healed = true;
           await this._ensureInlineDiffBinding(entry, 2600, true);
@@ -10673,81 +5409,34 @@ export class PrismDaemon {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId }).catch(() => {});
             entry.inlineDiffScriptId = null;
           }
+          await this._removeInlineDiffBinding(entry);
           await entry.session.evaluate(this._getInlineDiffCleanupExpression(), false, 3500).catch(() => {});
           entry.inlineDiffMounted = false;
           entry.inlineDiffSkipped = false;
           entry.lastInlineDiffHash = '';
           entry.lastInlineDiffScriptHash = '';
         }
-        if (needsWallpaperHeal) {
+
+        if (needsMascotHeal || needsMascotCleanup) {
           healed = true;
-          await this._ensureWallpaperBinding(entry, 2600, true);
-          if (!this.wallpaperExpr && typeof this.cdp.buildWallpaperExpression === 'function') {
-            this._buildWallpaperExprForConfig(cfg);
-          }
-          if (this.wallpaperExpr) {
-            const wallpaperHash = this._getWallpaperExprHash(this.wallpaperExpr);
-            if (!entry.wallpaperScriptId) {
-              const wallpaperAdd = await entry.session
-                .send('Page.addScriptToEvaluateOnNewDocument', { source: this.wallpaperExpr })
-                .catch(() => null);
-              if (wallpaperAdd && wallpaperAdd.identifier) {
-                entry.wallpaperScriptId = wallpaperAdd.identifier;
-                entry.lastWallpaperScriptHash = wallpaperHash;
-              }
-            }
-            if (!probe.hasWallpaper || !probe.hasWallpaperUi || !entry.wallpaperMounted) {
-              const evalRes = await entry.session.evaluate(this.wallpaperExpr, false, 4500).catch(() => null);
-              await this._recordWallpaperEvalOutcome(entry, evalRes, wallpaperHash);
-            }
-          }
-        } else if (needsWallpaperCleanup) {
-          healed = true;
-          if (entry.wallpaperScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId }).catch(() => {});
-            entry.wallpaperScriptId = null;
-          }
-          await this._removeWallpaperBinding(entry);
-          await entry.session.evaluate(this._getWallpaperCleanupExpression(), false, 3500).catch(() => {});
-          entry.wallpaperMounted = false;
-          entry.wallpaperSkipped = false;
-          entry.lastWallpaperHash = '';
-          entry.lastWallpaperScriptHash = '';
+          await this._syncMascotOnEntry(entry, cfg, {
+            enabled: needsMascotHeal,
+            probe,
+            runCleanup: needsMascotCleanup,
+          });
         }
-        if (needsSuggesterHeal) {
+        if (needsHomeStudioHeal || probe.needsHomeStudioChannel || needsHomeStudioCleanup) {
           healed = true;
-          await this._ensureSuggesterBinding(entry, 2600, true);
-          if (!this.suggesterExpr && typeof this.cdp.buildSuggesterExpression === 'function') {
-            this._buildSuggesterExprForConfig(cfg);
-          }
-          if (this.suggesterExpr) {
-            const suggesterHash = this._getSuggesterExprHash(this.suggesterExpr);
-            if (!entry.suggesterScriptId) {
-              const suggesterAdd = await entry.session
-                .send('Page.addScriptToEvaluateOnNewDocument', { source: this.suggesterExpr })
-                .catch(() => null);
-              if (suggesterAdd && suggesterAdd.identifier) {
-                entry.suggesterScriptId = suggesterAdd.identifier;
-                entry.lastSuggesterScriptHash = suggesterHash;
-              }
-            }
-            if (probe.hasSuggester === false || probe.hasSuggesterUi === false || !entry.suggesterMounted) {
-              const evalRes = await entry.session.evaluate(this.suggesterExpr, false, 4500).catch(() => null);
-              await this._recordSuggesterEvalOutcome(entry, evalRes, suggesterHash);
-            }
-          }
-        } else if (needsSuggesterCleanup) {
+          await this._syncHomeStudioOnEntry(entry, cfg, {
+            enabled: homeStudioEnabled && hasHomeStudioOnDisk,
+            probe,
+            forceEval: Boolean(probe.needsHomeStudioChannel),
+            runCleanup: needsHomeStudioCleanup,
+          });
+        }
+        if (probe.needsSettingsChannel) {
           healed = true;
-          if (entry.suggesterScriptId) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId }).catch(() => {});
-            entry.suggesterScriptId = null;
-          }
-          await this._removeSuggesterBinding(entry);
-          await entry.session.evaluate(this._getSuggesterCleanupExpression(), false, 3500).catch(() => {});
-          entry.suggesterMounted = false;
-          entry.suggesterSkipped = false;
-          entry.lastSuggesterHash = '';
-          entry.lastSuggesterScriptHash = '';
+          await this._deliverSettingsChannelToEntry(entry);
         }
         if (probe.needsDashboardSync) {
           healed = true;
@@ -10784,11 +5473,6 @@ export class PrismDaemon {
       clearTimeout(this._discoverTimer);
       this._discoverTimer = null;
     }
-    for (const tid of [...this.swarmSessions.keys()]) {
-      this._cleanupSwarmSessionLocal(tid);
-    }
-    this.swarmSessions.clear();
-    this._swarmAttaching.clear();
     if (this.browserSession) {
       const bs = this.browserSession;
       this.browserSession = null;
@@ -10836,24 +5520,12 @@ export class PrismDaemon {
           this.browserPort = null;
           this._browserDiscoverySubscribed = false;
           this._lastListPagesAt = 0;
-          for (const tid of [...this.swarmSessions.keys()]) {
-            this._cleanupSwarmSessionLocal(tid);
-          }
-          this.swarmSessions.clear();
-          this._swarmAttaching.clear();
         }
       };
       const onTargetEvent = (params) => {
         const info = params?.targetInfo;
-        if (!info) return;
+        if (!info || info.type !== 'page') return;
         const tid = info.targetId || info.id || '';
-        // Issue #18 层 B：Swarm 独立侧栏 OOPIF (plugin://swarm--swarm_board-*) 走独立按需状态机
-        if (this._isSwarmTargetInfo(info) || (tid && this.swarmSessions.has(tid))) {
-          void this._handleSwarmTargetEvent(info).catch(() => {});
-          return;
-        }
-        if (info.type !== 'page') return;
-        // If this page is already attached and healthy, only mark it dirty on URL shift rather than waking all pages
         for (const existing of this.sessions.values()) {
           if (tid && existing.pageId === tid) {
             if (typeof info.title === 'string' && info.title && info.title !== existing.title) {
@@ -10883,21 +5555,12 @@ export class PrismDaemon {
       bSession.on('Target.targetInfoChanged', onTargetEvent);
       bSession.on('Target.targetDestroyed', (params) => {
         const tid = String(params?.targetId || '').trim();
-        if (tid) this._cleanupSwarmSessionLocal(tid);
-      });
-      bSession.on('Target.detachedFromTarget', (params) => {
-        const tid = String(params?.targetId || '').trim();
-        if (tid && this.swarmSessions.has(tid)) {
-          this._cleanupSwarmSessionLocal(tid);
-          return;
-        }
-        const sid = String(params?.sessionId || '').trim();
-        if (sid) {
-          for (const [k, ent] of this.swarmSessions.entries()) {
-            if (ent && ent.sessionId === sid) {
-              this._cleanupSwarmSessionLocal(k);
-              break;
-            }
+        if (!tid) return;
+        for (const existing of this.sessions.values()) {
+          if (existing && existing.pageId === tid) {
+            this._forceListPagesNextTick = true;
+            this.scheduleImmediateTick(45);
+            break;
           }
         }
       });
@@ -10907,14 +5570,11 @@ export class PrismDaemon {
         .catch(() => false);
       if (this.browserSession === bSession && !bSession.closed && subOk) {
         this._browserDiscoverySubscribed = true;
-        // 立即补扫已打开的 Swarm OOPIF，避免 tick() 早退导致已有面板漏接管
-        void this._scanExistingSwarmTargets(bSession).catch(() => {});
       }
     } catch {}
   }
 
   async detachAll(cleanPageDom = false) {
-    await this._detachAllSwarmSessions(cleanPageDom).catch(() => {});
     this.closeBrowserDiscovery();
     const entries = [...this.sessions.values()];
     await Promise.allSettled(
@@ -10926,58 +5586,18 @@ export class PrismDaemon {
           if (entry.omniScriptId && !entry.session.closed) {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId }).catch(() => {});
           }
-          if (entry.sidebarScriptId && !entry.session.closed) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId }).catch(() => {});
-          }
-          if (entry.hostI18nScriptId && !entry.session.closed) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId }).catch(() => {});
-          }
-          if (entry.thoughtScriptId && !entry.session.closed) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId }).catch(() => {});
-          }
-          entry.thoughtScriptId = null;
-          entry.thoughtMounted = false;
-          entry.lastThoughtSig = '';
-          entry.lastThoughtScriptSig = '';
           if (entry.inlineDiffScriptId && !entry.session.closed) {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId }).catch(() => {});
           }
+          await this._removeInlineDiffBinding(entry);
           entry.inlineDiffScriptId = null;
           entry.inlineDiffMounted = false;
           entry.lastInlineDiffHash = '';
           entry.lastInlineDiffScriptHash = '';
-          if (entry.wallpaperScriptId && !entry.session.closed) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId }).catch(() => {});
-          }
-          await this._removeWallpaperBinding(entry);
-          entry.wallpaperBindingAdded = false;
-          entry.wallpaperScriptId = null;
-          entry.wallpaperMounted = false;
-          entry.lastWallpaperHash = '';
-          entry.lastWallpaperScriptHash = '';
-          if (entry.suggesterScriptId && !entry.session.closed) {
-            await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId }).catch(() => {});
-          }
-          await this._removeSuggesterBinding(entry);
-          entry.suggesterBindingAdded = false;
-          entry.suggesterScriptId = null;
-          entry.suggesterMounted = false;
-          entry.lastSuggesterHash = '';
-          entry.lastSuggesterScriptHash = '';
-          await this._resetPeriodicPickerEntryState(entry);
           await this._resetMascotEntryState(entry);
           await this._resetHomeStudioEntryState(entry);
-          await this._cleanupSwarmSubFrames(entry, cleanPageDom).catch(() => {});
-          entry.swarmSubFrames?.clear?.();
           if (cleanPageDom && !entry.session.closed) {
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
-          }
-          if (entry._isoPauseTimers) {
-            for (const tid of entry._isoPauseTimers) clearTimeout(tid);
-            entry._isoPauseTimers.clear();
-          }
-          if (entry.isolatedHostI18nPaused && !entry.session.closed) {
-            await this._syncIsolatedHostI18n(entry, false).catch(() => {});
           }
         } catch {}
         entry.session.close();
@@ -10986,6 +5606,7 @@ export class PrismDaemon {
     this.sessions.clear();
   }
 
+  // ── Shortcut Sync, Relaunch Guard & Main Tick Loop ─────────────────────────
   _isRelaunchGuardAllowed() {
     if (this._relaunchHooks) return true;
     if (isAutomatedTestRuntime()) return false;
@@ -11037,7 +5658,6 @@ export class PrismDaemon {
         const skippedLen = Array.isArray(res.skipped) ? res.skipped.length : 0;
         const alreadyLen = Array.isArray(res.alreadySet) ? res.alreadySet.length : 0;
         const matched = Number(res.matched || 0);
-        // 全部快捷方式已确认 alreadySet 且无跳过/新修补时，开启智能退避（30~60 分钟）
         this._shortcutAllClean =
           patchedLen === 0 && skippedLen === 0 && (alreadyLen > 0 || matched === 0);
       } else {
@@ -11164,7 +5784,6 @@ export class PrismDaemon {
         this.log(`[relaunch-guard] User declined immediate relaunch for pid=${host.pid}; shortcuts ready for next launch`);
         return;
       }
-      // 二次复核：若用户在等待点击期间已自行重开带参实例，则直接挂载不再重复重启
       const portNow = discoverActivePort(this.overridePort, this.portFile);
       if (portNow) {
         this._noPortSinceMs = 0;
@@ -11202,14 +5821,14 @@ export class PrismDaemon {
     this._pendingTick = false;
     try {
       if (!this.isCurrentOwner()) {
-        await this.stop(false, { skipAutoArchive: true });
+        await this.stop(false);
         return { attached: 0, superseded: true };
       }
 
       if (!this.enabledCheck()) {
         this._noPortSinceMs = 0;
         this._hasActiveCdpPort = false;
-        if (this.sessions.size > 0 || this.swarmSessions.size > 0 || this.browserSession) {
+        if (this.sessions.size > 0 || this.browserSession) {
           await this.detachAll(true);
         }
         return { attached: 0, disabled: true };
@@ -11222,9 +5841,6 @@ export class PrismDaemon {
         if (this.sessions.size === 0 && this._prevAttachedCount > 0) {
           this._disconnectedAllSessions = true;
           this._prevAttachedCount = 0;
-        }
-        if (this.sessions.size === 0 && this._sawLiveHost && this._getAutoArchiveOnExitSetting() && !this._autoArchiveInFlight && !this._autoArchiveExitRan) {
-          void this._maybeRunAutoArchiveOnExit().catch(() => {});
         }
         await this._handleMissingCdpPort();
         return { attached: 0, port: null };
@@ -11256,12 +5872,7 @@ export class PrismDaemon {
 
         if (liveEntries.length > 0) {
           await Promise.allSettled(liveEntries.map((entry) => this.verifyAndHealEntry(entry)));
-          if (this.sessions.size > 0) {
-            this._sawLiveHost = true;
-            if (!(this._archiveScheduledAt > 0 && Date.now() - this._archiveScheduledAt < 60000)) {
-              this._autoArchiveExitRan = false;
-            }
-          } else if (this._prevAttachedCount > 0) {
+          if (this.sessions.size === 0 && this._prevAttachedCount > 0) {
             this._disconnectedAllSessions = true;
           }
           this._prevAttachedCount = this.sessions.size;
@@ -11297,9 +5908,6 @@ export class PrismDaemon {
             this._disconnectedAllSessions = true;
             this._prevAttachedCount = 0;
           }
-          if (this._sawLiveHost && this._getAutoArchiveOnExitSetting() && !this._autoArchiveInFlight && !this._autoArchiveExitRan) {
-            void this._maybeRunAutoArchiveOnExit().catch(() => {});
-          }
           await this._handleMissingCdpPort();
         }
         return { attached: this.sessions.size, port, unreachable: true };
@@ -11323,7 +5931,6 @@ export class PrismDaemon {
         this._maybeSyncShortcuts(false, { hasActivePort: true });
       }
 
-      // Subscribe to Browser-level Target.setDiscoverTargets when persistent daemon is running
       if (this.timer) {
         void this.ensureBrowserDiscovery(port);
       }
@@ -11337,8 +5944,6 @@ export class PrismDaemon {
           continue;
         }
         if (!activeUrls.has(wsUrl)) {
-          // Guard live workbench sessions against transient SPA title shifts (e.g. Swarm "Full View" -> "Untitled Conversation"):
-          // verify actual in-page DOM before ever issuing REMOVE_EXPRESSION!
           const check = await this.verifyAndHealEntry(entry, true);
           if (check && check.alive && (!check.ready || check.isHostDom)) {
             continue;
@@ -11350,55 +5955,17 @@ export class PrismDaemon {
             if (entry.omniScriptId) {
               await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId }).catch(() => {});
             }
-            if (entry.sidebarScriptId) {
-              await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.sidebarScriptId }).catch(() => {});
-            }
-            if (entry.hostI18nScriptId) {
-              await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.hostI18nScriptId }).catch(() => {});
-            }
-            if (entry.thoughtScriptId) {
-              await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.thoughtScriptId }).catch(() => {});
-              entry.thoughtScriptId = null;
-            }
-            entry.thoughtMounted = false;
-            entry.lastThoughtSig = '';
-            entry.lastThoughtScriptSig = '';
             if (entry.inlineDiffScriptId) {
               await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId }).catch(() => {});
               entry.inlineDiffScriptId = null;
             }
+            await this._removeInlineDiffBinding(entry);
             entry.inlineDiffMounted = false;
             entry.lastInlineDiffHash = '';
             entry.lastInlineDiffScriptHash = '';
-            if (entry.wallpaperScriptId) {
-              await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.wallpaperScriptId }).catch(() => {});
-              entry.wallpaperScriptId = null;
-            }
-            await this._removeWallpaperBinding(entry);
-            entry.wallpaperBindingAdded = false;
-            entry.wallpaperMounted = false;
-            entry.lastWallpaperHash = '';
-            entry.lastWallpaperScriptHash = '';
-            if (entry.suggesterScriptId) {
-              await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.suggesterScriptId }).catch(() => {});
-              entry.suggesterScriptId = null;
-            }
-            await this._removeSuggesterBinding(entry);
-            entry.suggesterBindingAdded = false;
-            entry.suggesterMounted = false;
-            entry.lastSuggesterHash = '';
-            entry.lastSuggesterScriptHash = '';
-            await this._resetPeriodicPickerEntryState(entry);
             await this._resetMascotEntryState(entry);
             await this._resetHomeStudioEntryState(entry);
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
-            if (entry._isoPauseTimers) {
-              for (const tid of entry._isoPauseTimers) clearTimeout(tid);
-              entry._isoPauseTimers.clear();
-            }
-            if (entry.isolatedHostI18nPaused) {
-              await this._syncIsolatedHostI18n(entry, false).catch(() => {});
-            }
           }
           entry.session.close();
           this.sessions.delete(wsUrl);
@@ -11416,14 +5983,7 @@ export class PrismDaemon {
         })
       );
 
-      // 盲区 3：全部窗口断开后重连，或活跃窗口数从 0 恢复时，立即复位 45 分钟退避并补检快捷方式
       const nowAttachedCount = this.sessions.size;
-      if (nowAttachedCount > 0) {
-        this._sawLiveHost = true;
-        if (!(this._archiveScheduledAt > 0 && Date.now() - this._archiveScheduledAt < 60000)) {
-          this._autoArchiveExitRan = false;
-        }
-      }
       if (nowAttachedCount === 0) {
         if (this._prevAttachedCount > 0 || prevSessionCount > 0) {
           this._disconnectedAllSessions = true;
@@ -11461,6 +6021,7 @@ export class PrismDaemon {
     }
   }
 
+  // ── Single-Instance Lock & Lifecycle ───────────────────────────────────────
   _verifyLiveDaemonPid(prevPid, { verifyPid = null, inspectCommandLine = null, inspectProcess = null } = {}) {
     if (!Number.isInteger(prevPid) || prevPid <= 0 || prevPid === process.pid || !isPidAlive(prevPid)) {
       return false;
@@ -11634,9 +6195,6 @@ export class PrismDaemon {
 
   start({ claimPid = true, watchFiles = true } = {}) {
     if (this.running) return;
-    this._sidebarStopped = false;
-    this._wallpaperStopped = false;
-    this._suggesterStopped = false;
     this.running = true;
     if (claimPid) this.claimOwnership();
     const initialPort = discoverActivePort(this.overridePort, this.portFile);
@@ -11646,10 +6204,7 @@ export class PrismDaemon {
     if (watchFiles) {
       let pendingCodeChange = false;
       const devWatch = process.env.AG_PRISM_DEV_WATCH === '1';
-      const configPath =
-        typeof this.cdp?.CONFIG_PATH === 'string' && this.cdp.CONFIG_PATH
-          ? path.resolve(this.cdp.CONFIG_PATH)
-          : path.join(this.rootDir, 'config.json');
+      const configPath = path.join(this.rootDir, 'config.json');
       const watchTargetDir = devWatch ? this.rootDir : path.dirname(configPath);
       const configBaseName = path.basename(configPath);
       let lastConfigMtimeMs = 0;
@@ -11716,109 +6271,11 @@ export class PrismDaemon {
       void this.tick();
     }, this.pollIntervalMs);
     void this.tick();
-
-    if (this._enableAutoUpdateTimer) {
-      this._updateInitialTimer = setTimeout(() => {
-        this._updateInitialTimer = null;
-        if (this.running && this._getAutoUpdateSetting() === 'on') {
-          void this.runUpdateCheck({ force: false, manual: false, allowAutoApply: true }).catch(() => {});
-        }
-      }, this._updateCheckInitialDelayMs);
-      this._updateInitialTimer?.unref?.();
-
-      this._updateIntervalTimer = setInterval(() => {
-        if (this.running && this._getAutoUpdateSetting() === 'on') {
-          void this.runUpdateCheck({ force: false, manual: false, allowAutoApply: true }).catch(() => {});
-        }
-      }, this._updateCheckIntervalMs);
-      this._updateIntervalTimer?.unref?.();
-    }
-
-    if (this._enableStorageGuardTimer) {
-      this._storageGuardInitialTimer = setTimeout(() => {
-        this._storageGuardInitialTimer = null;
-        if (this.running) {
-          void this._checkStorageGuardAndNotify().catch(() => {});
-        }
-      }, this._storageGuardInitialDelayMs);
-      this._storageGuardInitialTimer?.unref?.();
-
-      this._storageGuardIntervalTimer = setInterval(() => {
-        if (this.running) {
-          void this._checkStorageGuardAndNotify().catch(() => {});
-        }
-      }, this._storageGuardIntervalMs);
-      this._storageGuardIntervalTimer?.unref?.();
-    }
   }
 
-  async stop(cleanPageDom = false, _testOverrides = null) {
+  async stop(cleanPageDom = false) {
     this._flushUsageDiskCache();
-    // 原生 sidecar 随宿主退出时：若开启了退出自动归档且非卸载动作，零 await 同步落盘内存目录索引并同步派生纯等待脱离任务，
-    // 在宿主与 language_server 彻底退出 4s 后静默归档（杜绝异步 import 竞态导致进程退出前尚未完成派生）
-    const autoArchiveEnabled =
-      _testOverrides?.autoArchiveOnExit !== undefined
-        ? Boolean(_testOverrides.autoArchiveOnExit)
-        : this._getAutoArchiveOnExitSetting();
-    const hasRecentManualArchive = this._archiveScheduledAt > 0 && Date.now() - this._archiveScheduledAt < 60000;
-    if (
-      !cleanPageDom &&
-      !_testOverrides?.skipAutoArchive &&
-      !this._isUninstalling &&
-      this._sawLiveHost &&
-      !this._autoArchiveExitRan &&
-      !this._autoArchiveInFlight &&
-      !hasRecentManualArchive &&
-      autoArchiveEnabled
-    ) {
-      this._autoArchiveExitRan = true;
-      try {
-        const arch = _testOverrides?.arch || conversationArchive;
-        const convDir = _testOverrides?.convDir || arch.getDefaultConversationsDir();
-        const archiveDir = _testOverrides?.archiveDir || arch.getDefaultArchiveDir();
-        // 零阻塞同步将内存中已发现的子代理/摘要/侧栏白名单增量合并落盘，避免退出归档时新子代理落入 unknown
-        this._flushCatalogIndexFromMemory(arch, convDir, archiveDir);
-        const scriptPath = path.join(this.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-        arch.spawnDetachedArchiveTask(
-          {
-            action: 'auto-exit-archive',
-            ...(_testOverrides?.convDir ? { convDir } : {}),
-            ...(_testOverrides?.archiveDir ? { archiveDir } : {}),
-            gracefulQuit: false,
-            relaunch: false,
-            mode: 'subagents',
-            subagentMaxAgeHours: arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
-            settleMs: 4000,
-            waitExitTimeoutMs: 30000,
-          },
-          {
-            scriptPath,
-            spawnHook: _testOverrides?.spawnHook,
-            disableWmiBreakaway: Boolean(_testOverrides?.disableWmiBreakaway),
-          }
-        );
-      } catch {}
-    }
-    this._sidebarStopped = true;
-    this._wallpaperStopped = true;
-    this._suggesterStopped = true;
     this.running = false;
-    if (this._storageGuardInitialTimer) {
-      clearTimeout(this._storageGuardInitialTimer);
-      this._storageGuardInitialTimer = null;
-    }
-    if (this._storageGuardIntervalTimer) {
-      clearInterval(this._storageGuardIntervalTimer);
-      this._storageGuardIntervalTimer = null;
-    }
-    if (this._updateInitialTimer) {
-      clearTimeout(this._updateInitialTimer);
-      this._updateInitialTimer = null;
-    }
-    if (this._updateIntervalTimer) {
-      clearInterval(this._updateIntervalTimer);
-      this._updateIntervalTimer = null;
-    }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -11855,7 +6312,7 @@ export class PrismDaemon {
     }
     await this.detachAll(cleanPageDom);
     const standaloneLsClient = this._lazyLsClient && this._lazyLsClient !== this._lazyStore?.client ? this._lazyLsClient : null;
-    for (const svc of [this._lazyUsage, this._lazyStore, standaloneLsClient, this._lazyThoughtService]) {
+    for (const svc of [this._lazyUsage, this._lazyStore, standaloneLsClient]) {
       if (!svc) continue;
       try {
         if (typeof svc.dispose === 'function') await svc.dispose();
@@ -11869,36 +6326,11 @@ export class PrismDaemon {
     this._backendSummariesCache = null;
     this._backendSummariesAt = 0;
     this._usageDiskCache = null;
-    this._lazyThoughtService = null;
     if (this.omniServer) {
       const srv = this.omniServer;
       this.omniServer = null;
       this._omniServerPromise = null;
       await srv.stop().catch(() => {});
-    }
-    await this._sidebarServicePromise?.catch(() => null);
-    if (this.sidebarService) {
-      const sb = this.sidebarService;
-      this.sidebarService = null;
-      try {
-        if (typeof sb.dispose === 'function') await sb.dispose();
-      } catch {}
-    }
-    await this._wallpaperServicePromise?.catch(() => null);
-    if (this._lazyWallpaperService) {
-      const wp = this._lazyWallpaperService;
-      this._lazyWallpaperService = null;
-      try {
-        if (typeof wp.dispose === 'function') await wp.dispose();
-      } catch {}
-    }
-    await this._suggesterServicePromise?.catch(() => null);
-    if (this._lazySuggesterService) {
-      const sg = this._lazySuggesterService;
-      this._lazySuggesterService = null;
-      try {
-        if (typeof sg.dispose === 'function') await sg.dispose();
-      } catch {}
     }
     this.releaseOwnership();
   }
@@ -11924,11 +6356,6 @@ function parseArgs(argv) {
   return { once, forceReplace, port, rootDir, gitRepoDir, outFile };
 }
 
-/**
- * 判断当前模块是否作为 CLI 主入口启动。
- * 复用本文件 canonicalRealpathSync() 解析符号链接与 Windows Junction（例如 ~/.gemini 迁至其他盘符），
- * 并在 Win32 下统一规范化盘符大小写与长路径前缀。
- */
 export function isMainEntry(argv1, moduleFilename = __filename) {
   if (!argv1 || !moduleFilename) return false;
   let selfPath = String(moduleFilename);
@@ -12018,12 +6445,12 @@ if (isMainEntry(process.argv[1], __filename)) {
         } else {
           console.log(JSON.stringify({ ok: true, ...res }, null, 2));
         }
-        await daemon.stop(false, { skipAutoArchive: true });
+        await daemon.stop(false);
         process.exit(0);
       })
       .catch(async (err) => {
         console.error('[obsidian-prism daemon] error:', err.message);
-        await daemon.stop(false, { skipAutoArchive: true });
+        await daemon.stop(false);
         process.exitCode = 1;
       });
   } else {

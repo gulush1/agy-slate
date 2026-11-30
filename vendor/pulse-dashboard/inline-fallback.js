@@ -45,6 +45,25 @@
     es: 'Caché|Rendimiento|TTFT|Velocidad rec.|Ventana de ctx|Modelo activo|usado|libre| sub',
     fr: 'Cache|Débit|TTFT|Dernier débit|Fenêtre ctx|Modèle actif|utilisé|libre| sous',
     de: 'Cache|Durchsatz|TTFT|Akt. Rate|Kontextfenster|Aktives Modell|belegt|frei| Sub',
+    ru: 'Кэш|Скорость|Первый токен|Текущая скорость|Контекст|Текущая модель|занято|свободно| субаг.',
+  };
+  const FB_CTX_EN = {
+    ctxMsg: 'Messages',
+    ctxTool: 'Tool output',
+    ctxSys: 'System & rules',
+    ctxFree: 'Free space',
+    ctxModel: 'Model',
+    ctxSpeed: 'Speed',
+    ctxCache: 'Cache',
+  };
+  const FB_CTX_RU = {
+    ctxMsg: 'Сообщения',
+    ctxTool: 'Вывод инструментов',
+    ctxSys: 'Система и правила',
+    ctxFree: 'Свободно',
+    ctxModel: 'Модель',
+    ctxSpeed: 'Скорость',
+    ctxCache: 'Кэш',
   };
   function normFbLang(raw, win) {
     let v = String(raw || '').trim();
@@ -62,6 +81,7 @@
     if (/^es/.test(s) || s === 'spanish') return 'es';
     if (/^fr/.test(s) || s === 'french') return 'fr';
     if (/^de/.test(s) || s === 'german') return 'de';
+    if (/^ru(?:$|-)/.test(s) || s === 'russian' || s === 'русский') return 'ru';
     return 'en';
   }
   const FB_I18N = Object.fromEntries(
@@ -72,6 +92,7 @@
         {
           cache: r[0], speedHeading: r[1], ttft: r[2], latestRate: r[3],
           ctxHeading: r[4], curModel: r[5],
+          ...(lk === 'ru' ? FB_CTX_RU : FB_CTX_EN),
           summary: (p, rem) => `${p}% ${r[6]} · ${rem}% ${r[7]}`,
           agents: (n) => `${n}${r[8]}`,
         },
@@ -748,7 +769,7 @@
       }
       sT('context-summary', t.summary(pct, rem));
       sT('context-tokens', `${fmtTok(uTok)} / ${fmtTok(maxTok)} tok`);
-      sT('context-model', subs > 0 ? `${model} · ${subs} sub` : model);
+      sT('context-model', subs > 0 ? `${model} · ${t.agents(subs)}` : model);
       const noteEl = sr.getElementById('context-note');
       if (noteEl) {
         noteEl.hidden = true;
@@ -984,8 +1005,8 @@
           E('dd', { id: 'latest-rate', text: '—' }),
         ]),
       ]);
-      const mkCtxRow = (sqCls, label, tokId, pctId) => E('div', { cls: 'ctx-row' }, [
-        E('span', { cls: 'ctx-row-l' }, [E('i', { cls: `ctx-sq ${sqCls}` }), E('span', { text: label })]),
+      const mkCtxRow = (sqCls, i18nKey, label, tokId, pctId) => E('div', { cls: 'ctx-row' }, [
+        E('span', { cls: 'ctx-row-l' }, [E('i', { cls: `ctx-sq ${sqCls}` }), E('span', { 'data-fb-i18n': i18nKey, text: label })]),
         E('span', { cls: 'ctx-row-tok', id: tokId, text: '—' }),
         E('span', { cls: 'ctx-row-pct', id: pctId, text: '0.0%' }),
       ]);
@@ -1003,15 +1024,15 @@
           E('span', { cls: 'ctx-seg ctx-seg-sys', id: 'ctx-seg-sys', hidden: true }),
         ]),
         E('div', { cls: 'ctx-rows' }, [
-          mkCtxRow('ctx-sq-msg', 'Messages', 'ctx-msg-tok', 'ctx-msg-pct'),
-          mkCtxRow('ctx-sq-tool', 'Tool output', 'ctx-tool-tok', 'ctx-tool-pct'),
-          mkCtxRow('ctx-sq-sys', 'System & rules', 'ctx-sys-tok', 'ctx-sys-pct'),
-          mkCtxRow('ctx-sq-free', 'Free space', 'ctx-free-tok', 'ctx-free-pct'),
+          mkCtxRow('ctx-sq-msg', 'ctxMsg', t0.ctxMsg, 'ctx-msg-tok', 'ctx-msg-pct'),
+          mkCtxRow('ctx-sq-tool', 'ctxTool', t0.ctxTool, 'ctx-tool-tok', 'ctx-tool-pct'),
+          mkCtxRow('ctx-sq-sys', 'ctxSys', t0.ctxSys, 'ctx-sys-tok', 'ctx-sys-pct'),
+          mkCtxRow('ctx-sq-free', 'ctxFree', t0.ctxFree, 'ctx-free-tok', 'ctx-free-pct'),
         ]),
         E('div', { cls: 'ctx-meta' }, [
-          E('div', { cls: 'ctx-mrow' }, [E('span', { cls: 'ctx-mlbl', text: 'Model' }), E('span', { cls: 'ctx-mval', id: 'context-model', text: '—' })]),
-          E('div', { cls: 'ctx-mrow' }, [E('span', { cls: 'ctx-mlbl', text: 'Speed' }), E('span', { cls: 'ctx-mval', id: 'ctx-speed', text: '—' })]),
-          E('div', { cls: 'ctx-mrow' }, [E('span', { cls: 'ctx-mlbl', text: 'Cache' }), E('span', { cls: 'ctx-mval', id: 'ctx-cache', text: '—' })]),
+          E('div', { cls: 'ctx-mrow' }, [E('span', { cls: 'ctx-mlbl', 'data-fb-i18n': 'ctxModel', text: t0.ctxModel }), E('span', { cls: 'ctx-mval', id: 'context-model', text: '—' })]),
+          E('div', { cls: 'ctx-mrow' }, [E('span', { cls: 'ctx-mlbl', 'data-fb-i18n': 'ctxSpeed', text: t0.ctxSpeed }), E('span', { cls: 'ctx-mval', id: 'ctx-speed', text: '—' })]),
+          E('div', { cls: 'ctx-mrow' }, [E('span', { cls: 'ctx-mlbl', 'data-fb-i18n': 'ctxCache', text: t0.ctxCache }), E('span', { cls: 'ctx-mval', id: 'ctx-cache', text: '—' })]),
         ]),
         E('p', { cls: 'footnote', id: 'context-note', hidden: true, text: '' }),
       ]);
@@ -1446,6 +1467,7 @@
       mode = raw === 'on' || raw === 'off' ? raw : 'auto';
       if (insts.size > 0 && mode !== 'off') {
         const multi = insts.size > 1;
+        const t = gStr();
         for (const it of insts.values()) {
           syncLblsFor(it.sr);
           const curCid = detCid(it.host, multi);
@@ -1455,6 +1477,13 @@
           }
           const snap = it.snap || (it.cid && snapByCid.get(it.cid)) || null;
           if (snap) applySnapToInst(it, snap);
+          else {
+            const cs = it.sr?.getElementById?.('context-summary');
+            const s0 = t.summary(0, 100);
+            if (cs && cs.textContent !== s0) cs.textContent = s0;
+            const xl = `${t.ctxHeading} 0%`;
+            if (it.xChip?.getAttribute?.('aria-label') !== xl) it.xChip?.setAttribute?.('aria-label', xl);
+          }
         }
       }
       if (mode === 'off') {
