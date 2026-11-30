@@ -267,8 +267,15 @@
       typeof options.getLang === 'function'
         ? options.getLang
         : () => {
-            const raw = doc?.documentElement?.getAttribute?.('data-ag-cs-lang');
-            return normEnhLang((raw && raw !== 'auto' ? raw : '') || win?.navigator?.language || 'en');
+            const de = doc?.documentElement;
+            const raw = String(de?.getAttribute?.('data-ag-cs-lang') || '').trim();
+            const htmlLang = String(de?.getAttribute?.('lang') || '').trim();
+            return normEnhLang(
+              (raw && raw.toLowerCase() !== 'auto' ? raw : '') ||
+              (htmlLang && htmlLang.toLowerCase() !== 'auto' ? htmlLang : '') ||
+              win?.navigator?.language ||
+              'en'
+            );
           };
     const getConfig = typeof options.getConfig === 'function' ? options.getConfig : () => ({});
     const extIsDestroyed = typeof options.isDestroyed === 'function' ? options.isDestroyed : () => false;

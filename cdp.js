@@ -3763,7 +3763,7 @@ function tokenizeJs(src) {
     }
     if (ch === '/' && canStartRegex()) {
       let j = i + 1;
-      let classDepth = 0;
+      let inClass = false;
       let validRegex = false;
       while (j < n) {
         const rc = src[j];
@@ -3773,10 +3773,9 @@ function tokenizeJs(src) {
           j += 2;
           continue;
         }
-        if (rc === '[') classDepth++;
-        else if (rc === ']') {
-          if (classDepth > 0) classDepth--;
-        } else if (rc === '/' && classDepth === 0) {
+        if (rc === '[' && !inClass) inClass = true;
+        else if (rc === ']' && inClass) inClass = false;
+        else if (rc === '/' && !inClass) {
           j++;
           validRegex = true;
           break;
@@ -6196,7 +6195,7 @@ function foldStaticCssConstTokens(tokens) {
             if (strRun.length === 0) return;
             const joined = strRun.join(sep) + (trailingSep ? sep : '');
             const minChunk = isCssVar
-              ? joined.replace(/^\s+/, '').replace(/\s{2,}/g, ' ').replace(/\s*([{};:,])\s*/g, '$1')
+              ? minifyCss(joined)
               : joined;
             segments.push([{ type: 'lit', val: serializeJsValue(minChunk) }]);
             strRun = [];
@@ -6612,18 +6611,22 @@ function extractSingleLangRuntimeSlice(mod, langId) {
   return out;
 }
 
-function buildRuntimeUiSlicePayload(config) {
+function buildRuntimeUiSlicePayload(config, hostLocaleHint = null) {
   const mod = loadLocalesModuleFresh();
   if (!mod) return null;
   const rawLang = (config && (config.language || config.lang)) || 'auto';
   const isAuto = String(rawLang).trim().toLowerCase() === 'auto';
-  const primary = isAuto ? resolveSystemLangNode() : normalizeLangIdNode(rawLang, 'en');
+  const primary = isAuto ? (hostLocaleHint ? resolveSystemLangNode(hostLocaleHint) : 'en') : normalizeLangIdNode(rawLang, 'en');
   const pObj = extractSingleLangRuntimeSlice(mod, primary);
   const enObj = isAuto && primary !== 'en' ? extractSingleLangRuntimeSlice(mod, 'en') : null;
+  const ruObj = isAuto && primary !== 'ru' ? extractSingleLangRuntimeSlice(mod, 'ru') : null;
   const keyList = resolveRuntimeSliceKeys(mod);
-  const keys = keyList.filter((k) => typeof pObj[k] === 'string' || typeof enObj?.[k] === 'string');
+  const keys = keyList.filter(
+    (k) => typeof pObj[k] === 'string' || typeof enObj?.[k] === 'string' || typeof ruObj?.[k] === 'string'
+  );
   const vals = { [primary]: keys.map((k) => pObj[k] ?? '') };
   if (enObj) vals.en = keys.map((k) => enObj[k] ?? '');
+  if (ruObj) vals.ru = keys.map((k) => ruObj[k] ?? '');
   return { active: primary, keys, vals };
 }
 
@@ -6794,7 +6797,9 @@ function getInjectWrapperTemplate() {
 
     const stripForeign = () => {
       destroyMods(true);
+      try { (W.__agPrismMdReader || G.__agPrismMdReader)?.destroy?.(); } catch {}
       try { W.__agPrismInlineDiff?.destroy?.(); } catch {}
+      try { D.documentElement?.removeAttribute?.('data-ag-lb-open'); } catch {}
       try {
         D.querySelectorAll?.('[data-ag-cs-aux-dual],[data-ag-cs-model-overlay]').forEach((el) => {
           el.removeAttribute('data-ag-cs-aux-dual');
@@ -6803,8 +6808,8 @@ function getInjectWrapperTemplate() {
       } catch {}
       for (const k of '__agPrismUsageBridge,__agPrismOmniBridge'.split(',')) { try { W[k]?.dispose?.(); } catch {} }
       for (const id of [SID, LSID, 'ag-prism-settings-v101-css', 'ag-prism-studio-v101-css', 'ag-prism-omni-css', 'ag-prism-inline-diff-css']) { try { D.getElementById(id)?.remove(); } catch {} }
-      try { D.querySelectorAll?.('.ag-cs-ctx-menu,.ag-cs-ctx-toast,.ag-cs-inline-diff-box,.ag-cs-diff-ctx-menu')?.forEach?.((el) => el.remove()); } catch {}
-      for (const k of '__agPrismInlineDiff,__agPrismInlineDiffFactory,__agPrismInlineDiffResolve,__agPrismOmni,__agPrismContextMenu,__agPrism,__agClaudeStyle'.split(',')) {
+      try { D.querySelectorAll?.('.ag-cs-ctx-menu,.ag-cs-ctx-toast,.ag-cs-inline-diff-box,.ag-cs-diff-ctx-menu,#ag-prism-img-lightbox,#ag-prism-md-modal')?.forEach?.((el) => el.remove()); } catch {}
+      for (const k of '__agPrismInlineDiff,__agPrismInlineDiffFactory,__agPrismInlineDiffResolve,__agPrismOmni,__agPrismContextMenu,__agPrismMdReader,__agPrism,__agClaudeStyle'.split(',')) {
         delete W[k];
         delete G[k];
       }
@@ -8735,6 +8740,9 @@ const REMOVE_EXPRESSION = `(() => {
   try {
     (window.__agSolarIcons || globalThis.__agSolarIcons)?.destroy?.();
   } catch (e) {}
+  try {
+    (window.__agPrismMdReader || globalThis.__agPrismMdReader)?.destroy?.();
+  } catch (e) {}
   if (Array.isArray(globalThis.__agCsCleanups)) {
     while (globalThis.__agCsCleanups.length) {
       const fn = globalThis.__agCsCleanups.pop();
@@ -8796,6 +8804,7 @@ const REMOVE_EXPRESSION = `(() => {
   delete window.__agPrismThought;
   delete window.__agPrismThoughtSettingsUi;
   delete window.__agPrismOmni;
+  delete window.__agPrismMdReader;
   delete window.__agPrismOmniBridge;
   delete window.__agPrismOmniResolve;
   delete window.__agPrismOmniServerMeta;
@@ -8873,6 +8882,7 @@ const REMOVE_EXPRESSION = `(() => {
   delete globalThis.__agPrismSuggesterBridge;
   delete globalThis.__agPrismSuggesterResolve;
   delete globalThis.__agPrismOmni;
+  delete globalThis.__agPrismMdReader;
   delete globalThis.__agPrismSidebar;
   delete globalThis.__agPrismThoughtSettingsUi;
   delete globalThis.__agPrismSettingsPanel;
@@ -8963,6 +8973,7 @@ const REMOVE_EXPRESSION = `(() => {
       'data-ag-prism-wallpaper-hole',
       'data-ag-prism-suggester',
       'data-ag-cs-smooth-caret',
+      'data-ag-lb-open',
     ].forEach((attr) => root.removeAttribute(attr));
     if (root.getAttribute('data-ag-cjk') === '1') root.removeAttribute('data-ag-cjk');
     if (root.style && typeof root.style.removeProperty === 'function') {

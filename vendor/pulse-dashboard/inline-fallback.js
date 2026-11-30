@@ -65,11 +65,18 @@
     ctxSpeed: 'Скорость',
     ctxCache: 'Кэш',
   };
-  function normFbLang(raw, win) {
+  function normFbLang(raw, win, doc) {
     let v = String(raw || '').trim();
     if (!v || v.toLowerCase() === 'auto') {
-      const navObj = win && 'navigator' in win ? win.navigator : (typeof navigator !== 'undefined' ? navigator : null);
-      v = String(navObj?.languages?.[0] || navObj?.language || '').trim();
+      const w = win || (typeof window !== 'undefined' ? window : null);
+      const d = doc || w?.document || (typeof document !== 'undefined' ? document : null);
+      const htmlLang = String(d?.documentElement?.getAttribute?.('lang') || '').trim();
+      if (htmlLang && htmlLang.toLowerCase() !== 'auto') {
+        v = htmlLang;
+      } else {
+        const navObj = w && 'navigator' in w ? w.navigator : (typeof navigator !== 'undefined' ? navigator : null);
+        v = String(navObj?.languages?.[0] || navObj?.language || '').trim();
+      }
     }
     const s = v.toLowerCase().replace(/_/g, '-');
     if (!s || s === 'auto') return 'en';
@@ -659,9 +666,15 @@
     };
 
     const resolveCurLang = () => {
-      const attr = gD()?.documentElement?.getAttribute?.('data-ag-cs-lang');
-      const cand = (attr && attr !== 'auto' ? attr : '') || (expLang && expLang !== 'auto' ? expLang : '');
-      return normFbLang(cand, gW());
+      const doc = gD();
+      const docEl = doc?.documentElement;
+      const attr = String(docEl?.getAttribute?.('data-ag-cs-lang') || '').trim();
+      const htmlLang = String(docEl?.getAttribute?.('lang') || '').trim();
+      const cand =
+        (attr && attr.toLowerCase() !== 'auto' ? attr : '') ||
+        (expLang && expLang.toLowerCase() !== 'auto' ? expLang : '') ||
+        (htmlLang && htmlLang.toLowerCase() !== 'auto' ? htmlLang : '');
+      return normFbLang(cand, gW(), doc);
     };
     const gStr = () => FB_I18N[resolveCurLang()] || FB_I18N.en;
     const syncLblsFor = (sr) => {
@@ -1461,7 +1474,7 @@
 
     function sync(cfg) {
       if (cfg && typeof cfg.language === 'string' && cfg.language) {
-        expLang = cfg.language.trim().toLowerCase() === 'auto' ? '' : normFbLang(cfg.language, gW());
+        expLang = cfg.language.trim().toLowerCase() === 'auto' ? '' : normFbLang(cfg.language, gW(), gD());
       }
       const raw = cfg && cfg.telemetryModule;
       mode = raw === 'on' || raw === 'off' ? raw : 'auto';

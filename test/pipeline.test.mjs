@@ -26,8 +26,8 @@ const DELETED_MODULES = [
   'home-ripple-host',
 ];
 
-test('lib/manifest.cjs lists 12 live Ch1 modules, zero deleted modules, and all files exist on disk', () => {
-  assert.equal(manifest.CH1_RUNTIME_PARTS.length, 12);
+test('lib/manifest.cjs lists 13 live Ch1 modules, zero deleted modules, and all files exist on disk', () => {
+  assert.equal(manifest.CH1_RUNTIME_PARTS.length, 13);
   assert.equal(manifest.LIVE_CHANNELS.length, 6);
 
   const allEntries = [
@@ -82,7 +82,23 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
 
   const ch1Expr = expressions[0][1];
   const ch1Bytes = Buffer.byteLength(ch1Expr, 'utf8');
-  assert.ok(ch1Bytes < 520 * 1024, `Ch1 bundle exceeded budget: ${ch1Bytes} bytes`);
+  assert.ok(ch1Bytes < 560 * 1024, `Ch1 bundle exceeded budget: ${ch1Bytes} bytes`);
+
+  // Regression guard: CSS-in-JS folding must NEVER strip descendant space before :is()
+  const rawBridge = fs.readFileSync(path.join(ROOT_DIR, 'pulse-vial-bridge.js'), 'utf8');
+  const prepBridge = cdp.prepareRuntimePart('pulse-vial-bridge.js', rawBridge);
+  assert.equal(prepBridge.includes(']):is(#context-fill'), false, 'Descendant space before :is() was stripped');
+
+  // Regression guard: tokenizeJs/mangleSafeLocals must handle unescaped [ inside regex [...] without corrupting following identifiers
+  const rawReader = fs.readFileSync(path.join(ROOT_DIR, 'md-reader.js'), 'utf8');
+  const minReader = cdp.minifyJs(rawReader);
+  assert.doesNotThrow(() => new vm.Script(minReader), 'Minified md-reader.js must compile cleanly');
+  const readerBox = { globalThis: {} };
+  readerBox.globalThis = readerBox;
+  vm.runInNewContext(minReader, readerBox);
+  const parsedMin = readerBox.globalThis.__agPrismMdReader.parseMarkdown('# Hello (`#FC7D5C`)\n\n````carousel\n![A](C:/a.png)\n<!-- slide -->\n![B](C:/b.png)\n````');
+  assert.equal(parsedMin.carouselCount, 1, 'Minified md-reader.js must parse 4-backtick carousel without ReferenceError');
+  assert.ok(parsedMin.html.includes('ag-md-color'), 'Minified md-reader.js must render hex swatch');
 
   // Verify fixed data-ag-cs-src-hash cache-key contract across wrapper, Ch1 bundle, and ui-runtime.js
   assert.ok(

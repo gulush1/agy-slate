@@ -25,13 +25,14 @@ const EXPECTED_STYLE_MODULES = [
   '08-modals-motion.css',
   '09-host-surfaces.css',
   '10-light-theme.css',
+  '11-md-reader.css',
 ];
 
 function hasUtf8Bom(buf) {
   return buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
 }
 
-test('all 11 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
+test('all 12 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
   const actual = fs
     .readdirSync(SRC_STYLES_DIR)
     .filter((name) => name.endsWith('.css'))
@@ -57,7 +58,7 @@ test('style.css on disk matches freshly compiled output byte-for-byte and passes
 
   const compiled = buildCss({ write: false });
   assert.equal(compiled.ok, true);
-  assert.equal(compiled.files.length, 11);
+  assert.equal(compiled.files.length, 12);
   assert.equal(diskCss, compiled.css, 'style.css on disk is out of sync with src/styles/*.css');
 
   const lintRes = lintCssSource(diskCss, 'style.css');

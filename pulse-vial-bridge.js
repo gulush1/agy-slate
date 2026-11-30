@@ -293,9 +293,15 @@
     ],
   };
 
-  const resolveLangCode = (raw, win) => {
-    let lang = raw;
-    if (!lang || lang === 'auto') lang = (win || G).navigator?.language || '';
+  const resolveLangCode = (raw, win, doc) => {
+    let lang = String(raw || '').trim();
+    if (!lang || lang.toLowerCase() === 'auto') {
+      const htmlLang = String((doc || (win || G).document)?.documentElement?.getAttribute?.('lang') || '').trim();
+      lang =
+        htmlLang && htmlLang.toLowerCase() !== 'auto'
+          ? htmlLang
+          : (win || G).navigator?.language || '';
+    }
     return /^ru(?:$|[-_])/i.test(String(lang).trim()) ? 'ru' : 'en';
   };
 
@@ -455,7 +461,7 @@
     const PI = (c, k, attrs) => ({ c: 'pv-' + c, [P_PREFIX + k]: 1, [INJ_ATTR]: 1, ...attrs });
     const HP = (t, k, txt, attrs) => H(t, { [P_PREFIX + k]: 1, _: txt, ...attrs });
     const gE = (k, choices, fb, v = gD(k)) => (choices.includes(v) ? v : fb);
-    const T = (idx) => L0[resolveLangCode(gD(R_LANG), W)][idx];
+    const T = (idx) => L0[resolveLangCode(gD(R_LANG), W, dc)][idx];
     const getMotionTier = () =>
       safe(() => W.matchMedia?.('(prefers-reduced-motion:reduce)')?.matches)
         ? 'off'
