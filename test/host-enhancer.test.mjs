@@ -1781,8 +1781,8 @@ test('Wave D18.5 / D19: [data-sash-handle] stays transparent at rest, nested scr
     'Tier-2 inner step scroll container must stagger margin-right:14px + padding-right:8px and chain overscroll-behavior-y:auto'
   );
   assert.ok(
-    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .ag-cs-inline-diff-body{margin-right:14px !important;padding-right:8px !important;overscroll-behavior-y:auto !important;}'),
-    'Channel 6 inline-diff-body must retain Tier-2 margin-right:14px + padding-right:8px + overscroll-behavior-y:auto'
+    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .ag-cs-inline-diff-body{padding-right:8px !important;overscroll-behavior-y:auto !important;}'),
+    'Channel 6 inline-diff-body must retain Tier-2 padding-right:8px + overscroll-behavior-y:auto without clipping card right edge'
   );
 
   const tier3Rule =
@@ -1794,8 +1794,8 @@ test('Wave D18.5 / D19: [data-sash-handle] stays transparent at rest, nested scr
     'Tier-3 deeply nested scroll container must stagger margin-right:12px and chain overscroll-behavior-y:auto'
   );
   assert.ok(
-    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .overflow-y-auto .ag-cs-inline-diff-body{margin-right:12px !important;overscroll-behavior-y:auto !important;}'),
-    'Channel 6 inline-diff-body must retain Tier-3 margin-right:12px + overscroll-behavior-y:auto'
+    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .overflow-y-auto .ag-cs-inline-diff-body{overscroll-behavior-y:auto !important;}'),
+    'Channel 6 inline-diff-body must retain Tier-3 overscroll-behavior-y:auto without clipping card right edge'
   );
 
   // 3) Floating overlay sub-scrollbar narrow hitbox (9px) + resting filament (3.5px/.38) -> hover/active (4.5px/.95)

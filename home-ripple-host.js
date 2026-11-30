@@ -214,6 +214,13 @@
       detachRoot(rippleMount);
       rippleMount.host.remove();
       rippleMount.reclaim?.();
+      rippleMount._was2d = rippleMount.field?.mode === '2d';
+      try { rippleMount.field?.dispose?.(); } catch {}
+      try { rippleMount.glow?.dispose?.(); } catch {}
+      rippleMount.field = null;
+      rippleMount.glow = null;
+      rippleMount.width = 0;
+      rippleMount.height = 0;
       rippleMount.sleeping = rippleMount.parked = true;
     }
 
@@ -464,7 +471,7 @@
       function syncG(w, h) {
         const gc = state.glowCanvas;
         if (!gc || w <= 0 || h <= 0) return;
-        if (gLost || isLost(gc, state.glow)) mountGlow(recTries >= 2, 1);
+        if (!state.glow || gLost || isLost(gc, state.glow)) mountGlow(recTries >= 2, 1);
         const cur = state.glowCanvas;
         if (!cur || (hasG && state.glow?.mode === 'none')) return;
         state.glow?.resize?.(w, h, 0.6);
@@ -506,9 +513,9 @@
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const gc = state.glowCanvas;
         const lostF = fLost || isLost(canvas, state.field);
-        if (w === state.width && h === state.height && dpr === state.dpr && !lostF) {
+        if (state.field && w === state.width && h === state.height && dpr === state.dpr && !lostF) {
           cRect = null;
-          if (shrunk || gLost || isLost(gc, state.glow) || (pw > 0 && ph > 0 && (!hasSz(canvas) || (gc && !hasSz(gc))))) {
+          if (shrunk || !state.glow || gLost || isLost(gc, state.glow) || (pw > 0 && ph > 0 && (!hasSz(canvas) || (gc && !hasSz(gc))))) {
             shrunk = drawn = false;
             force1 = true;
             canvas.width = pw;
@@ -522,7 +529,9 @@
         const ch = rippleCore.RIPPLE.cellHeight;
         const cols = Math.ceil(w / cw);
         const rows = Math.ceil(h / ch);
-        const was2d = state.field?.mode === '2d';
+        const wasParkedDisposed = !state.field;
+        const was2d = state.field ? state.field.mode === '2d' : Boolean(state._was2d);
+        state._was2d = false;
         state.width = w;
         state.height = h;
         state.dpr = dpr;
@@ -530,10 +539,12 @@
         ph = Math.round(rows * ch * dpr);
         shrunk = drawn = false;
         force1 = true;
-        state.field.dispose(true);
+        if (state.field) {
+          try { state.field.dispose(true); } catch {}
+        }
         syncG(w, h);
         state.waves = rippleCore.createWaveField(cols, rows);
-        state.field = mountField(cols, rows, was2d && !lostF, lostF);
+        state.field = mountField(cols, rows, was2d && !lostF, lostF || wasParkedDisposed);
         tok = sampleTok(canvas);
         cRect = null;
         updateCalm();

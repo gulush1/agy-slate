@@ -743,7 +743,7 @@ export function isToolSummaryTranslatable(text, targetLang = 'zh-CN') {
   return false;
 }
 
-export const SYSTEM_PROXY_CACHE_TTL_MS = 30_000;
+export const SYSTEM_PROXY_CACHE_TTL_MS = 120_000;
 const MAX_CONNECT_HEADER_BYTES = 16 * 1024;
 const SOCKS5_HANDSHAKE_TIMEOUT_MS = 15_000;
 const CONNECT_HANDSHAKE_TIMEOUT_MS = 15_000;

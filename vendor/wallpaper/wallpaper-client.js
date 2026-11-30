@@ -331,17 +331,47 @@
       return hole;
     }
 
+    function removeStyleTag() {
+      try {
+        const st = doc.getElementById ? doc.getElementById(WALLPAPER_STYLE_ID) : null;
+        if (st && typeof st.remove === 'function') st.remove();
+        else if (st && st.parentNode && typeof st.parentNode.removeChild === 'function') st.parentNode.removeChild(st);
+      } catch {}
+    }
+
+    function isConversationViewVisible() {
+      try {
+        if (!doc || typeof doc.querySelector !== 'function') return false;
+        const cv = doc.querySelector('[data-testid="conversation-view"]');
+        if (!cv || cv.isConnected === false || cv.hidden === true) return false;
+        if (cv.style && (cv.style.display === 'none' || cv.style.visibility === 'hidden')) return false;
+        if (
+          typeof cv.closest === 'function' &&
+          cv.closest('[hidden], .hidden, [aria-hidden="true"], [data-testid="subagent-tab-conversation"]')
+        ) {
+          return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     function shouldPauseVideo() {
       if (destroyed || !state.enabled || state.mediaType !== 'video') return true;
       if (isBrowserHoleActive()) return true;
       if (doc.hidden === true) return true;
       const html = doc.documentElement;
+      const sidebarStudioOn = Boolean(
+        html && typeof html.getAttribute === 'function' && html.getAttribute('data-ag-prism-sidebar-studio') === 'on'
+      );
       if (html && typeof html.getAttribute === 'function') {
         if (html.getAttribute('data-ag-prism-mode') === 'chat') return true;
         if (html.getAttribute('data-ag-cs-motion') === 'off') return true;
         if (html.getAttribute('data-ag-pp-open') === '1') return true;
         if (state.pauseOnBlur !== false && html.getAttribute('data-ag-cs-win-blur') === '1') return true;
       }
+      if (!sidebarStudioOn && isConversationViewVisible()) return true;
       if (state.pauseOnBlur !== false && winBlurred) return true;
       return false;
     }
@@ -407,6 +437,28 @@
       revokeActiveObjectUrl();
     }
 
+    function unbindObserversAndListeners() {
+      try {
+        htmlObserver?.disconnect?.();
+      } catch {}
+      htmlObserver = null;
+      try {
+        bodyObserver?.disconnect?.();
+      } catch {}
+      bodyObserver = null;
+      if (listenersBound) {
+        listenersBound = false;
+        try {
+          doc.removeEventListener?.('visibilitychange', onVisibilityChange);
+          doc.removeEventListener?.('pointerdown', onDocPointerDown);
+        } catch {}
+        try {
+          win.removeEventListener?.('blur', onWindowBlur);
+          win.removeEventListener?.('focus', onWindowFocus);
+        } catch {}
+      }
+    }
+
     function unmountRootLayer() {
       unmountMediaNode();
       if (rootEl) {
@@ -422,6 +474,17 @@
         html.removeAttribute(WALLPAPER_HOLE_ATTR);
       }
       clearCssVars();
+      removeStyleTag();
+      unbindObserversAndListeners();
+    }
+
+    function mountRootLayer() {
+      if (destroyed || !state.enabled) return null;
+      ensureStyleTag();
+      const layer = ensureRootLayer();
+      if (!layer) return null;
+      bindObserversAndListeners();
+      return layer;
     }
 
     function ensureRootLayer() {
@@ -499,7 +562,6 @@
 
     function renderMedia() {
       if (destroyed) return;
-      ensureStyleTag();
 
       const hasActiveMedia = Boolean(state.enabled && (state.mediaUrl || activeObjectUrl) && (state.mediaType === 'image' || state.mediaType === 'video'));
       if (!hasActiveMedia) {
@@ -511,7 +573,7 @@
         return;
       }
 
-      const layer = ensureRootLayer();
+      const layer = mountRootLayer();
       if (!layer) return;
 
       const html = doc.documentElement;
@@ -594,6 +656,10 @@
     };
     const onWindowBlur = () => {
       if (destroyed) return;
+      try {
+        const tag = String((doc.activeElement && doc.activeElement.tagName) || '').toUpperCase();
+        if (tag === 'IFRAME' || tag === 'WEBVIEW') return;
+      } catch {}
       winBlurred = true;
       syncVideoPlayback();
     };
@@ -726,8 +792,6 @@
 
     function sync(bootCfg) {
       if (destroyed) return;
-      ensureStyleTag();
-      bindObserversAndListeners();
       if (bootCfg && typeof bootCfg === 'object' && Object.prototype.hasOwnProperty.call(bootCfg, 'mediaPath')) {
         applyConfig(bootCfg);
       } else {
@@ -777,25 +841,6 @@
       if (destroyed) return;
       destroyed = true;
       subscribers.clear();
-      try {
-        htmlObserver?.disconnect?.();
-      } catch {}
-      htmlObserver = null;
-      try {
-        bodyObserver?.disconnect?.();
-      } catch {}
-      bodyObserver = null;
-      if (listenersBound) {
-        listenersBound = false;
-        try {
-          doc.removeEventListener?.('visibilitychange', onVisibilityChange);
-          doc.removeEventListener?.('pointerdown', onDocPointerDown);
-        } catch {}
-        try {
-          win.removeEventListener?.('blur', onWindowBlur);
-          win.removeEventListener?.('focus', onWindowFocus);
-        } catch {}
-      }
       unmountRootLayer();
       // 兜底再次查询 DOM 中的视频节点并释放硬件解码管线
       try {
@@ -814,9 +859,6 @@
       } catch {}
       bridge.dispose();
     }
-
-    ensureStyleTag();
-    bindObserversAndListeners();
 
     return {
       sync,

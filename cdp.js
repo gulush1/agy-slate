@@ -31,23 +31,23 @@ const PID_FILE = path.join(__dirname, '.watch.pid');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 
 const DEFAULT_CONFIG = {
-  language: 'auto',
-  lang: 'auto',
-  palette: 'obsidian',
+  language: 'en',
+  lang: 'en',
+  palette: 'host',
   lightPreset: 'crystal',
   motionLevel: 'ultra',
   targetFps: '180',
   telemetryModule: 'auto',
-  effortSliderModule: 'auto',
+  effortSliderModule: 'on',
   effortMemory: 'on',
-  periodicModelPicker: 'on',
+  periodicModelPicker: 'off',
   thoughtTranslate: 'off',
   thoughtTrigger: 'preload',
   homeLayout: 'studio',
   homeMode: 'studio',
-  homeRipple: true,
+  homeRipple: false,
   convRipple: 'off',
-  ripple: 'on',
+  ripple: 'off',
   composerRestyle: true,
   composer: 'on',
   placeholderStyle: 'studio',
@@ -167,6 +167,9 @@ function validateConfigEntry(key, value) {
   }
   if (key === 'mascot') {
     return normalizeMascotConfigValue(value) !== null;
+  }
+  if (key === 'wallpaper' || key === 'suggester') {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value) && typeof value.enabled === 'boolean');
   }
   if (!Object.prototype.hasOwnProperty.call(VALIDATORS, key)) return false;
   const rule = VALIDATORS[key];
@@ -7007,6 +7010,7 @@ function getConfigRefreshTemplate() {
       if (effectiveCfg?.mascot === 'off' || effectiveCfg?.mascot === false) {
         try {
           try { window.__agDualMascotRig?.dispose?.(); } catch {}
+          try { window.__agPrism?.unmountMascot?.(); } catch {}
           try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
           document.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop').forEach((n) => {
             try { n.__agMascotApi?.dispose?.(); } catch {}
@@ -7226,8 +7230,10 @@ function getInjectWrapperTemplate() {
 
     const destroyMods = (incMain) => {
       const ks = '__agPrismTelemetry,__agPrismEffortSlider,__agPrismThought,__agPrismOmni,__agPrismContextMenu'.split(',');
-      if (incMain) ks.push('__agPrism');
       for (const k of ks) { try { W[k]?.destroy?.(); } catch {} }
+      if (incMain) {
+        try { (W.__agPrism || W.__agClaudeStyle)?.destroy?.({ keepStandaloneChannels: true }); } catch {}
+      }
     };
 
     const stripForeign = () => {
@@ -7300,7 +7306,10 @@ function getInjectWrapperTemplate() {
         if (cur && cur.version === VER && cur.codeHash === __AG_INJ_CODEHASH__ && W.__agPrismTelemetry && W.__agPrismEffortSlider) {
           cur.refreshConfig(bootCfg);
         } else {
-          destroyMods(false);
+          destroyMods(true);
+          try { cur?.destroy?.({ keepStandaloneChannels: true }); } catch {}
+          delete W.__agPrism;
+          delete W.__agClaudeStyle;
           try { D.querySelectorAll('[data-ag-prism-fallback="1"]').forEach((n) => n.remove()); } catch {}
           __AG_INJ_BUNDLE__();
           if (isF(G.__agCsUiMain)) G.__agCsUiMain(bootCfg);
@@ -8761,9 +8770,7 @@ function buildSidebarStudioExpression(serverMeta = null, customClientSource = nu
         },
       };
       window.__agPrismSidebarBridge = bridge;
-      if (typeof window.__agPrismSidebarResolve !== 'function') {
-        window.__agPrismSidebarResolve = bridge.resolve;
-      }
+      window.__agPrismSidebarResolve = bridge.resolve;
     }
 
     const cleanupSidebarDom = (preserveRuntimeState = false) => {
@@ -8828,8 +8835,7 @@ let _hostI18nCache = { sig: '', sourceHash: '', minRuntime: '', dictRaw: '', cod
 function shouldEnableHostI18n(config, hostLocaleHint = null) {
   const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
   const mode = cfg.hostLocalization || 'auto';
-  // off 模式挂载第四通道进入反向英文还原（温和压制外部运行时 DOM 汉化，零 app.asar 修改）
-  if (mode === 'off') return true;
+  if (mode === 'off') return false;
   if (mode === 'on') return true;
   const lang = cfg.language || cfg.lang || 'auto';
   if (lang === 'zh-CN') return true;
@@ -9844,7 +9850,7 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
       de.removeAttribute?.('data-ag-prism-wallpaper');
       de.removeAttribute?.('data-ag-prism-wallpaper-hole');
       if (de.style && typeof de.style.removeProperty === 'function') {
-        ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-blur-pad', '--ag-prism-wp-dim', '--ag-prism-wp-fit'].forEach((p) =>
+        ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-filter', '--ag-prism-wp-blur-pad', '--ag-prism-wp-dim', '--ag-prism-wp-fit'].forEach((p) =>
           de.style.removeProperty(p)
         );
       }
@@ -9865,8 +9871,30 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
   return { ok: true, status: 'off' };
 })()`;
 
+function shouldEnableWallpaper(config = null) {
+  const cfg = config && typeof config === 'object' ? config : readConfig();
+  if (cfg && typeof cfg.wallpaper === 'object' && cfg.wallpaper !== null && 'enabled' in cfg.wallpaper) {
+    return cfg.wallpaper.enabled === true;
+  }
+  try {
+    const hostDir = process.env.AG_PRISM_GEMINI_CONFIG_DIR
+      ? path.resolve(process.env.AG_PRISM_GEMINI_CONFIG_DIR)
+      : path.join(os.homedir(), '.gemini', 'config');
+    const wpFile = path.join(hostDir, 'obsidian-prism-wallpaper.json');
+    if (fs.existsSync(wpFile)) {
+      const parsed = JSON.parse(fs.readFileSync(wpFile, 'utf8'));
+      return parsed?.enabled === true;
+    }
+  } catch {}
+  return false;
+}
+
 // 第七通道独立注入（本地静态/动态背景壁纸引擎 + 5 语种设置卡片）：完全独立于 Channel 1，缺文件时安全返回 ''，支持 codeHash 幂等复用与零泄漏热卸载
 function buildWallpaperExpression(config = null, opts = null) {
+  const hasCustomSrc = Boolean(opts && typeof opts.customClientSource === 'string' && typeof opts.customSettingsUiSource === 'string');
+  if (!hasCustomSrc && !shouldEnableWallpaper(config)) {
+    return '';
+  }
   let minClient = '';
   let minSettingsUi = '';
   let codeHash = '';
@@ -10291,10 +10319,14 @@ function readCompiledSettingsChannelAssets(opts = null) {
   const brandPath = path.join(__dirname, 'assets', 'brand-mark-svg.js');
   const atlasPath = path.join(__dirname, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
   const stageGlPath = path.join(__dirname, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
+  const wpUiPath = path.join(__dirname, 'vendor', 'wallpaper', 'wallpaper-settings-ui.js');
+  const sgUiPath = path.join(__dirname, 'vendor', 'prompt-suggester', 'suggester-settings-ui.js');
   const hasBrand = fs.existsSync(brandPath);
   const hasAtlas = fs.existsSync(atlasPath);
   const hasStageGl = fs.existsSync(stageGlPath);
-  const sig = `${getFileSig(locPath)}|${hasBrand ? getFileSig(brandPath) : '0'}|${hasAtlas ? getFileSig(atlasPath) : '0'}|${hasStageGl ? getFileSig(stageGlPath) : '0'}|${getFileSig(setPath)}`;
+  const hasWpUi = fs.existsSync(wpUiPath);
+  const hasSgUi = fs.existsSync(sgUiPath);
+  const sig = `${getFileSig(locPath)}|${hasBrand ? getFileSig(brandPath) : '0'}|${hasAtlas ? getFileSig(atlasPath) : '0'}|${hasStageGl ? getFileSig(stageGlPath) : '0'}|${hasWpUi ? getFileSig(wpUiPath) : '0'}|${hasSgUi ? getFileSig(sgUiPath) : '0'}|${getFileSig(setPath)}`;
   const cachePath = resolveBundleCachePathOption(opts);
   if (!cachePath && _settingsChannelCache.sig === sig && _settingsChannelCache.codeHash) {
     return _settingsChannelCache;
@@ -10303,11 +10335,15 @@ function readCompiledSettingsChannelAssets(opts = null) {
   const brandBuf = hasBrand ? fs.readFileSync(brandPath) : null;
   const atlasBuf = hasAtlas ? fs.readFileSync(atlasPath) : null;
   const stageGlBuf = hasStageGl ? fs.readFileSync(stageGlPath) : null;
+  const wpUiBuf = hasWpUi ? fs.readFileSync(wpUiPath) : null;
+  const sgUiBuf = hasSgUi ? fs.readFileSync(sgUiPath) : null;
   const setBuf = fs.readFileSync(setPath);
   const fileEntries = [{ rel: 'i18n-locales.js', content: locBuf }];
   if (brandBuf) fileEntries.push({ rel: 'assets/brand-mark-svg.js', content: brandBuf });
   if (atlasBuf) fileEntries.push({ rel: 'vendor/clawd-mascot/tavern-atlas-data.js', content: atlasBuf });
   if (stageGlBuf) fileEntries.push({ rel: 'vendor/clawd-mascot/octopath-stage-webgl.js', content: stageGlBuf });
+  if (wpUiBuf) fileEntries.push({ rel: 'vendor/wallpaper/wallpaper-settings-ui.js', content: wpUiBuf });
+  if (sgUiBuf) fileEntries.push({ rel: 'vendor/prompt-suggester/suggester-settings-ui.js', content: sgUiBuf });
   fileEntries.push({ rel: 'settings-panel.js', content: setBuf });
   return resolveChannelAssetsWithDiskCache({
     channelName: 'settings',
@@ -10321,6 +10357,8 @@ function readCompiledSettingsChannelAssets(opts = null) {
       if (brandBuf) parts.push(minifySingleSource(brandBuf.toString('utf8')));
       if (atlasBuf) parts.push(atlasBuf.toString('utf8').trim());
       if (stageGlBuf) parts.push(minifySingleSource(minifyEmbeddedGlslTemplates(stageGlBuf.toString('utf8'))));
+      if (wpUiBuf) parts.push(minifySingleSource(wpUiBuf.toString('utf8')));
+      if (sgUiBuf) parts.push(minifySingleSource(sgUiBuf.toString('utf8')));
       parts.push(minifySingleSource(setBuf.toString('utf8')));
       const minRuntime = parts.join(';\n');
       const codeHash = computeHash(minRuntime);
@@ -10373,13 +10411,81 @@ function buildSettingsChannelExpression(config = null, opts = null) {
     } catch {
       return { ok: false, status: 'skipped-subframe' };
     }
+    const ensureLazySettingsBridgesAndCss = () => {
+      try {
+        if (!document.getElementById('ag-prism-wallpaper-css') && !document.getElementById('ag-prism-wallpaper-card-css')) {
+          const st = document.createElement('style');
+          st.id = 'ag-prism-wallpaper-card-css';
+          st.textContent = '[data-testid="prism-wallpaper-slot"]{margin-top:10px}.ag-prism-wp-card{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:var(--ag-cs-r-md,10px);border:1px solid var(--ag-cs-border-1,rgba(128,128,128,0.22));background:var(--ag-cs-tonal-2,rgba(20,22,28,0.72))}html[data-ag-cs-theme="light"] .ag-prism-wp-card,html>body:is(.theme-light,.light-theme,.light) .ag-prism-wp-card{background:var(--ag-cs-tonal-2,rgba(255,255,255,0.88));border-color:var(--ag-cs-border-1,rgba(15,23,42,0.10))}.ag-prism-wp-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.ag-prism-wp-meta{display:flex;flex-direction:column;gap:2px;flex:1 1 200px;min-width:0}.ag-prism-wp-title{font-size:13px;font-weight:600;color:var(--foreground);line-height:1.35}.ag-prism-wp-desc{font-size:11.5px;color:var(--muted-foreground);line-height:1.45}.ag-prism-wp-path-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%}.ag-prism-wp-path-input{flex:1 1 200px;min-width:0;height:30px;padding:0 9px;border-radius:var(--ag-cs-r-sm,6px);border:1px solid var(--ag-cs-border-1,rgba(128,128,128,0.28));background:var(--ag-cs-tonal-1,rgba(10,11,15,0.45));color:var(--foreground);font-size:12px;outline:none}html[data-ag-cs-theme="light"] .ag-prism-wp-path-input,html>body:is(.theme-light,.light-theme,.light) .ag-prism-wp-path-input{background:rgba(241,245,249,0.75)}.ag-prism-wp-path-input:focus{border-color:var(--primary,#669DF6)}.ag-prism-wp-sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;width:100%}.ag-prism-wp-slider-item{display:flex;flex-direction:column;gap:4px}.ag-prism-wp-slider-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--muted-foreground)}.ag-prism-wp-slider-val{font-variant-numeric:tabular-nums;color:var(--foreground);font-weight:500}.ag-prism-wp-range{width:100%;accent-color:var(--primary,#669DF6);cursor:pointer;height:18px}.ag-prism-wp-status{font-size:11.5px;line-height:1.45;padding:6px 9px;border-radius:var(--ag-cs-r-sm,6px);border:1px solid var(--ag-cs-border-1,rgba(128,128,128,0.20));background:var(--ag-cs-pill-bg,rgba(128,128,128,0.06));color:var(--muted-foreground)}.ag-prism-wp-status[data-tone="ok"]{color:var(--foreground);border-color:rgba(74,222,128,0.32)}.ag-prism-wp-status[data-tone="warn"]{color:#D97706;border-color:rgba(217,119,6,0.35)}.ag-prism-wp-status[data-tone="error"]{color:#EF4444;border-color:rgba(239,68,68,0.38)}';
+          (document.head || document.documentElement)?.appendChild?.(st);
+        }
+        if (!window.__agPrismWallpaperBridge) {
+          let wpSeq = 1, wpDisposed = false;
+          const wpPend = new Map();
+          const wpCall = (action, payload = {}, ms = 10000) => {
+            if (wpDisposed || typeof window.__agPrismWallpaperCall !== 'function') return Promise.resolve({ ok: false, error: 'bridge-offline' });
+            const id = wpSeq++;
+            return new Promise((resolve) => {
+              const timer = setTimeout(() => { wpPend.delete(id); resolve({ ok: false, error: 'timeout' }); }, ms);
+              wpPend.set(id, { resolve, timer });
+              try { window.__agPrismWallpaperCall(JSON.stringify({ id, action, payload: payload || {} })); }
+              catch (e) { clearTimeout(timer); wpPend.delete(id); resolve({ ok: false, error: String(e?.message || e) }); }
+            });
+          };
+          const wpBridge = {
+            isOnline: () => !wpDisposed && typeof window.__agPrismWallpaperCall === 'function',
+            call: wpCall,
+            getConfig: () => wpCall('get-config', {}, 8000),
+            saveConfig: (p) => wpCall('save-config', p || {}, 10000),
+            pickMedia: (o) => wpCall('pick-media', o || {}, 125000),
+            clearMedia: () => wpCall('clear-media', {}, 8000),
+            getMediaBlob: (o) => wpCall('get-media-blob', o || {}, 15000),
+            resolve: (id, res) => { const it = wpPend.get(id); if (!it) return; clearTimeout(it.timer); wpPend.delete(id); it.resolve(res); },
+            dispose: () => { wpDisposed = true; for (const it of wpPend.values()) { clearTimeout(it.timer); it.resolve({ ok: false, error: 'bridge-disposed' }); } wpPend.clear(); },
+          };
+          window.__agPrismWallpaperBridge = wpBridge;
+          globalThis.__agPrismWallpaperBridge = wpBridge;
+          window.__agPrismWallpaperResolve = wpBridge.resolve;
+          globalThis.__agPrismWallpaperResolve = wpBridge.resolve;
+        }
+        if (!window.__agPrismSuggesterBridge) {
+          let sgSeq = 1, sgDisposed = false;
+          const sgPend = new Map();
+          const sgCall = (action, payload = {}, ms = 18000) => {
+            if (sgDisposed || typeof window.__agPrismSuggestCall !== 'function') return Promise.resolve({ ok: false, error: 'bridge-offline' });
+            const id = sgSeq++;
+            return new Promise((resolve) => {
+              const timer = setTimeout(() => { sgPend.delete(id); resolve({ ok: false, error: 'timeout' }); }, ms);
+              sgPend.set(id, { resolve, timer });
+              try { window.__agPrismSuggestCall(JSON.stringify({ id, action, payload: payload || {} })); }
+              catch (e) { clearTimeout(timer); sgPend.delete(id); resolve({ ok: false, error: String(e?.message || e) }); }
+            });
+          };
+          const sgBridge = {
+            isDisposed: () => sgDisposed,
+            isOnline: () => !sgDisposed && typeof window.__agPrismSuggestCall === 'function',
+            call: sgCall,
+            resolve: (id, res) => { const it = sgPend.get(id); if (!it) return; clearTimeout(it.timer); sgPend.delete(id); it.resolve(res); },
+            dispose: () => { sgDisposed = true; for (const it of sgPend.values()) { clearTimeout(it.timer); it.resolve({ ok: false, error: 'bridge-disposed' }); } sgPend.clear(); },
+          };
+          window.__agPrismSuggesterBridge = sgBridge;
+          globalThis.__agPrismSuggesterBridge = sgBridge;
+          window.__agPrismSuggesterResolve = sgBridge.resolve;
+          globalThis.__agPrismSuggesterResolve = sgBridge.resolve;
+        }
+      } catch {}
+    };
     const targetHash = ${hashJson};
     const existingPanel = globalThis.__agPrismSettingsPanel || window.__agPrismSettingsPanel;
     const existingLoc = globalThis.__agCsLocales || window.__agCsLocales;
     if (existingPanel && existingPanel.__prismCodeHash === targetHash && existingLoc && existingLoc.__isFullLocales) {
+      ensureLazySettingsBridgesAndCss();
       try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
+      try { (document.getElementById('ag-cs-settings-sec') || document.getElementById('ag-prism-settings-sec'))?.__prismMountWp?.(); } catch {}
+      try { (document.getElementById('ag-cs-settings-sec') || document.getElementById('ag-prism-settings-sec'))?.__prismMountSg?.(); } catch {}
       return { ok: true, reused: true, codeHash: targetHash };
     }
+    ensureLazySettingsBridgesAndCss();
     ${minRuntime};
     try {
       const panel = globalThis.__agPrismSettingsPanel || window.__agPrismSettingsPanel;
@@ -10395,7 +10501,7 @@ function buildSettingsChannelExpression(config = null, opts = null) {
     } catch {}
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     try { document.getElementById('ag-cs-settings-sec')?.__prismMountThoughtUi?.(); } catch {}
-    try { window.__prismMountWallpaperUi?.(); } catch {}
+    try { (document.getElementById('ag-cs-settings-sec') || document.getElementById('ag-prism-settings-sec'))?.__prismMountWp?.(); } catch {}
     try { (document.getElementById('ag-cs-settings-sec') || document.getElementById('ag-prism-settings-sec'))?.__prismMountSg?.(); } catch {}
     return { ok: true, codeHash: targetHash };
   })()`;
@@ -10448,6 +10554,7 @@ function readCompiledMascotAssets(opts = null) {
 
 const MASCOT_REMOVE_EXPRESSION = `(() => {
   try { window.__agDualMascotRig?.dispose?.(); } catch {}
+  try { window.__agPrism?.unmountMascot?.(); } catch {}
   try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
   try {
     document.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop').forEach((n) => {
@@ -10485,6 +10592,7 @@ function buildMascotChannelExpression(config = null, opts = null) {
       const liveCfg = window.__agPrism?.getState?.()?.cfg;
       if (liveCfg && (liveCfg.mascot === 'off' || liveCfg.mascot === false)) {
         try { window.__agDualMascotRig?.dispose?.(); } catch {}
+        try { window.__agPrism?.unmountMascot?.(); } catch {}
         try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
         try {
           document.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop').forEach((n) => {
@@ -10601,9 +10709,28 @@ const SUGGESTER_REMOVE_EXPRESSION = `(() => {
   return { ok: true, status: 'off' };
 })()`;
 
+function shouldEnableSuggester(config = null) {
+  const cfg = config && typeof config === 'object' ? config : readConfig();
+  if (cfg && typeof cfg.suggester === 'object' && cfg.suggester !== null && 'enabled' in cfg.suggester) {
+    return cfg.suggester.enabled === true;
+  }
+  try {
+    const hostDir = process.env.AG_PRISM_GEMINI_CONFIG_DIR
+      ? path.resolve(process.env.AG_PRISM_GEMINI_CONFIG_DIR)
+      : path.join(os.homedir(), '.gemini', 'config');
+    const sgFile = path.join(hostDir, 'obsidian-prism-suggester.json');
+    if (fs.existsSync(sgFile)) {
+      const parsed = JSON.parse(fs.readFileSync(sgFile, 'utf8'));
+      return parsed?.enabled === true;
+    }
+  } catch {}
+  return false;
+}
+
 // 第十一通道独立注入（对话续写幽灵补全 + 8 语种 Beta 设置卡片）：完全独立于 Channel 1，缺文件时安全返回 ''，接入磁盘缓存并支持 codeHash 幂等复用与零泄漏热卸载
 function buildSuggesterExpression(config = null, opts = null) {
   let resolvedOpts = opts;
+  let actualCfg = config;
   if (
     !resolvedOpts &&
     config &&
@@ -10611,6 +10738,15 @@ function buildSuggesterExpression(config = null, opts = null) {
     ('cachePath' in config || 'noDiskCache' in config || 'deferCacheWrite' in config || 'customClientSource' in config)
   ) {
     resolvedOpts = config;
+    actualCfg = null;
+  }
+  const hasCustomSrc = Boolean(
+    resolvedOpts &&
+      typeof resolvedOpts.customClientSource === 'string' &&
+      typeof resolvedOpts.customSettingsUiSource === 'string'
+  );
+  if (!hasCustomSrc && !shouldEnableSuggester(actualCfg)) {
+    return '';
   }
   let minClient = '';
   let minSettingsUi = '';
@@ -10992,6 +11128,9 @@ const REMOVE_EXPRESSION = `(() => {
   try {
     window.__agPrismContextMenu?.destroy?.();
   } catch (e) {}
+  try {
+    (window.__agSolarIcons || globalThis.__agSolarIcons)?.destroy?.();
+  } catch (e) {}
   if (Array.isArray(globalThis.__agCsCleanups)) {
     while (globalThis.__agCsCleanups.length) {
       const fn = globalThis.__agCsCleanups.pop();
@@ -11154,6 +11293,8 @@ const REMOVE_EXPRESSION = `(() => {
   delete globalThis.__agVialCore;
   delete globalThis.__agMotionEngine;
   delete globalThis.__agAnimatedIcons;
+  try { delete window.__agSolarIcons; } catch {}
+  delete globalThis.__agSolarIcons;
   delete globalThis.__agCsPulseVialBridge;
   delete globalThis.__agCsCrabAssets;
   delete globalThis.__agCsMascotCore;
@@ -11217,12 +11358,13 @@ const REMOVE_EXPRESSION = `(() => {
       'data-ag-prism-wallpaper',
       'data-ag-prism-wallpaper-hole',
       'data-ag-prism-suggester',
+      'data-ag-cs-smooth-caret',
     ].forEach((attr) => root.removeAttribute(attr));
     if (root.getAttribute('data-ag-cjk') === '1') root.removeAttribute('data-ag-cjk');
     if (root.style && typeof root.style.removeProperty === 'function') {
       root.style.removeProperty('--ag-spring-sidebar-ease');
       root.style.removeProperty('--ag-spring-sidebar-dur');
-      ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-blur-pad', '--ag-prism-wp-dim', '--ag-prism-wp-fit'].forEach((p) =>
+      ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-filter', '--ag-prism-wp-blur-pad', '--ag-prism-wp-dim', '--ag-prism-wp-fit'].forEach((p) =>
         root.style.removeProperty(p)
       );
     }
@@ -11275,6 +11417,12 @@ const REMOVE_EXPRESSION = `(() => {
       el.style.removeProperty('--ag-origin-y');
     }
   });
+  document.querySelectorAll('[data-ag-ov-pad]').forEach((el) => {
+    el.removeAttribute('data-ag-ov-pad');
+    if (el.style && typeof el.style.removeProperty === 'function') {
+      el.style.removeProperty('--ag-ov-pad');
+    }
+  });
   [
     'data-ag-cs-caustic',
     'data-ag-cs-fiber-camp',
@@ -11298,6 +11446,11 @@ const REMOVE_EXPRESSION = `(() => {
     'data-ces-orch-row',
     'data-ces-model-selected',
     'data-ag-cs-row-running',
+    'data-ag-cs-row-unread',
+    'data-ag-cs-row-attn',
+    'data-ag-cs-pane-camp',
+    'data-ag-cs-smooth-caret',
+    'data-ag-cs-caret-host',
     'data-ag-row-stagger',
     'data-ces-orch-b',
     'data-ces-orch-tunable',
@@ -11332,6 +11485,30 @@ const REMOVE_EXPRESSION = `(() => {
     'data-ag-cs-vp-wrap',
   ].forEach((attr) => {
     document.querySelectorAll('[' + attr + ']').forEach((el) => el.removeAttribute(attr));
+  });
+  document.querySelectorAll('[data-ag-cs-model-pos]').forEach((el) => {
+    el.removeAttribute('data-ag-cs-model-pos');
+    if (el.style && typeof el.style.removeProperty === 'function') {
+      el.style.removeProperty('--ag-model-lock-tf');
+    }
+  });
+  document.querySelectorAll('[data-ag-date-grp], [data-ag-date-first], [data-ag-date-sep], [data-ag-dg-slot]').forEach((el) => {
+    el.removeAttribute('data-ag-date-grp');
+    el.removeAttribute('data-ag-date-first');
+    el.removeAttribute('data-ag-date-sep');
+    el.removeAttribute('data-ag-dg-slot');
+    el.removeAttribute('data-ag-date-indent');
+    if (el.style) {
+      if (typeof el.style.removeProperty === 'function') el.style.removeProperty('--ag-dg-off');
+      el.style.translate = '';
+    }
+  });
+  document.querySelectorAll('[data-ag-dg-wrap]').forEach((el) => {
+    el.removeAttribute('data-ag-dg-wrap');
+    if (el.style) {
+      if (typeof el.style.removeProperty === 'function') el.style.removeProperty('--ag-dg-pad');
+      el.style.paddingBottom = '';
+    }
   });
   document.querySelectorAll('.ag-cs-inline-diff-box, .ag-cs-diff-ctx-menu, .ag-cs-sb-more-wrap').forEach((n) => n.remove());
   document.querySelectorAll('[data-ag-cs-prism-box]').forEach((el) => {
@@ -11399,7 +11576,7 @@ const REMOVE_EXPRESSION = `(() => {
   const nodes = document.querySelectorAll(
     '#' + ${JSON.stringify(STYLE_ID)} +
     ', #' + ${JSON.stringify(LEGACY_STYLE_ID)} +
-    ', #ag-prism-host-alert-css, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-suggester-css, #ag-prism-model-dd-css, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast'
+    ', #ag-prism-host-alert-css, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-wallpaper-card-css, #ag-prism-suggester-css, #ag-prism-model-dd-css, #ag-prism-img-lightbox, #ag-prism-md-modal, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast'
   );
   nodes.forEach((n) => n.remove());
   return { removed: nodes.length };
@@ -11517,6 +11694,7 @@ module.exports = {
   THOUGHT_REMOVE_EXPRESSION,
   buildInlineDiffInjectExpression,
   INLINE_DIFF_REMOVE_EXPRESSION,
+  shouldEnableWallpaper,
   buildWallpaperExpression,
   WALLPAPER_REMOVE_EXPRESSION,
   PERIODIC_PICKER_MODULE_FILES,
@@ -11529,6 +11707,7 @@ module.exports = {
   shouldEnableMascot,
   buildMascotChannelExpression,
   MASCOT_REMOVE_EXPRESSION,
+  shouldEnableSuggester,
   buildSuggesterExpression,
   SUGGESTER_REMOVE_EXPRESSION,
   shouldEnableHomeStudio,

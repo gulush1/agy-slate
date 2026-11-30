@@ -69,11 +69,7 @@
       return p === 'warm' || p === 'claude' || (!dark && p === 'obsidian' && ga(h, 'data-ag-cs-light-preset') === 'alabaster') ? 'warm' : 'default';
     };
 
-    const isRimMotionDisabled = () => {
-      if (motionReduced?.()) return true;
-      const m = ga(getHtml(), 'data-ag-cs-motion') || '';
-      return m === 'off' || m === 'subtle';
-    };
+    const isRimMotionDisabled = () => true;
 
     const isH = () => Boolean(getDoc()?.hidden);
     const isWB = () => isH() || ga(getHtml(), 'data-ag-cs-win-blur') === '1';
@@ -353,7 +349,9 @@
       return stepPlanIo;
     };
     const scanSp = (rd) => {
-      const ps = Array.from(getDoc()?.querySelectorAll?.('[data-testid="step-plan"]') || []), des = new Set(), rcs = new Map();
+      const des = new Set(), rcs = new Map();
+      if (isRimMotionDisabled() && !trackedRimCanvases.size && !spOn.size) return { ps: [], des, rcs };
+      const ps = Array.from(getDoc()?.querySelectorAll?.('[data-testid="step-plan"]') || []);
       if (!isRimMotionDisabled() && readAmbientScale() > 0.001 && !isWB()) {
         for (let i = ps.length - 1; i >= 0 && des.size < 2; i--) {
           const e = ps[i];
@@ -378,6 +376,7 @@
         try { ra(s, PB); ra(s, PM); s.style?.removeProperty?.('--ag-px'); s.style?.removeProperty?.('--ag-py'); } catch {}
       }
       for (const s of des) {
+        if (ga(s, 'data-testid') === 'step-plan') continue;
         setAttrIfChanged(s, PB, '1');
         setAttrIfChanged(s, PM, '1');
         spOn.add(s);
@@ -502,23 +501,40 @@
       onPointerActivity?.(now);
     };
 
-    const onLeave = () => { if (!isDestroyed() && !isWB()) { lastPointerPos.x = lastPointerPos.y = -9999; schedRaf(); } };
+    const onLeave = () => {
+      if (isDestroyed() || isWB()) return;
+      lastPointerPos.x = lastPointerPos.y = -9999;
+      if (isRimMotionDisabled() && !trackedRimCanvases.size && !spOn.size) return;
+      schedRaf();
+    };
     const onVis = () => {
       if (isDestroyed()) return;
       if (isH()) { cancelPendingRaf(); shrinkRims(1); }
       else if (!isWB() && !isRimMotionDisabled() && readAmbientScale() > 0.001 && lastPointerPos.x >= -1000) { lastPrismDrawAt = 0; schedRaf(); }
     };
     const onWinBlur = () => { if (!isDestroyed()) { cancelPendingRaf(); clearAllRimCanvases(); } };
+    let evBound = false;
     const bindEv = (m) => {
+      if (m === 'addEventListener') {
+        if (evBound || isRimMotionDisabled()) return;
+        evBound = true;
+      } else {
+        if (!evBound) return;
+        evBound = false;
+      }
       const d = getDoc();
       d?.[m]?.('visibilitychange', onVis);
       d?.documentElement?.[m]?.('pointerleave', onLeave);
       if (typeof window !== 'undefined') window?.[m]?.('blur', onWinBlur);
     };
-    bindEv('addEventListener');
+    if (!isRimMotionDisabled()) bindEv('addEventListener');
 
     const invalidateMetrics = () => {
       prismBoxCacheDirty = true;
+      if (isRimMotionDisabled() && !trackedRimCanvases.size && !spOn.size) {
+        cancelPendingRaf();
+        return;
+      }
       for (const e of cachedPrismBoxes) e.borderRadius = -1;
       if (isDestroyed()) return;
       runGuardedMut(() => {
@@ -531,6 +547,10 @@
 
     const markDirty = () => {
       prismBoxCacheDirty = true;
+      if (isRimMotionDisabled() && !trackedRimCanvases.size && !spOn.size) {
+        cancelPendingRaf();
+        return;
+      }
       if (isDestroyed()) return;
       syncSp(0);
       runGuardedMut(() => {

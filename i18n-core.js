@@ -20,7 +20,7 @@
   /**
    * 规范化界面语言标识至插件支持的 8 种本地化语言之一（历史 yue 平滑迁移至 zh-CN）。
    */
-  function normalizeLanguage(lang, fallback = 'zh-CN') {
+  function normalizeLanguage(lang, fallback = 'en') {
     if (lang === true) return 'zh-CN';
     if (lang === false) return 'en';
     const raw = typeof lang === 'string' ? lang.trim().toLowerCase().replace(/_/g, '-') : '';
@@ -62,12 +62,12 @@
 
   function intlLocale(lang) {
     const id = normalizeLanguage(lang);
-    return LANG_META[id]?.intl || 'zh-CN';
+    return LANG_META[id]?.intl || 'en';
   }
 
   function htmlLangAttr(lang) {
     const id = normalizeLanguage(lang);
-    return LANG_META[id]?.htmlLang || 'zh-CN';
+    return LANG_META[id]?.htmlLang || 'en';
   }
 
   function isCjkLanguage(lang) {

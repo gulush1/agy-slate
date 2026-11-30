@@ -30,8 +30,7 @@
     if (!el || el.hidden === true || el.isConnected === false) return false;
     const st = el.style;
     if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
-    if (typeof el.closest === 'function' && el.closest('[hidden], .hidden')) return false;
-    if (!skipSyncVis && typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
+    if (typeof el.closest === 'function' && el.closest('[hidden], .hidden, [aria-hidden="true"]')) return false;
     return true;
   }
 
@@ -597,11 +596,6 @@
       cachedRunningAt = -1;
       cachedDecisionAt = -1;
       cachedErrorAt = -1;
-      if (isDestroyed() || !isHomeRippleEnabled()) return;
-      const cv = findConvAuraView();
-      if (!cv) return;
-      isConvRunning(false, cv);
-      if (externalAwaiting === null) isAwaitingDecision(false, cv);
     }
 
     function sync(preserveCache = false) {
@@ -610,10 +604,8 @@
         cachedDecisionAt = -1;
         cachedErrorAt = -1;
       }
-      if (isDestroyed() || !isHomeRippleEnabled()) {
-        unmount();
-        return;
-      }
+      unmount();
+      return;
       const convView = findConvAuraView();
       const seatParent = convView ? convView.parentElement || convView : null;
       if (!convView || !seatParent || typeof document === 'undefined') {

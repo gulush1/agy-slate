@@ -767,11 +767,12 @@
     diagCopyBtn.type = 'button';
     diagCopyBtn.className = 'ag-cs-thought-btn';
     diagCopyBtn.setAttribute('data-testid', 'thought-diag-copy-cmd');
+    diagCopyBtn.setAttribute('data-compact', '1');
     diagCopyBtn.textContent = initialPack.diagCopyBtn;
     if (diagCopyBtn.style) {
       diagCopyBtn.style.fontSize = '10.5px';
       diagCopyBtn.style.padding = '1px 6px';
-      diagCopyBtn.style.minHeight = '20px';
+      diagCopyBtn.style.height = '20px';
     }
     diagCopyBtn.addEventListener('click', (ev) => {
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
@@ -1456,12 +1457,13 @@
     clearKeyBtn.type = 'button';
     clearKeyBtn.className = 'ag-cs-thought-btn';
     clearKeyBtn.setAttribute('data-testid', 'thought-clear-key-btn');
+    clearKeyBtn.setAttribute('data-compact', '1');
     clearKeyBtn.hidden = true;
     if (clearKeyBtn.style) {
       clearKeyBtn.style.display = 'none';
       clearKeyBtn.style.fontSize = '10.5px';
       clearKeyBtn.style.padding = '0 5px';
-      clearKeyBtn.style.minHeight = '18px';
+      clearKeyBtn.style.height = '20px';
       clearKeyBtn.style.lineHeight = '16px';
     }
     clearKeyBtn.textContent = initialPack.clearKeyBtn;
@@ -1541,7 +1543,6 @@
       cacheStatsBadge.style.fontSize = '11px';
       cacheStatsBadge.style.opacity = '0.75';
       cacheStatsBadge.style.alignSelf = 'center';
-      cacheStatsBadge.style.padding = '0 4px';
     }
     cacheStatsBadge.textContent = initialPack.cacheBadge(0);
 
@@ -1734,6 +1735,17 @@
             state.profiles = state.profiles.filter((item) => item.id !== state.activeProfileId);
             state.activeProfileId = state.profiles[0].id;
             renderProfilePillsAndForm();
+            try {
+              const p = api.saveConfig?.(buildSavePayload());
+              if (p && typeof p.then === 'function') {
+                p.then((res) => {
+                  if (res && res.ok) {
+                    applySanitizedConfig(res, { fromSave: true });
+                    notifyPeerSuggesterUi();
+                  }
+                }).catch(() => {});
+              }
+            } catch {}
           });
           profPills.appendChild(delBtn);
         }
@@ -1778,8 +1790,17 @@
       const cur = getActiveProfile();
       if (cur) {
         cur.name = nameInput.value;
-        const activeChip =
-          profPills.querySelector && profPills.querySelector(`[data-profile-id="${cur.id}"]`);
+        const targetId = String(cur.id);
+        const chips = profPills.querySelectorAll
+          ? profPills.querySelectorAll('[data-profile-id]')
+          : (profPills.children || profPills.childNodes || []);
+        let activeChip = null;
+        for (const ch of chips) {
+          if (ch && ch.getAttribute && ch.getAttribute('data-profile-id') === targetId) {
+            activeChip = ch;
+            break;
+          }
+        }
         if (activeChip) activeChip.textContent = cur.name.trim() || cur.id;
       }
     });
@@ -1850,9 +1871,10 @@
         if (fromSave) state.dirtyTitles = false;
       }
       if (Array.isArray(res.profiles) && res.profiles.length > 0) {
+        const defProfName = getPack().defaultProfName;
         state.profiles = res.profiles.map((p) => ({
           id: p.id,
-          name: p.name,
+          name: p.name === 'OpenAI 兼容主力渠道' ? defProfName : p.name,
           baseUrl: p.baseUrl,
           model: p.model,
           hasApiKey: Boolean(p.hasApiKey),

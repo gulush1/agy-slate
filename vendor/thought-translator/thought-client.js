@@ -238,7 +238,7 @@
     if (!c?.highlights?.set || typeof H !== 'function' || typeof document === 'undefined' || !document.createRange) return null;
     hlBks = [];
     for (let i = 0; i < 5; i++) {
-      const nm = `ag-stream-f${i}`;
+      const nm = `ag-thought-f${i}`;
       let h = c.highlights.get && c.highlights.get(nm);
       if (!h) c.highlights.set(nm, (h = new H()));
       hlBks.push(h);
@@ -386,7 +386,7 @@
       const navLang = normalizeLangCode(navObj?.language || '');
       if (navLang) return navLang;
     } catch (_) {}
-    return 'zh-CN';
+    return 'en';
   }
 
   function getClientPack(explicitLang) {
@@ -397,7 +397,7 @@
     try {
       if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return true;
       const rootEl = docRoot();
-      if (rootEl && ga(rootEl, 'data-ag-prism-mode') === 'chat') return true;
+      if (rootEl && (ga(rootEl, 'data-ag-prism-mode') === 'chat' || ga(rootEl, 'data-ag-cs-win-blur') === '1')) return true;
     } catch (_) {}
     return false;
   }
@@ -1063,11 +1063,12 @@
       if (badge[K_ST]) {
         badge[K_ST].display = 'inline-flex';
         badge[K_ST].alignItems = 'center';
+        badge[K_ST].justifyContent = 'center';
         badge[K_ST].padding = '0 6px';
         badge[K_ST].marginLeft = '4px';
         badge[K_ST].borderRadius = '999px';
         badge[K_ST].fontSize = '10.5px';
-        badge[K_ST].lineHeight = '16px';
+        badge[K_ST].lineHeight = '1';
         badge[K_ST].fontWeight = '500';
         badge[K_ST].cursor = 'pointer';
         badge[K_ST].border = '1px solid color-mix(in srgb,var(--warning,#E5A93B) 36%,var(--ag-cs-border-1,rgba(128,128,128,.28)))';
@@ -2339,6 +2340,9 @@
     trc.hidden = true;
     if (trc[K_ST]) {
       trc[K_ST].display = 'none';
+      trc[K_ST].alignItems = 'center';
+      trc[K_ST].justifyContent = 'center';
+      trc[K_ST].verticalAlign = 'baseline';
       trc[K_ST].marginLeft = '6px';
       trc[K_ST].padding = '1px 7px';
       trc[K_ST].borderRadius = '999px';
@@ -4303,7 +4307,7 @@
       hasOffscreenTitles = false;
       clrScan();
       stopTitleObserver();
-      if (cacheDirty || persistTimer || persistIdle || memCache.size > storedCount) flushLocalStorageCacheNow();
+      if (cacheDirty || persistTimer || persistIdle) flushLocalStorageCacheNow();
       releasePrismOverlays();
       hlBks = null;
     },

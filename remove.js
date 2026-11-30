@@ -31,6 +31,7 @@ const PURGE_EXACT_FILES = [
   'obsidian-prism-sidebar.json.lock',
   'obsidian-prism-wallpaper.json',
   'obsidian-prism-suggester.json',
+  'obsidian-prism-storage-guard-state.json',
 ];
 
 function parseCliArgs(argv = process.argv.slice(2)) {

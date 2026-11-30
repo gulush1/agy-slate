@@ -178,7 +178,7 @@
     '.ag-prism-model-dd-wrap{position:relative;}',
     '.ag-prism-model-dd-btn{display:flex !important;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;}',
     '.ag-prism-model-dd-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ag-cs-mono-stack,monospace);font-size:12px;flex:1 1 auto;min-width:0;}',
-    '.ag-prism-model-dd-caret{font-size:11px;opacity:0.72;flex-shrink:0;transition:transform 140ms ease;}',
+    '.ag-prism-model-dd-caret{display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;line-height:1;font-size:11px;opacity:0.72;flex-shrink:0;transition:transform 140ms ease;}',
     '.ag-prism-model-dd-wrap[data-open="1"] .ag-prism-model-dd-caret{transform:rotate(180deg);}',
     '.ag-prism-model-dd-menu{position:absolute;left:0;right:0;bottom:calc(100% + 5px);z-index:60;max-height:208px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--ag-cs-r-md,8px);border:1px solid var(--ag-cs-border-2,rgba(128,128,128,0.32));background:var(--card,#1c1d22);box-shadow:0 10px 28px -6px rgba(0,0,0,0.45);}',
     'html[data-ag-cs-theme="light"] .ag-prism-model-dd-menu,html>body:is(.theme-light,.light-theme,.light) .ag-prism-model-dd-menu{background:var(--card,#fdfcfb);border-color:rgba(15,23,42,0.14);box-shadow:0 10px 26px -6px rgba(15,23,42,0.18);}',
@@ -377,12 +377,13 @@
     const keyRightWrap = mk('span', 'inline-flex items-center gap-1.5');
     const keyMetaBadge = mk('span', 'text-[11px] opacity-80');
     const clearKeyBtn = mkBtn('ag-cs-thought-btn', pack.clearKeyBtn, 'prism-sg-clear-key-btn');
+    clearKeyBtn.setAttribute('data-compact', '1');
     clearKeyBtn.hidden = true;
     if (clearKeyBtn.style) {
       clearKeyBtn.style.display = 'none';
       clearKeyBtn.style.fontSize = '10.5px';
       clearKeyBtn.style.padding = '0 5px';
-      clearKeyBtn.style.minHeight = '18px';
+      clearKeyBtn.style.height = '20px';
       clearKeyBtn.style.lineHeight = '16px';
     }
     keyRightWrap.appendChild(keyMetaBadge);
@@ -516,7 +517,6 @@
       cacheStatsBadge.style.fontSize = '11px';
       cacheStatsBadge.style.opacity = '0.75';
       cacheStatsBadge.style.alignSelf = 'center';
-      cacheStatsBadge.style.padding = '0 4px';
     }
     btnGrp.appendChild(saveBtn);
     btnGrp.appendChild(testBtn);
@@ -675,6 +675,20 @@
             state.activeProfileId = state.profiles[0].id;
             modelSelectWrap.hidden = true;
             renderProfilePillsAndForm();
+            try {
+              const bridge = resolveBridge();
+              if (bridge && !bridge.isDisposed?.()) {
+                Promise.resolve(bridge.call('save-config', buildSavePayload(), 6000))
+                  .then((res) => {
+                    if (!uiDestroyed && res && res.ok) {
+                      syncFromPayload(res);
+                      resolveClient()?.applyConfig?.(res.config, res.backend);
+                      notifyPeerThoughtUi();
+                    }
+                  })
+                  .catch(() => {});
+              }
+            } catch {}
           });
           profPills.appendChild(delBtn);
         }
@@ -719,7 +733,7 @@
       if (Array.isArray(res.profiles) && res.profiles.length > 0) {
         state.profiles = res.profiles.map((p) => ({
           id: p.id,
-          name: p.name,
+          name: p.name === 'OpenAI 兼容主力渠道' ? pack.defaultProfName : p.name,
           baseUrl: p.baseUrl,
           model: p.model,
           hasApiKey: Boolean(p.hasApiKey),
@@ -743,7 +757,17 @@
       const cur = getActiveProfile();
       if (cur) {
         cur.name = nameInput.value;
-        const activeChip = profPills.querySelector?.(`[data-profile-id="${cur.id}"]`);
+        const targetId = String(cur.id);
+        const chips = profPills.querySelectorAll
+          ? profPills.querySelectorAll('[data-profile-id]')
+          : (profPills.children || profPills.childNodes || []);
+        let activeChip = null;
+        for (const ch of chips) {
+          if (ch && ch.getAttribute && ch.getAttribute('data-profile-id') === targetId) {
+            activeChip = ch;
+            break;
+          }
+        }
         if (activeChip) activeChip.textContent = cur.name.trim() || cur.id;
       }
     });

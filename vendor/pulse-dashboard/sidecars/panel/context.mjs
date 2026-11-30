@@ -2,7 +2,11 @@
 // Integrated & adapted for Obsidian Prism under GPL-3.0-only compatibility terms.
 // The current request's host-reported capacity is the occupancy denominator.
 // Provider specifications are separately sourced references, never overrides.
-const count=value=>(typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value))&&Number.isSafeInteger(Number(value))&&Number(value)>=0?Number(value):null;
+const count=value=>{
+ if(typeof value==='bigint')return value>=0n&&value<=BigInt(Number.MAX_SAFE_INTEGER)?Number(value):null;
+ if(typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value)){const n=Number(value);return Number.isSafeInteger(n)&&n>=0?n:null;}
+ return null;
+};
 const aliases=new Map([
  ['model_placeholder_m318','Gemini 3.8 Flash (High)'],
  ['model_placeholder_m319','Gemini 3.8 Flash (Medium)'],
@@ -19,25 +23,28 @@ function identify(model){
  if(!name)return null;name=aliases.get(name.toLowerCase())||name;
  const normalized=name.toLowerCase().replace(/(\d)[._-](\d)/g,'$1.$2').replace(/[\s()_]+/g,'-').replace(/-+$/,'');
  let match=normalized.match(/^gemini-3\.8-flash(?:-(n|high|medium|low))?$/);
- if(match)return {key:'gemini-3.8-flash',display:'Gemini 3.8 Flash'+(match[1]&&match[1]!=='n'?` (${match[1][0].toUpperCase()+match[1].slice(1)})`:'')};
+ if(match)return {key:'gemini-3.8-flash',normalized,display:'Gemini 3.8 Flash'+(match[1]&&match[1]!=='n'?` (${match[1][0].toUpperCase()+match[1].slice(1)})`:'')};
  match=normalized.match(/^gemini-4-(neon|carbon|argon|hydrogen)(?:-(xhigh|extra|high|medium|low))?$/);
- if(match){const fam=match[1][0].toUpperCase()+match[1].slice(1);const eff=match[2]?match[2]==='xhigh'?'XHigh':match[2][0].toUpperCase()+match[2].slice(1):'';return {key:`gemini-4-${match[1]}`,display:`Gemini 4 ${fam}`+(eff?` (${eff})`:'')};}
+ if(match){const fam=match[1][0].toUpperCase()+match[1].slice(1);const eff=match[2]?match[2]==='xhigh'?'XHigh':match[2][0].toUpperCase()+match[2].slice(1):'';return {key:`gemini-4-${match[1]}`,normalized,display:`Gemini 4 ${fam}`+(eff?` (${eff})`:'')};}
  match=normalized.match(/^(?:gemini-pro-)?orchestrator(?:-(neon|carbon|argon))?$/);
- if(match)return {key:'orchestrator',display:'Orchestrator'+(match[1]?` (${match[1][0].toUpperCase()+match[1].slice(1)})`:'')};
+ if(match)return {key:'orchestrator',normalized,display:'Orchestrator'+(match[1]?` (${match[1][0].toUpperCase()+match[1].slice(1)})`:'')};
  match=normalized.match(/^claude-(sonnet|opus)-(4\.6|5\.5)(?:-(thinking|high|medium|low))?(?:-\d{8})?$/);
- if(match)return {key:`claude-${match[1]}-${match[2]}`,display:`Claude ${match[1][0].toUpperCase()+match[1].slice(1)} ${match[2]}`+(match[3]?` (${match[3][0].toUpperCase()+match[3].slice(1)})`:'')};
+ if(match)return {key:`claude-${match[1]}-${match[2]}`,normalized,display:`Claude ${match[1][0].toUpperCase()+match[1].slice(1)} ${match[2]}`+(match[3]?` (${match[3][0].toUpperCase()+match[3].slice(1)})`:'')};
  match=normalized.match(/^gpt-oss-120b(?:-(high|medium|low))?$/);
- if(match)return {key:'gpt-oss-120b',display:'GPT-OSS 120B'+(match[1]?` (${match[1][0].toUpperCase()+match[1].slice(1)})`:'')};
- return {key:null,display:name};
+ if(match)return {key:'gpt-oss-120b',normalized,display:'GPT-OSS 120B'+(match[1]?` (${match[1][0].toUpperCase()+match[1].slice(1)})`:'')};
+ return {key:null,normalized,display:name};
 }
 export function formatModelName(model){return identify(model)?.display||null;}
 export function modelContextReference(model){
- const key=identify(model)?.key;
+ const info=identify(model);
+ if(!info)return null;
+ const key=info.key,norm=info.normalized||'';
  if(key==='gemini-3.8-flash')return {tokens:1048576,label:'1,048,576',kind:'provider-input-limit',source:'https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash',checkedAt:'2026-10-14'};
  if(key==='gpt-oss-120b')return {tokens:131072,label:'131,072',kind:'provider-context-window',source:'https://developers.openai.com/api/docs/models/gpt-oss-120b',checkedAt:'2026-10-14'};
- if(/^claude-(sonnet|opus)-(4\.6|5\.5)$/.test(key||''))return {tokens:null,label:'1M',kind:'provider-context-window',source:`https://platform.claude.com/docs/en/models/${key.slice(7).replace('.', '-')}/overview`,checkedAt:'2026-10-14'};
- // Claude's inspected pages state "1M"; preserve that label rather than
- // inventing a precise 1,048,576-token limit or applying it to this host.
+ if(/^claude-(sonnet|opus)-(4\.6|5\.5)$/.test(key||''))return {tokens:200000,label:'200,000',kind:'provider-context-window',source:`https://platform.claude.com/docs/en/models/${key.slice(7).replace('.', '-')}/overview`,checkedAt:'2026-10-14'};
+ if(/(?:^|-)claude(?:-|$)/.test(norm))return {tokens:200000,label:'200,000',kind:'provider-context-window',source:'https://platform.claude.com/docs/en/about-claude/models/overview',checkedAt:'2026-10-14'};
+ if((key&&key.startsWith('gemini-4'))||/(?:^|-)gemini-4(?:-|$)/.test(norm)||key==='orchestrator')return {tokens:512000,label:'512,000',kind:'provider-context-window',source:'https://ai.google.dev/gemini-api/docs/models',checkedAt:'2026-10-14'};
+ if(/(?:^|-)gemini-(?:2\.[5-9]|[3-9](?:\.\d+)?)(?:-|$)/.test(norm))return {tokens:1000000,label:'1,000,000',kind:'provider-input-limit',source:'https://ai.google.dev/gemini-api/docs/models',checkedAt:'2026-10-14'};
  return null;
 }
 export function modelContextCapacity(model){return modelContextReference(model)?.tokens??null;}
@@ -55,14 +62,15 @@ export function contextMetrics(metadata,{model=null,sampledAt=null,compacted=fal
  if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))return null;
  const usedTokens=count(metadata.estimatedTokensUsed),rawMax=count(metadata.maxContextTokens);
  if(usedTokens===null)return null;
- const maxTokens=rawMax>0?rawMax:null,reference=modelContextReference(model);
+ const reference=modelContextReference(model),refMax=count(reference?.tokens);
+ const maxTokens=rawMax>0?rawMax:(refMax>0?refMax:null);
  const isCompacted=compacted===true||estimatedAfterCompaction===true;
  const resolvedSource=typeof source==='string'&&CONTEXT_SOURCES.has(source)?source:'Antigravity context window metadata';
  return {
   usedTokens,maxTokens,remainingTokens:maxTokens===null?null:Math.max(0,maxTokens-usedTokens),
   usedFraction:maxTokens===null?null:usedTokens/maxTokens,
   remainingFraction:maxTokens===null?null:Math.max(0,1-usedTokens/maxTokens),
-  capacitySource:maxTokens===null?null:'host-reported',
+  capacitySource:rawMax>0?'host-reported':(maxTokens!==null?'provider-reference':null),
   providerMaxTokens:reference?.tokens??null,providerCapacityLabel:reference?.label??null,
   providerCapacitySource:reference?.source??null,providerCapacityKind:reference?.kind??null,
   providerCapacityCheckedAt:reference?.checkedAt??null,

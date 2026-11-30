@@ -189,8 +189,23 @@
     if (!el || el.hidden === true || el.isConnected === false) return false;
     const st = el.style;
     if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
-    if (typeof el.closest === 'function' && el.closest('[hidden], .hidden')) return false;
-    if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
+    if (
+      typeof el.closest === 'function' &&
+      el.closest('[hidden], .hidden, [aria-hidden="true"], [data-ending-style], [data-closed], [data-state="closed"]')
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function hasRenderedBox(el) {
+    if (!el) return false;
+    if (typeof el.offsetWidth === 'number' || typeof el.offsetHeight === 'number') {
+      return (el.offsetWidth || el.offsetHeight || el.getClientRects?.().length) > 0;
+    }
+    if (typeof el.getClientRects === 'function') {
+      return (el.getClientRects()?.length || 0) > 0;
+    }
     return true;
   }
 
@@ -212,7 +227,7 @@
     for (let i = 0; i < views.length; i++) {
       const v = views[i];
       if (isExcludedPaneNode(v)) continue;
-      if (isVisibleNode(v)) {
+      if (isVisibleNode(v) && hasRenderedBox(v)) {
         activeView = v;
         break;
       }
@@ -226,7 +241,7 @@
       for (let i = 0; i < candidates.length; i++) {
         const c = candidates[i];
         if (isExcludedPaneNode(c)) continue;
-        if (isVisibleNode(c)) return c;
+        if (isVisibleNode(c) && hasRenderedBox(c)) return c;
       }
       return null;
     };
@@ -337,7 +352,14 @@
         return true;
       }
     }
-    return hasScopedIndicator(doc, BLOCKING_UI_SEL);
+    if (typeof doc.querySelectorAll !== 'function') return false;
+    const nodes = doc.querySelectorAll(BLOCKING_UI_SEL);
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n === de || isExcludedPaneNode(n)) continue;
+      if (isVisibleNode(n) && hasRenderedBox(n)) return true;
+    }
+    return false;
   }
 
   function getComposerText(edEl) {

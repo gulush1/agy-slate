@@ -141,7 +141,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
   function homeRangeStart(windowDays, nowDate) {
     if (!windowDays) return null;
     const start = nowDate ? new Date(nowDate.getTime()) : new Date();
-    start.setHours(0, 0, 0, 0);
+    start.setHours(12, 0, 0, 0);
     start.setDate(start.getDate() - (windowDays - 1));
     return homeDayKey(start);
   }
@@ -155,8 +155,11 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     const value = toNum(count);
     const units = [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']];
     for (let u = 0; u < units.length; u++) {
-      const scaled = Math.round((value / units[u][0]) * 10) / 10;
-      if (scaled >= 1) return String(scaled) + units[u][1];
+      if (value >= units[u][0]) {
+        const scaled = Math.round((value / units[u][0]) * 10) / 10;
+        if (scaled >= 1000 && u > 0) return '1' + units[u - 1][1];
+        return String(scaled) + units[u][1];
+      }
     }
     return String(Math.round(value));
   }
@@ -356,7 +359,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
 
   function homeHeatGrid(dayTotalsMap, nowDate) {
     const today = nowDate ? new Date(nowDate.getTime()) : new Date();
-    today.setHours(0, 0, 0, 0);
+    today.setHours(12, 0, 0, 0);
     const start = new Date(today);
     start.setDate(start.getDate() - (HOME_HEAT_WEEKS * 7 - 1));
     start.setDate(start.getDate() - start.getDay());
@@ -406,6 +409,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     const archSet = new Set();
     const subagentSessionSet = new Set();
     const activeDaySet = new Set();
+    const allActiveDays = new Set();
     const hourCounts = new Array(24).fill(0);
     const modelTotals = {}; // modelId -> { id, input, output, cacheRead, cacheWrite, tokens, subagentTokens, calls, sessionsSet: Set }
     const allDayTotals = {}; // full calendar day -> tokens (heat grid shows 26 weeks)
@@ -439,6 +443,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
           if (!isSub && (dTotal > 0 || dCalls > 0)) wsEntry.sessionsSet.add(rid);
         }
         if (!matchWs) continue;
+        if (dTotal > 0 || dCalls > 0) allActiveDays.add(dk);
         allDayTotals[dk] = (allDayTotals[dk] || 0) + dTotal;
         if (day.models) {
           const dm = allDayModels[dk] || (allDayModels[dk] = {});
@@ -482,6 +487,36 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       if (hourCounts[h] > hourCounts[bestHour]) bestHour = h;
     }
     const peakHour = hourSum > 0 ? formatHomeHour(bestHour, zh) : null;
+
+    const dayKeyToNum = (dk) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dk || ''));
+      return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : NaN;
+    };
+    const streakDayNums = [];
+    const streakDaySet = new Set();
+    for (const dk of allActiveDays) {
+      const n = dayKeyToNum(dk);
+      if (Number.isFinite(n)) {
+        streakDayNums.push(n);
+        streakDaySet.add(n);
+      }
+    }
+    streakDayNums.sort((a, b) => a - b);
+    let longestStreak = 0;
+    let curRun = 0;
+    for (let i = 0; i < streakDayNums.length; i++) {
+      if (i === 0 || streakDayNums[i] === streakDayNums[i - 1] + 1) curRun += 1;
+      else curRun = 1;
+      if (curRun > longestStreak) longestStreak = curRun;
+    }
+    const refNow = nowDate ? new Date(nowDate.getTime()) : new Date();
+    const todayNum = Math.floor(Date.UTC(refNow.getFullYear(), refNow.getMonth(), refNow.getDate()) / 86400000);
+    let currentStreak = 0;
+    let cursorNum = streakDaySet.has(todayNum) ? todayNum : streakDaySet.has(todayNum - 1) ? todayNum - 1 : NaN;
+    while (Number.isFinite(cursorNum) && streakDaySet.has(cursorNum)) {
+      currentStreak += 1;
+      cursorNum -= 1;
+    }
 
     const models = Object.values(modelTotals)
       .map(({ sessionsSet, ...m }) => {
@@ -544,6 +579,8 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       cacheReadTokens: totalCacheRead,
       cacheHitRate: totalInput > 0 ? totalCacheRead / totalInput : null,
       activeDays: activeDaySet.size,
+      currentStreak,
+      longestStreak,
       peakHour,
       model: favModel,
       grid: homeHeatGrid(allDayTotals, nowDate),

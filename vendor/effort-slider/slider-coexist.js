@@ -116,17 +116,33 @@
   const TR_SEL = '[data-testid="model-selector-trigger"],button[aria-label^="Select model"]';
   const SUB_TID = 'context-menu-submenu-popup';
   const SUB_SEL = `[data-testid="${SUB_TID}"]`;
-  const MDL_SEL = `[data-testid="model-selector-panel"],${TR_SEL},${SUB_SEL},[role="menu"],[role="listbox"]`;
-  function touchesModel(recs) {
+  const MDL_SEL = `[data-testid^="model-"],${TR_SEL}`;
+  const OPEN_MDL_SEL = `${MDL_SEL},${SUB_SEL},[role="menu"],[role="listbox"]`;
+  const hasModelTid = (e) => {
+    for (let c = e; c && c.nodeType === 1; c = c.parentElement) {
+      if ((ga(c, 'data-testid') || '').includes('model')) return true;
+    }
+    return false;
+  };
+  const hasModelDesc = (n) => {
+    if (!n || n.nodeType !== 1) return false;
+    if ((ga(n, 'data-testid') || '').includes('model')) return true;
+    for (const d of qa(n, '[data-testid]')) {
+      if ((ga(d, 'data-testid') || '').includes('model')) return true;
+    }
+    return false;
+  };
+  function touchesModel(recs, menuOpen = false) {
     if (!Array.isArray(recs) || !recs.length) return true;
+    const sel = menuOpen ? OPEN_MDL_SEL : MDL_SEL;
     for (const rec of recs) {
       if (isIgnRec(rec)) continue;
       const t = rec?.target, el = t && (t.nodeType === 1 ? t : t.parentElement);
-      if (el?.getAttribute && ((ga(el, 'data-testid') || '').includes('model-selector') || el.closest?.(MDL_SEL))) return true;
+      if (el?.getAttribute && (hasModelTid(el) || el.closest?.(sel))) return true;
       for (const n of rec?.addedNodes || []) {
         if (!n || n.nodeType !== 1 || isIgnTarget(n)) continue;
         const r = ga(n, 'role') || '', tid = ga(n, 'data-testid') || '';
-        if (tid.includes('model-selector') || tid === SUB_TID || r === 'menu' || r === 'listbox' || r === 'dialog' || n.classList?.contains?.('agy-overlay') || ((n.tagName === 'DIV' || n.tagName === 'BUTTON') && qs(n, MDL_SEL))) return true;
+        if (hasModelDesc(n) || (menuOpen && (tid === SUB_TID || r === 'menu' || r === 'listbox' || n.classList?.contains?.('agy-overlay'))) || ((n.tagName === 'DIV' || n.tagName === 'BUTTON') && qs(n, sel))) return true;
       }
     }
     return false;
@@ -135,7 +151,7 @@
   function mkThrottledMO(BaseMO, doc, stats) {
     if (typeof BaseMO !== 'function') return null;
     return function TMO(cb) {
-      let tm = null, closeTm = null, lastAt = 0, q = [], disc = false, wasOpen = false, curTrig = null;
+      let tm = null, closeTm = null, lastAt = 0, q = [], disc = false, wasOpen = isMenu(doc), curTrig = null;
       const syncTrig = () => {
         if (disc) return;
         const tr = qs(doc, TR_SEL);
@@ -149,7 +165,7 @@
         const batch = q;
         q = [];
         const open = isMenu(doc), closed = wasOpen && !open;
-        if (!Boolean(fSync || closed) && !touchesModel(batch)) {
+        if (!Boolean(fSync || closed) && !touchesModel(batch, open)) {
           wasOpen = open;
           stats.skippedIrrelevant += 1;
           return;
@@ -172,7 +188,7 @@
         stats.rawMutations += 1;
         if (allIgn(recs)) { stats.skippedIrrelevant += 1; return; }
         const open = isMenu(doc), closed = wasOpen && !open;
-        if (!closed && !touchesModel(recs)) { stats.skippedIrrelevant += 1; return; }
+        if (!closed && !touchesModel(recs, open)) { stats.skippedIrrelevant += 1; return; }
         if (Array.isArray(recs)) for (let i = 0; i < recs.length && q.length < 48; i++) q.push(recs[i]);
         const el = Date.now() - lastAt, wMs = open ? MENU_THROTTLE_MS : THROTTLE_MS;
         let subAdded = false;
@@ -199,6 +215,7 @@
       const wrap = {
         observe(t, o) {
           disc = false;
+          wasOpen = isMenu(doc);
           const r = inner.observe(t, t === doc?.body && o?.characterData ? { ...o, characterData: false } : o);
           syncTrig();
           return r;
@@ -333,14 +350,9 @@
       if (mode === 'off') {
         yielded = false;
         stopInst();
+        stopMemGuard();
         clrTint(gD());
         setHideCss(true);
-        if (rememberEffort) {
-          if (!memGuard) mountMemGuard();
-          else try { memGuard.rescan?.(); } catch {}
-        } else {
-          stopMemGuard();
-        }
         return getState();
       }
       setHideCss(false);

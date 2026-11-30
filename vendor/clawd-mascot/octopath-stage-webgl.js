@@ -50,14 +50,16 @@
       typeof gl.drawBuffers === 'function' &&
       typeof gl.createVertexArray === 'function' &&
       typeof gl.createTexture === 'function' &&
-      typeof gl.texImage2D === 'function'
+      typeof gl.texImage2D === 'function' &&
+      (typeof gl.isContextLost !== 'function' || !gl.isContextLost())
     );
   }
 
   function isSupported(canvas) {
     if (!canvas || typeof canvas.getContext !== 'function') return false;
+    let gl = null;
     try {
-      const gl = canvas.getContext('webgl2', {
+      gl = canvas.getContext('webgl2', {
         alpha: false,
         antialias: false,
         depth: false,
@@ -68,6 +70,10 @@
       return isRealWebGL2Context(gl);
     } catch {
       return false;
+    } finally {
+      try {
+        gl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+      } catch {}
     }
   }
 
@@ -1398,10 +1404,11 @@ void main() {
       size: i < 10 ? 0.10 : 0.055,
     }));
 
+    const hasContextLossHandler = Boolean(opts && typeof opts.onContextLost === 'function');
     const onCtxLost = (ev) => {
-      ev?.preventDefault?.();
+      if (!hasContextLossHandler) ev?.preventDefault?.();
       contextLost = true;
-      if (opts && typeof opts.onContextLost === 'function') opts.onContextLost();
+      if (hasContextLossHandler) opts.onContextLost();
     };
     const onCtxRestored = () => {
       contextLost = false;

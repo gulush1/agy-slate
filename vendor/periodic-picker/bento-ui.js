@@ -732,7 +732,7 @@
       '.ag-pp-aux-page-txt{font-family:"JetBrains Mono",Consolas,monospace;font-size:8.5px;font-weight:720;color:var(--pp-bento-dim);font-variant-numeric:tabular-nums;}',
       /* Medium (960-1180px) & Narrow (<960px) Sleek 38px CNC Top Hardware Bar */
       '.ag-pp-compact-bar{display:none;align-items:center;justify-content:space-between;gap:8px;height:38px;padding:0 8px 0 11px;border-radius:8px;background:var(--pp-cnc-shell);border:1px solid var(--pp-cnc-border);color:var(--pp-bento-fg);box-shadow:inset 0 1px 0 var(--pp-cnc-chamfer-top),0 4px 12px rgba(0,0,0,0.28);font-size:11.5px;flex:0 0 auto;user-select:none;box-sizing:border-box;}',
-      '.ag-pp-compact-left{display:inline-flex;align-items:center;gap:7px;min-width:0;overflow:hidden;cursor:pointer;}',
+      '.ag-pp-compact-left{display:inline-flex;align-items:center;gap:7px;min-width:0;overflow:hidden;cursor:pointer;appearance:none;-webkit-appearance:none;border:0;background:transparent;padding:0;margin:0;color:inherit;font:inherit;text-align:left;}',
       '.ag-pp-compact-hw-badge{display:none;align-items:center;font-family:"JetBrains Mono","SF Mono",Consolas,monospace;font-size:9px;font-weight:740;letter-spacing:0.09em;text-transform:uppercase;color:var(--pp-cnc-engraving);white-space:nowrap;}',
       '.ag-pp-compact-model-pill{display:none;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4.5px;background:var(--pp-screen-bg);border:1px solid var(--pp-screen-border);box-shadow:var(--pp-screen-inset);font-family:"JetBrains Mono",Consolas,monospace;font-size:9.5px;font-weight:740;color:var(--pp-bento-fg);white-space:nowrap;}',
       '.ag-pp-compact-pill-dot{width:5px;height:5px;border-radius:50%;background:var(--ag-pp-model-accent);box-shadow:0 0 5px var(--ag-pp-model-glow);flex:0 0 auto;}',
@@ -931,19 +931,30 @@
       return false;
     }
 
-    function ensureStyles(doc) {
+    function ensureStyles(doc, enabled) {
       if (!doc) return null;
       var existing = typeof doc.getElementById === 'function' ? doc.getElementById(STYLE_ID) : null;
-      if (existing) return existing;
+      if (existing) {
+        if (typeof enabled === 'boolean') existing.disabled = !enabled;
+        return existing;
+      }
       var styleEl = doc.createElement('style');
       styleEl.id = STYLE_ID;
       styleEl.setAttribute('id', STYLE_ID);
       styleEl.textContent = PICKER_CSS;
+      if (typeof enabled === 'boolean') styleEl.disabled = !enabled;
       var mountTarget = doc.head || doc.documentElement;
       if (mountTarget && typeof mountTarget.appendChild === 'function') {
         mountTarget.appendChild(styleEl);
       }
       return styleEl;
+    }
+
+    function setStylesDisabled(doc, disabled) {
+      if (!doc || typeof doc.getElementById !== 'function') return null;
+      var styleEl = doc.getElementById(STYLE_ID);
+      if (styleEl) styleEl.disabled = Boolean(disabled);
+      return styleEl || null;
     }
 
     function cleanupUiResiduals(doc) {
@@ -1974,9 +1985,8 @@
       markPeriodicOwnedRoot(compactBar);
       compactBar.setAttribute('data-testid', 'ag-pp-compact-summary');
 
-      var compactLeft = mkEl(doc, 'div', 'ag-pp-compact-left');
-      compactLeft.setAttribute('role', 'button');
-      compactLeft.setAttribute('tabindex', '0');
+      var compactLeft = mkEl(doc, 'button', 'ag-pp-compact-left');
+      compactLeft.type = 'button';
       var compactHwBadge = mkEl(doc, 'span', 'ag-pp-compact-hw-badge', 'PRISM-118 // CNC-6063 · 512K TELEMETRY');
       var compactModelPill = mkEl(doc, 'span', 'ag-pp-compact-model-pill');
       var compactPillDot = mkEl(doc, 'span', 'ag-pp-compact-pill-dot');
@@ -3085,6 +3095,7 @@
       PICKER_CSS: PICKER_CSS,
       buildPickerCss: buildPickerCss,
       ensureStyles: ensureStyles,
+      setStylesDisabled: setStylesDisabled,
       cleanupUiResiduals: cleanupUiResiduals,
       markPeriodicOwnedRoot: markPeriodicOwnedRoot,
       normalizePeriodicLang: normalizePeriodicLang,

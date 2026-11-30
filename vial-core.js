@@ -1027,6 +1027,8 @@
     let glState = null;
     let glCanvas = null;
     let glContextLost = false;
+    let glInitAttempted = false;
+    let disposed = false;
 
     const buildGlState = (gl) => {
       const prog = compileProgram(gl, VERT_SRC, FRAG_SRC);
@@ -1091,7 +1093,10 @@
       }
     };
 
-    if (typeof document !== 'undefined' && ctx2d) {
+    const ensureGl = () => {
+      if (disposed || glState || glContextLost || glInitAttempted || !ctx2d) return glState;
+      if (typeof document === 'undefined') return null;
+      glInitAttempted = true;
       try {
         glCanvas = document.createElement('canvas');
         if (glCanvas && typeof glCanvas.addEventListener === 'function') {
@@ -1106,7 +1111,8 @@
         if (typeof console !== 'undefined') console.warn('[vial-core] WebGL2 不可用，降级 2D：', err && err.message);
         glState = null;
       }
-    }
+      return glState;
+    };
 
     const getRendererMode = () => (glState && !glContextLost ? 'webgl2' : '2d');
     let lastPointer = null;
@@ -1581,7 +1587,7 @@
     };
 
     const stepInternal = (dtSec, isInitBoot) => {
-      if (!ctx2d) return;
+      if (disposed || !ctx2d) return;
       const dt = Math.max(0.001, Math.min(MAX_FRAME_DT, Number(dtSec || 0.016)));
       const st = resolveEffectiveState();
       phys.setStreaming(Boolean(st.streaming));
@@ -1599,6 +1605,11 @@
       const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
       const targetW = Math.round(cssW * dpr);
       const targetH = Math.round(cssH * dpr);
+      const isHiddenDoc = typeof document !== 'undefined' && document.hidden === true;
+      if (isInitBoot && (isHiddenDoc || canvas.isConnected === false || targetW <= 0 || targetH <= 0)) {
+        dirtyRender = true;
+        return;
+      }
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -1608,6 +1619,7 @@
       ctx2d.clearRect(0, 0, cssW, cssH);
 
       const snap = phys.readSnapshotInto(snapBuf);
+      if (!isHiddenDoc && targetW > 0 && targetH > 0) ensureGl();
 
       const glAlive =
         Boolean(glState && glCanvas && !glContextLost) &&
@@ -1740,6 +1752,7 @@
         };
       },
       dispose() {
+        disposed = true;
         if (canvas && canvas.removeEventListener) {
           canvas.removeEventListener('pointermove', onPointerMove);
           canvas.removeEventListener('pointerdown', onPointerDown);
@@ -1759,7 +1772,16 @@
           } catch {}
           glState = null;
         }
+        if (glCanvas) {
+          glCanvas.width = 0;
+          glCanvas.height = 0;
+        }
         glCanvas = null;
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        gradCache.clear();
       },
     };
   }

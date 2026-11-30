@@ -1014,7 +1014,7 @@ test('Issue #1 & perf guard: dual mascots (cat + clawd) track side-panel push/dr
   assert.equal(rectCalls, callsAfterInit, 'ResizeObserver path must use contentRect.width with 0 getBoundingClientRect reflows');
   assert.equal(/(?<![a-z-])width:0!important/.test(injectedTierCss), false, 'TIER_CSS must not use non-interpolable width:0!important');
   assert.equal(injectedTierCss.includes('flex:0 0 0!important'), false, 'TIER_CSS must not use non-interpolable flex:0 0 0!important');
-  assert.ok(injectedTierCss.includes('transform:scale(1.27)'), 'Tier 5 context-ring must scale via GPU transform');
+  assert.ok(injectedTierCss.includes('transform:scale(1.2)'), 'Tier 5 context-ring must scale via integer GPU transform');
   ctl.destroy();
   assert.equal(ftRoDisc, true, 'destroy() must disconnect pulse ResizeObserver');
 });

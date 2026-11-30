@@ -60,14 +60,14 @@ test('light-theme overlays avoid specificity inversion and dark fallback leaks a
     'palette="host" light block must declare light --ag-cs-popover-bg fallback (#FCFDFF)'
   );
 
-  // 2c. #193 [P0-1]: nav outline popover ::before bridge must only span 24..32px (left:-6px; width:8px) without occluding 4..24px trigger
+  // 2c. #193 [P0-1]: nav outline popover ::before bridge spans exact 24..33px (left:-7px; width:9px from 31px padding edge) without occluding 4..24px trigger
   const outlineBridgeLine = baseSection
     .split(/\r?\n/)
     .find((l) => l.includes('.ag-cs-nav-outline-popover::before{'));
   assert.ok(outlineBridgeLine, 'style.css must define .ag-cs-nav-outline-popover::before bridge');
   assert.ok(
-    outlineBridgeLine.includes('left:-6px;top:0;bottom:0;width:8px'),
-    'outline popover ::before bridge must be left:-6px;width:8px to avoid occluding trigger click zone'
+    outlineBridgeLine.includes('left:-7px;top:0;bottom:0;width:9px'),
+    'outline popover ::before bridge must be left:-7px;width:9px to close 1px hover gap without occluding trigger click zone'
   );
 
   // 3. .agy-toast & .toast-root must be included in the light override so they beat dark rule (0,3,1) in non-host light modes.

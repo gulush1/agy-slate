@@ -67,7 +67,9 @@
     let sparkQueue = [];
     let iconQueue = [];
     let unfoldQueue = [];
+    let queuedSet = new WeakSet();
     let unfoldRaf = 0;
+    let streamDirty = false;
     let wfClickTimer = 0;
     let convEntryTimer = 0;
     let convEntryRaf = 0;
@@ -95,6 +97,7 @@
     let sbIndex = -1;
     let sbCid = '';
     let sbRect = null;
+    let sbRow = null;
     let sbRunning = false;
     const runningCidMap = new Map();
     const runningRowMap = new WeakMap();
@@ -268,6 +271,7 @@
         try {
           prev.r.setEnd(tn, eOff);
           prev.e = eOff;
+          streamDirty = true;
           return true;
         } catch {}
       }
@@ -281,6 +285,7 @@
         r.setEnd(tn, eOff);
         buckets[0].add(r);
         fadeItems.push({ n: tn, s: sOff, e: eOff, r, b: 0, t: now });
+        streamDirty = true;
         const due = now + STREAM_FADE_STEP_MS;
         const earlier = !nextFadeDueAt || due < nextFadeDueAt;
         if (earlier) nextFadeDueAt = due;
@@ -388,6 +393,7 @@
       sparkQueue = [];
       iconQueue = [];
       unfoldQueue = [];
+      queuedSet = new WeakSet();
     };
 
     const applySingleSpark = (trig, brand, st) => {
@@ -536,15 +542,18 @@
       unfoldRaf = 0;
       if (isDestroyed() || unfoldQueue.length === 0) {
         unfoldQueue = [];
+        queuedSet = new WeakSet();
         return;
       }
-      let budget = 2;
+      let budget = 4;
       while (unfoldQueue.length > 0 && budget > 0) {
         const cb = unfoldQueue.pop();
+        if (cb) queuedSet.delete(cb);
         if (!cb || !isConn(cb)) continue;
-        if (ga(cb, 'aria-expanded') === 'false' && typeof cb.click === 'function') {
+        if (ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden') && typeof cb.click === 'function') {
           try {
             cb.click();
+            cb.blur?.();
           } catch {}
           budget--;
         }
@@ -555,33 +564,23 @@
     };
 
     const processOuterWf = (btn, pendingClicks) => {
-      if (!isConn(btn)) return;
-      const expanded = ga(btn, 'aria-expanded') === 'true';
-      let scope = btn.nextElementSibling;
-      if (!scope) {
-        let sib = btn.nextSibling;
-        while (sib && sib.nodeType && sib.nodeType !== 1) sib = sib.nextSibling;
-        scope = sib || null;
+      if (!isConn(btn) || clHas(btn, 'hidden')) return;
+      const exp = ga(btn, 'aria-expanded');
+      if (exp === 'true') {
+        queuedSet.delete(btn);
+        if (btn.__agWfSt) btn.__agWfSt.n = 0;
+        return;
       }
-      if (!scope) scope = peOf(btn);
-      const innerBtns = qsa(scope, '[data-testid="tool-group-collapsible"]');
-      if (expanded) {
-        setAttrIfChanged(btn, 'data-ag-cs-outer-open', '1');
-        for (const cb of innerBtns) {
-          if (cb !== btn && ga(cb, 'data-ag-cs-auto-unfolded') !== '1') {
-            sa(cb, 'data-ag-cs-auto-unfolded', '1');
-            if (ga(cb, 'aria-expanded') === 'false' && typeof cb.click === 'function') {
-              pendingClicks.push(cb);
-            }
-          }
-        }
-      } else if (ga(btn, 'data-ag-cs-outer-open') === '1') {
-        ra(btn, 'data-ag-cs-outer-open');
-        for (const cb of innerBtns) ra(cb, 'data-ag-cs-auto-unfolded');
-        const p = peOf(btn);
-        if (p && p !== scope) {
-          for (const el of qsa(p, '[data-ag-cs-auto-unfolded]')) ra(el, 'data-ag-cs-auto-unfolded');
-        }
+      if (exp === 'false') {
+        if (queuedSet.has(btn)) return;
+        const now = Date.now();
+        const st = btn.__agWfSt || (btn.__agWfSt = { n: 0, t: 0 });
+        if (now - st.t > 2000) st.n = 0;
+        if (st.n >= 3) return;
+        st.n += 1;
+        st.t = now;
+        sa(btn, 'data-ag-cs-auto-unfolded', '1');
+        if (typeof btn.click === 'function') pendingClicks.push(btn);
       }
     };
 
@@ -590,24 +589,31 @@
       if (pendingClicks.length <= 2 || typeof requestAnimationFrame !== 'function') {
         for (let i = 0; i < pendingClicks.length; i++) {
           const cb = pendingClicks[i];
-          if (isConn(cb) && ga(cb, 'aria-expanded') === 'false') {
+          if (isConn(cb) && ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden')) {
             try {
               cb.click();
+              cb.blur?.();
             } catch {}
           }
         }
         return;
       }
-      // 优先同步展开最新的 2 个工具组，其余历史组按帧每帧展开 2 个，避免切换长会话同步连环点击阻塞主线程
       for (let k = 0; k < 2 && pendingClicks.length > 0; k++) {
         const cb = pendingClicks.pop();
-        if (isConn(cb) && ga(cb, 'aria-expanded') === 'false') {
+        if (isConn(cb) && ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden')) {
           try {
             cb.click();
+            cb.blur?.();
           } catch {}
         }
       }
-      for (let i = 0; i < pendingClicks.length; i++) unfoldQueue.push(pendingClicks[i]);
+      for (let i = 0; i < pendingClicks.length; i++) {
+        const b = pendingClicks[i];
+        if (b && !queuedSet.has(b)) {
+          queuedSet.add(b);
+          unfoldQueue.push(b);
+        }
+      }
       if (!unfoldRaf && unfoldQueue.length > 0) unfoldRaf = rAF(pumpUnfoldQueue);
     };
 
@@ -627,18 +633,7 @@
             outers.add(node);
             continue;
           }
-          const prev = node.previousElementSibling;
-          if (prev && ga(prev, 'data-testid') === 'worked-for-collapsible') outers.add(prev);
           for (const b of qsa(node, '[data-testid="worked-for-collapsible"]')) outers.add(b);
-          let cur = peOf(node);
-          while (cur && cur !== d.body) {
-            const sib = cur.previousElementSibling;
-            if (sib && ga(sib, 'data-testid') === 'worked-for-collapsible') {
-              outers.add(sib);
-              break;
-            }
-            cur = peOf(cur);
-          }
         }
         for (const btn of outers) processOuterWf(btn, pendingClicks);
         flushPendingUnfoldClicks(pendingClicks);
@@ -648,14 +643,7 @@
       flushPendingUnfoldClicks(pendingClicks);
     };
 
-    const scheduleWorkedForClickSync = () => {
-      if (isDestroyed()) return;
-      if (wfClickTimer) CT(wfClickTimer);
-      wfClickTimer = ST(() => {
-        wfClickTimer = 0;
-        if (!isDestroyed()) syncWorkedForAutoUnfold();
-      }, 28);
-    };
+    const scheduleWorkedForClickSync = () => {};
 
     function findFormalConvViews() {
       const d = docOf(), out = [];
@@ -695,6 +683,7 @@
     const markLiftoffBubble = (conv) => {
       const bubble = qs(conv, '[data-testid="user-message-bubble"]');
       if (!bubble) return false;
+      streamDirty = true;
       sa(bubble, 'data-ag-cs-liftoff-bubble', '1');
       scheduleTransient(() => {
         if (isConn(bubble)) ra(bubble, 'data-ag-cs-liftoff-bubble');
@@ -702,72 +691,9 @@
       return true;
     };
 
-    const triggerHeroALiftoff = (formalConv, measuredRect = null) => {
-      const d = docOf();
-      if (!isMotionUltra() || !formalConv || !d) return;
-      const now = nowOf();
-      for (const n of qsa(d, '.ag-cs-liftoff-veil')) n.remove();
-      const veil = d.createElement('div');
-      veil.className = 'ag-cs-liftoff-veil';
-      sa(veil, 'aria-hidden', 'true');
-      sa(veil, 'data-ag-no-i18n', '');
-      sa(veil, 'data-ag-owned', '1');
-      const r = lastHomeRect;
-      setProp(veil, '--ag-lift-x', r && r.width > 0 ? `${Math.round(r.left + r.width / 2)}px` : '50%');
-      setProp(veil, '--ag-lift-y', r && r.height > 0 ? `${Math.round(r.top + r.height / 2)}px` : '58%');
-      const ring = d.createElement('div');
-      ring.className = 'ag-cs-liftoff-ring';
-      veil.appendChild(ring);
-      d.body?.appendChild(veil);
-      scheduleTransient(() => veil.remove(), 540);
+    const triggerHeroALiftoff = () => {};
 
-      const inputBox = qs(formalConv, '[data-testid="agent-input-box"]') || qs(d, '[data-testid="agent-input-box"]');
-      if (inputBox && typeof motionEngine?.spring === 'function') {
-        const nr = measuredRect || rectOf(inputBox);
-        const rawDelta = r && nr ? Math.round(r.top - nr.top) : -160;
-        const hostFade = Boolean(
-          closestOf(inputBox, '.animate-fade-in, .no-transitions') ||
-            closestOf(formalConv, '.no-transitions') ||
-            clHas(formalConv, 'no-transitions')
-        );
-        const dy = hostFade
-          ? Math.max(-24, Math.min(0, rawDelta === 0 ? -10 : Math.round(rawDelta * 0.08)))
-          : Math.max(-420, Math.min(-24, rawDelta === 0 ? -140 : rawDelta));
-        try {
-          motionEngine.spring(
-            inputBox,
-            [{ transform: `translateY(${dy}px) scale(${hostFade ? 0.996 : 0.985})` }, { transform: 'translateY(0) scale(1)' }],
-            { durationMs: hostFade ? 220 : 480, stiffness: hostFade ? 360 : 310, damping: hostFade ? 32 : 28, slot: 'liftoff-dock' }
-          );
-        } catch {}
-      }
-      liftoffBubbleUntil = markLiftoffBubble(formalConv) ? 0 : now + 900;
-      convAuraCtl?.triggerLiftoffEbb?.(now);
-    };
-
-    const triggerHeroBHomeReturn = () => {
-      if (!isMotionUltra()) return;
-      const home = qs(docOf(), '.agy-home');
-      if (!home) return;
-      rippleCtl?.triggerTideSwell?.();
-      if (typeof motionEngine?.stagger === 'function') {
-        const items = [qs(home, '[data-testid="home-greeting"]'), qs(home, '.ag-cs-home-panel'), qs(home, '[data-testid="agent-input-box"]')].filter(
-          Boolean
-        );
-        if (items.length > 0) {
-          try {
-            motionEngine.stagger(items, [{ transform: 'translateY(8px)' }, { transform: 'translateY(0px)' }], {
-              durationMs: 200,
-              delayStep: 20,
-              stepMs: 20,
-              stiffness: 360,
-              damping: 32,
-              slot: 'home-return',
-            });
-          } catch {}
-        }
-      }
-    };
+    const triggerHeroBHomeReturn = () => {};
 
     const guardMut = (fn) => (typeof runGuardedMut === 'function' ? runGuardedMut(fn) : fn());
     const setAttrSafe = (el, k, v) =>
@@ -778,6 +704,9 @@
 
     const isSidebarRowRunning = (row) => {
       if (!row) return false;
+      if (ga(row, 'data-testid') === 'conversation-row-sidebar') {
+        return Boolean(qs(row, '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]'));
+      }
       if (qs(row, '[data-testid="status-loading-spinner"]')) return true;
       const btns = qsa(row, 'button, [role="button"]');
       for (let i = 0; i < btns.length; i++) {
@@ -904,18 +833,23 @@
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
         const run = resolveSidebarRowRunning(r, isSidebarRowRunning(r), now);
+        const attn = !run && Boolean(qs(r, '[data-testid="attention-dot"], .agy-row-status > span.relative'));
+        const unread = !run && !attn && Boolean(qs(r, '[data-testid="status-unread-dot"]'));
         if (selIdx < 0 && ga(r, 'data-selected') === 'true') {
           selIdx = i;
           selRow = r;
           selRun = run;
         }
-        states.push([r, run]);
+        states.push([r, run, unread, attn]);
       }
       if (!selRow) return { e: false, i: -1, cid: '', r: null, rn: false, s: null, l: null, t: 0, st: states };
       const curCid = getSidebarRowCid(selRow);
-      const list = peOf(selRow);
+      if (sbInit && curCid && curCid === sbCid) {
+        return { e: false, i: selIdx, cid: curCid, r: selRow, rn: selRun, s: sbRect, l: null, t: 0, st: states };
+      }
+      const list = closestOf(selRow, '[data-testid="conversation-list-sidebar"]');
       const rr = rectOf(selRow);
-      const lr = rectOf(list);
+      const lr = list ? rectOf(list) : null;
       const stTop = list ? list.scrollTop || 0 : 0;
       const snap = rr
         ? {
@@ -936,7 +870,11 @@
       if (ga(d.documentElement, 'data-ag-cs-sidebar') === 'off') {
         for (const n of qsa(d, '.ag-cs-sidebar-glide-pill')) n.remove();
         if (snap.st) {
-          for (const [row] of snap.st) if (ha(row, 'data-ag-cs-row-running')) ra(row, 'data-ag-cs-row-running');
+          for (const [row] of snap.st) {
+            if (ha(row, 'data-ag-cs-row-running')) ra(row, 'data-ag-cs-row-running');
+            if (ha(row, 'data-ag-cs-row-unread')) ra(row, 'data-ag-cs-row-unread');
+            if (ha(row, 'data-ag-cs-row-attn')) ra(row, 'data-ag-cs-row-attn');
+          }
         }
         if (runHoldTimer) {
           CT(runHoldTimer);
@@ -947,13 +885,18 @@
         sbIndex = -1;
         sbCid = '';
         sbRect = null;
+        sbRow = null;
         sbRunning = false;
         return;
       }
       if (snap.st) {
-        for (const [row, run] of snap.st) {
+        for (const [row, run, unread, attn] of snap.st) {
           if (run) setAttrSafe(row, 'data-ag-cs-row-running', '1');
           else if (ha(row, 'data-ag-cs-row-running')) ra(row, 'data-ag-cs-row-running');
+          if (unread) setAttrSafe(row, 'data-ag-cs-row-unread', '1');
+          else if (ha(row, 'data-ag-cs-row-unread')) ra(row, 'data-ag-cs-row-unread');
+          if (attn) setAttrSafe(row, 'data-ag-cs-row-attn', '1');
+          else if (ha(row, 'data-ag-cs-row-attn')) ra(row, 'data-ag-cs-row-attn');
         }
       }
       if (snap.e) {
@@ -961,6 +904,7 @@
         sbIndex = -1;
         sbCid = '';
         sbRect = null;
+        sbRow = null;
         sbRunning = false;
         return;
       }
@@ -972,73 +916,24 @@
         sbIndex = selIdx;
         sbCid = curCid;
         sbRect = curSnap;
+        sbRow = selRow;
         sbRunning = targetRun;
         return;
       }
-      // 虚拟滚动增删上下行会让同一会话的 DOM 下标 selIdx 漂移；仅在真实切换会话 ID 时触发滑条与主区转场，消除滚动闪烁
       const sessionChanged = curCid && sbCid ? curCid !== sbCid : selIdx !== sbIndex;
-      if (sbIndex >= 0 && selIdx >= 0 && sessionChanged && sbRect && curSnap && !(suppressEntryMotionUntil > nowOf())) {
-        const fromRect = listRect
-          ? { left: listRect.left + sbRect.rx, top: listRect.top + sbRect.ry - scrollTop, width: sbRect.width, height: sbRect.height }
-          : sbRect;
-        if (isMotionStandardOrUltra()) {
-          for (const n of qsa(d, '.ag-cs-sidebar-glide-pill')) n.remove();
-          const pill = d.createElement('div');
-          pill.className = 'ag-cs-sidebar-glide-pill';
-          sa(pill, 'aria-hidden', 'true');
-          sa(pill, 'data-ag-no-i18n', '');
-          sa(pill, 'data-ag-owned', '1');
-          if (targetRun) sa(pill, 'data-ag-cs-glide-running', '1');
-          else if (sbRunning) sa(pill, 'data-ag-cs-glide-from-running', '1');
-          for (const [k, v] of [
-            ['position', 'fixed'],
-            ['z-index', '38'],
-            ['pointer-events', 'none'],
-            ['left', `${Math.round(curSnap.left)}px`],
-            ['top', `${Math.round(curSnap.top)}px`],
-            ['width', `${Math.round(curSnap.width)}px`],
-            ['height', `${Math.round(curSnap.height)}px`],
-          ]) {
-            setProp(pill, k, v);
-          }
-          d.body?.appendChild(pill);
-          try {
-            motionEngine?.glideIndicator?.(pill, fromRect, curSnap, { durationMs: 240, stiffness: 390, damping: 32, mass: 0.9 });
-          } catch {}
-          scheduleTransient(() => pill.remove(), 260);
-        }
-        if (isMotionUltra()) {
-          const dir = selIdx < sbIndex ? 'down' : 'up';
-          const vps = [];
-          for (const vp of qsa(d, '[data-testid="autoscroll-viewport"]')) {
-            if (!closestOf(vp, '[data-testid="subagent-tab-conversation"]')) vps.push(vp);
-          }
-          const matchedVp = curCid
-            ? vps.find((vp) => ga(closestOf(vp, '[data-cascade-id]'), 'data-cascade-id') === curCid)
-            : null;
-          const targets = matchedVp ? [matchedVp] : vps;
-          for (const vp of targets) {
-            sa(vp, 'data-ag-cs-stage-glide', dir);
-            const kids = vp.children ? AF(vp.children) : [];
-            const glideKids = kids.slice(Math.max(0, kids.length - 3));
-            for (const ch of glideKids) sa(ch, 'data-ag-cs-glide-item', dir);
-            scheduleTransient(() => {
-              if (isConn(vp) && ga(vp, 'data-ag-cs-stage-glide') === dir) ra(vp, 'data-ag-cs-stage-glide');
-              for (const ch of glideKids) {
-                if (isConn(ch) && ga(ch, 'data-ag-cs-glide-item') === dir) ra(ch, 'data-ag-cs-glide-item');
-              }
-            }, 220);
-          }
-        }
+      if (sessionChanged) {
+        for (const n of qsa(d, '.ag-cs-sidebar-glide-pill')) n.remove();
       }
       sbIndex = selIdx;
       sbCid = curCid;
-      sbRect = curSnap;
+      if (curSnap) sbRect = curSnap;
+      sbRow = selRow;
       sbRunning = targetRun;
     };
 
     const applyCaustic = (el) => {
       if (!el || !isMotionUltra()) return;
+      streamDirty = true;
       sa(el, 'data-ag-cs-caustic', '1');
       scheduleTransient(() => {
         if (isConn(el)) ra(el, 'data-ag-cs-caustic');
@@ -1156,6 +1051,7 @@
         transientTimers.delete(fiberTimer);
         fiberTimer = 0;
       }
+      streamDirty = true;
       sa(card, 'data-ag-cs-fiber-camp', camp);
       fiberTimer = scheduleTransient(() => {
         fiberTimer = 0;
@@ -1202,6 +1098,7 @@
       }
       const target = idx >= 0 && idx < turns.length ? turns[idx] : null;
       if (!target) return;
+      streamDirty = true;
       sa(target, 'data-ag-cs-sonar', '1');
       scheduleTransient(() => {
         if (isConn(target)) ra(target, 'data-ag-cs-sonar');
@@ -1286,6 +1183,7 @@
     };
 
     const flushAllStreamArtifacts = (immediate = true) => {
+      streamDirty = false;
       scannedNodes = new WeakSet();
       seenBlocks = new WeakSet();
       const force = immediate || !canStreamMotion() || isDestroyed();
@@ -1357,6 +1255,7 @@
 
     const markStreamClass = (el, cls, dur = 300) => {
       if (!el?.[K_CL] || clHas(el, cls)) return false;
+      streamDirty = true;
       runGuardedMut(() => el[K_CL].add(cls));
       let map = expirableClasses.get(el);
       if (!map) {
@@ -1538,6 +1437,12 @@
     };
 
     const syncDualStreamEngine = () => {
+      if (streamObs) {
+        try { streamObs.disconnect(); } catch {}
+        streamRoots.clear();
+      }
+      if (streamDirty) flushAllStreamArtifacts(true);
+      return;
       const active = canStreamMotion() && isConvRunning();
       const views = active ? findFormalConvViews() : [];
       if (!active || views.length === 0) {
@@ -1664,22 +1569,6 @@
         if (trig && r && r.width > 0 && r.height > 0) {
           setProp(ov, '--ag-origin-x', `${Math.round(Math.max(-40, Math.min(r.width + 40, trig.x - r.left)))}px`);
           setProp(ov, '--ag-origin-y', `${Math.round(Math.max(-40, Math.min(r.height + 40, trig.y - r.top)))}px`);
-        }
-        let idx = 0;
-        for (const item of qsa(ov, '[role="option"], [role="menuitem"], [data-testid]')) {
-          const role = ga(item, 'role');
-          const tid = ga(item, 'data-testid') || '';
-          if (
-            role === 'option' ||
-            role === 'menuitem' ||
-            tid.startsWith('overview-panel-row-') ||
-            tid === 'subagent-node' ||
-            tid === 'artifact-row'
-          ) {
-            setProp(item, '--ag-row-i', String(idx++));
-            setAttrIfChanged(item, 'data-ag-row-stagger', '1');
-            if (idx >= 12) break;
-          }
         }
       }
     };

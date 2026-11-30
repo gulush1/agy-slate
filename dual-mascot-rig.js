@@ -1333,7 +1333,7 @@
       if (!root) return false;
       return isFn(root.getAttribute) && root.getAttribute(PM) === 'chat';
     };
-    const readDpr = () => min((win?.devicePixelRatio) || 1, 2);
+    const readDpr = () => max(1, min(2, round((win?.devicePixelRatio) || 1)));
     let dpr = readDpr();
     const rand = (a, b) => a + random() * (b - a);
     const ticksIn = (minMs, maxMs) => max(1, round(rand(minMs, maxMs) / TICK));
@@ -1765,10 +1765,10 @@
       } catch {}
     };
     const initHostW = hostEl.clientWidth;
-    let hasMeasuredHostWidth = typeof initHostW === 'number' && initHostW > 0;
+    let hasMeasuredHostWidth = typeof initHostW === 'number' && initHostW >= 96;
     let cachedHostWidth = hasMeasuredHostWidth ? initHostW : 0;
     const isMockHostWidth = hasOwn(hostEl, 'clientWidth');
-    let pdOn = false, reboundTm = null, resizeRaf = 0, pendPrevW = 0, pendNextW = 0;
+    let pdOn = false, reboundTm = null, resizeRaf = 0, typeRenderRaf = 0, pendPrevW = 0, pendNextW = 0;
     const isStageResizing = () =>
       Boolean(pdOn || (doc?.documentElement && doc.documentElement.getAttribute?.(RESIZE_ATTR) === '1'));
     const snapRot = (deg) => {
@@ -1796,7 +1796,7 @@
       }
     };
     if (win && isFn(win.addEventListener)) {
-      const onPd = () => { pdOn = true; }, onPu = () => { pdOn = false; }, pOpt = { capture: true, passive: true };
+      const onPd = () => { pdOn = true; }, onPu = () => { pdOn = false; onStageResizeReleased(); }, pOpt = { capture: true, passive: true };
       win.addEventListener('pointerdown', onPd, pOpt);
       win.addEventListener('pointerup', onPu, pOpt);
       win.addEventListener('pointercancel', onPu, pOpt);
@@ -1940,7 +1940,7 @@
       }
     };
     const handleStageWidthResize = (prevW, nw) => {
-      if (disposed || !isFin(nw) || nw <= 0 || nw === prevW) return;
+      if (disposed || !isFin(nw) || nw < 96 || nw === prevW) return;
       const now = nowMs(), nextMaxX = maxXFor(nw), mains = activeMainActors(), resizingNow = isStageResizing();
       if (nw < prevW) {
         if (reboundTm) { clearTimeout(reboundTm); pendingTimers.delete(reboundTm); reboundTm = null; }
@@ -1969,7 +1969,13 @@
         }
         return;
       }
-      if (!mains.some((a) => freeMain(a) && a.sideEdgeSnap && a.sidePushOriginX != null)) return;
+      if (!mains.some((a) => freeMain(a) && a.sideEdgeSnap && a.sidePushOriginX != null)) {
+        if (nw - prevW >= 32) {
+          resetHomePositions(true);
+          renderAllFrames(now);
+        }
+        return;
+      }
       let needReb = false;
       const prevMaxX = maxXFor(prevW);
       for (const a of mains) {
@@ -2014,9 +2020,15 @@
           // 仅读取 contentRect.width，杜绝折叠/空帧回退读 hostEl.clientWidth 触发同步回流
           const nw = cr && typeof cr.width === 'number' ? round(cr.width) : 0;
           const dprChanged = syncStageDpr();
-          if (nw > 0) {
+          if (nw >= 96) {
+            if (!hasMeasuredHostWidth) {
+              hasMeasuredHostWidth = true;
+              cachedHostWidth = nw;
+              resetHomePositions(false);
+              renderAllFrames();
+              return;
+            }
             const prevW = cachedHostWidth || 720;
-            hasMeasuredHostWidth = true;
             cachedHostWidth = nw;
             if (nw !== prevW) schedStageResize(prevW, nw);
           }
@@ -2030,12 +2042,12 @@
       if (isMockHostWidth) return hostEl.clientWidth || 720;
       if (!hasMeasuredHostWidth) {
         const w = hostEl.clientWidth;
-        if (typeof w === 'number' && w > 0) {
+        if (typeof w === 'number' && w >= 96) {
           cachedHostWidth = w;
           hasMeasuredHostWidth = true;
         }
       }
-      return cachedHostWidth || 720;
+      return cachedHostWidth || (hostEl.clientWidth >= 96 ? hostEl.clientWidth : 720);
     };
 
     const stageBoundsX = () => {
@@ -2240,7 +2252,7 @@
       const pos = getRestPositions();
       for (const id of activeMainIds()) {
         const a = actors[id];
-        if (a.dragging || a.stackedOn) continue;
+        if (a.dragging || a.stackedOn || a.ballisticActive || a.leap) continue;
         a.sideEdgeSnap = false;
         a.sidePushOriginX = null;
         a.sideEdgeOffset = 0;
@@ -2250,6 +2262,9 @@
           a.overridePose = 'walk';
           a.overrideUntil = nowMs() + 380;
           a.overrideRot = 0;
+          a.glideWalk = true;
+        } else {
+          a.glideWalk = false;
         }
         a.x = target;
         if (a.y > 0) a.y = 0;
@@ -2303,6 +2318,7 @@
       if (actor.overridePose && now >= actor.overrideUntil) {
         actor.overridePose = null;
         actor.overrideRot = 0;
+        actor.glideWalk = false;
         actor.mirror = false;
         actor.faceDir = null;
         actor.clipParam = null;
@@ -2579,8 +2595,8 @@
 
     // 迷你蟹坐标：translateX 相对迷你堆左缘（宿主 left 12px），精灵中心在画布 20px 处
     const crabHostCenter = (mc) => 12 + mc.lastX + 20;
-    const crabSafeX = (x) => min(clampActorX(9999) - 132, max(2, round(x)));
     const crabMaxX = () => max(40, readStageWidth() - 52);
+    const crabSafeX = (x) => clamp(round(x), 2, max(2, min(crabMaxX(), clampActorX(9999) - 48)));
     const nearestFreeCrab = (hx) =>
       miniCrabs
         .filter((mc) => !mc.act || tickIdx - mc.act.start < 0)
@@ -2791,7 +2807,7 @@
         const st = seqStep(a);
 
         // 待机巡逻位移（每拍定步推进，底下散步时稳稳驮着头顶整串伙伴同步移动）
-        if (pose === 'walk' && !a.dragging && !a.stackedOn && !a.leap && now < a.overrideUntil && !reducedMotion && a.walkStepTick !== tickIdx) {
+        if (pose === 'walk' && !(now < a.overrideUntil && a.glideWalk) && !a.dragging && !a.stackedOn && !a.leap && now < a.overrideUntil && !reducedMotion && a.walkStepTick !== tickIdx) {
           a.walkStepTick = tickIdx;
           const stepPx = now < a.passBoostUntil ? 1.4 * 1.55 : 1.4;
           a.x = clampActorX(a.x + a.patrolDir * stepPx);
@@ -3203,6 +3219,7 @@
       actor.overridePose = pose;
       actor.overrideUntil = now + durationMs;
       actor.overrideRot = opts.rot || 0;
+      actor.glideWalk = false;
       actor.mirror = !!opts.mirror;
       actor.faceDir = opts.face || null;
       actor.clipParam = opts.param ?? null;
@@ -3232,6 +3249,7 @@
       if (!opts.keepPose) {
         ent.overridePose = null;
         ent.overrideUntil = 0;
+        ent.glideWalk = false;
       }
       ent.overrideRot = 0;
       ent.balRot = 0;
@@ -4521,7 +4539,7 @@
 
       const mains = activeMainActors();
       const freeG = (e) => !e.dragging && !e.ballisticActive && !e.stackedOn && !e.leap && e.y === 0;
-      const isWalk = (a) => resolvePoseFor(a, now) === 'walk' && now < a.overrideUntil;
+      const isWalk = (a) => resolvePoseFor(a, now) === 'walk' && now < a.overrideUntil && !(now < a.overrideUntil && a.glideWalk);
       for (let i = 0; i < mains.length; i++) {
         const a = mains[i];
         if (!freeG(a)) continue;
@@ -4702,11 +4720,28 @@
       },
       browser(workers, partners) {
         for (const w of workers) {
+          const free0 = actorFree(w, nowMs());
           const startX = w.x, dir = startX > readStageWidth() * 0.5 ? -1 : 1;
           startClip(w, 'slashBrowser', 2600, { mirror: dir < 0 });
-          if (!reducedMotion && !w.stackedOn && !w.dragging) {
+          if (!reducedMotion && free0) {
             w.x = clampActorX(startX + dir * 28);
-            later(2200, () => { if (!disposed && actors[w.id] === w && !w.dragging && !w.stackedOn) resetHomePositions(true); });
+            enforceGroundSeparation();
+            later(2200, () => {
+              const now1 = nowMs();
+              if (disposed || actors[w.id] !== w || !actorFree(w, now1)) return;
+              const homeX = getRestPositions()[w.id];
+              const targetX = isFin(homeX) ? homeX : startX;
+              if (!reducedMotion && abs(w.x - targetX) > 6 && w.y === 0) {
+                w.overridePose = 'walk';
+                w.overrideUntil = now1 + 380;
+                w.overrideRot = 0;
+                w.glideWalk = true;
+              }
+              w.x = targetX;
+              enforceGroundSeparation();
+              renderAllFrames(now1);
+              syncHeartbeat();
+            });
           }
         }
         for (const p of partners) startClip(p, 'wow', 2200, { sym: 'spark' });
@@ -4769,17 +4804,8 @@
         lastVialWarnAt = wallNow;
         const leftPet = mains.reduce((best, cur) => (cur.x < best.x ? cur : best), mains[0]);
         if (leftPet.dragging || leftPet.stackedOn) return;
-        const origX = leftPet.x;
-        if (!reducedMotion) leftPet.x = clampActorX(16);
-        startClip(leftPet, 'worry', 2200, { face: 'left', mirror: true, sym: 'sweat' });
+        startClip(leftPet, 'worry', 2200, { sym: 'sweat' });
         recordInteraction('vial-high', leftPet.id, nowMs());
-        later(2300, () => {
-          if (!disposed && actors[leftPet.id] === leftPet && !leftPet.dragging && !leftPet.stackedOn) {
-            leftPet.x = clampActorX(origX);
-            resetHomePositions(true);
-            renderAllFrames();
-          }
-        });
       },
       'aura-complete'() {
         const now = nowMs();
@@ -4993,7 +5019,7 @@
     renderAllFrames();
     syncHeartbeat();
 
-    return {
+    const api = {
       setState(next = {}) {
         const prev = [popoverRightWidth, camp, streaming, streamTier, hasError, yieldMode, leapOffsetY, miniPileEnabled, quadEnabled, orchestrator, reducedMotion, mascotSpec];
         if (next.camp !== undefined) camp = normalizeCamp(next.camp);
@@ -5241,7 +5267,11 @@
             });
           }, 450);
         }
-        renderAllFrames(now);
+        if (win && isFn(win.requestAnimationFrame)) {
+          if (!typeRenderRaf) typeRenderRaf = win.requestAnimationFrame(() => { typeRenderRaf = 0; if (!disposed) renderAllFrames(nowMs()); });
+        } else {
+          renderAllFrames(now);
+        }
       },
       setRimLight(n = null) {
         if (disposed) return;
@@ -5359,6 +5389,13 @@
         if (!isVramSleepState() && !isWindowBlurred() && !isPpOpen()) renderAllFrames();
       },
       syncPowerState: syncPwr,
+      reattach() {
+        if (disposed) return;
+        cachedHostWidth = hostEl.clientWidth >= 96 ? hostEl.clientWidth : cachedHostWidth;
+        if (hostEl.clientWidth >= 96) hasMeasuredHostWidth = true;
+        resetHomePositions(false);
+        renderAllFrames();
+      },
       dispose() {
         disposed = true;
         rim.on = false;
@@ -5374,6 +5411,7 @@
         if (dragRafId && cAF) { try { cAF(dragRafId); } catch {} dragRafId = 0; }
         dragRafPending = false;
         if (resizeRaf && cAF) { try { cAF(resizeRaf); } catch {} resizeRaf = 0; }
+        if (typeRenderRaf && cAF) { try { cAF(typeRenderRaf); } catch {} typeRenderRaf = 0; }
         clearTimeout(pauseTimer);
         clearTimeout(theaterTimer);
         pendingTimers.forEach((t) => clearTimeout(t));
@@ -5393,8 +5431,13 @@
         } catch {}
         cleanups.forEach((fn) => fn());
         for (const n of [miniGroupEl, ...liveMains.map((a) => a.el), fxCanvas, habitatCanvas]) rmNode(n);
+        if (hostEl && (!hostEl.__agMascotApi || hostEl.__agMascotApi === api)) {
+          delete hostEl.__agMascotApi;
+        }
       },
     };
+    hostEl.__agMascotApi = api;
+    return api;
   }
 
   const mascotArt = {

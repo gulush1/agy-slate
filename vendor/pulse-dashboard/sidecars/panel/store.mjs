@@ -439,7 +439,8 @@ export class MetricsStore {
         this.startBackground(scope, id, entry, current);
         return entry.data || null;
       }
-      const raw = await this.client.trajectory(id, { force, isCurrent: current });
+      const summaryHint = this.summaries.find((s) => s && String(s.id || '').toLowerCase() === id) || null;
+      const raw = await this.client.trajectory(id, { force, isCurrent: current, summary: summaryHint });
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
       if (this.onTrajectory) {
         try {

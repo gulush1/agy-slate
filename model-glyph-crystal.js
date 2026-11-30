@@ -146,14 +146,15 @@
 
     const syncModelMenuAttrs = (panel) => {
       const h = getRootHtml(), ov = cl(panel, '.agy-overlay');
+      if (h && ha(h, 'data-ag-cs-model-menu')) ra(h, 'data-ag-cs-model-menu');
       if (panel) {
-        h && setAttrIfChanged(h, 'data-ag-cs-model-menu', '1');
         mOv && mOv !== ov && ra(mOv, 'data-ag-cs-model-overlay');
         ov && setAttrIfChanged(ov, 'data-ag-cs-model-overlay', '1');
         mOv = ov;
       } else {
-        ra(h, 'data-ag-cs-model-menu'); ra(mOv, 'data-ag-cs-model-overlay'); mOv = null;
-        qa(docOf(), '[data-ag-cs-model-overlay]').forEach((e) => ra(e, 'data-ag-cs-model-overlay'));
+        if (mOv) { ra(mOv, 'data-ag-cs-model-overlay'); mOv = null; }
+        const leftover = qa(docOf(), '[data-ag-cs-model-overlay]');
+        if (leftover.length) leftover.forEach((e) => ra(e, 'data-ag-cs-model-overlay'));
       }
     };
 
@@ -211,7 +212,7 @@
         className,
         size,
         '0 0 24 24',
-        `<path d="M12 1.2c.25 0 .47.17.53.41c.21.79.48 1.56.8 2.31c1.23 2.86 3.39 5.02 6.25 6.25c.75.32 1.52.59 2.31.8c.24.06.41.28.41.53s-.17.47-.41.53a16 16 0 0 0-2.31.8c-2.86 1.23-5.02 3.39-6.25 6.25c-.32.75-.59 1.52-.8 2.31a.55.55 0 0 1-.53.41a.55.55 0 0 1-.53-.41a16 16 0 0 0-.8-2.31c-1.23-2.86-3.39-5.02-6.25-6.25a16 16 0 0 0-2.31-.8A.55.55 0 0 1 1.2 12c0-.25.17-.47.41-.53c.79-.21 1.56-.48 2.31-.8c2.86-1.23 5.02-3.39 6.25-6.25c.32-.75.59-1.52.8-2.31c.06-.24.28-.41.53-.41Z" fill="${monochrome ? 'currentColor' : '#669DF6'}"/>`
+        `<path d="M12 1.2c.26 0 .5.19.56.43c.21.84.51 1.65.84 2.42c1.29 3.01 3.54 5.26 6.55 6.55c.77.33 1.58.63 2.42.84c.24.06.43.3.43.56c0 .26-.19.5-.43.56c-.84.21-1.65.51-2.42.84c-3.01 1.29-5.26 3.54-6.55 6.55c-.33.77-.63 1.58-.84 2.42c-.06.24-.3.43-.56.43c-.26 0-.5-.19-.56-.43c-.21-.84-.51-1.65-.84-2.42c-1.29-3.01-3.54-5.26-6.55-6.55c-.77-.33-1.58-.63-2.42-.84c-.24-.06-.43-.3-.43-.56c0-.26.19-.5.43-.56c.84-.21 1.65-.51 2.42-.84c3.01-1.29 5.26-3.54 6.55-6.55c.33-.77.63-1.58.84-2.42c.06-.24.3-.43.56-.43Z" fill="${monochrome ? 'currentColor' : '#669DF6'}"/>`
       );
     };
 
@@ -231,7 +232,7 @@
       return svgW(
         'ag-cs-model-glyph-svg',
         16,
-        '-4 -4 32 32',
+        '0 0 24 24',
         '<g class="ag-cs-glyph-orbit-group"><ellipse class="ag-cs-glyph-orbit" cx="12" cy="12" rx="14.5" ry="6.2" transform="rotate(-24 12 12)"/><circle class="ag-cs-glyph-sat is-a" cx="25.2" cy="6.1" r="1.65"/><circle class="ag-cs-glyph-sat is-b" cx="-1.2" cy="17.9" r="1.25"/></g>' +
           `<path class="ag-cs-glyph-body" d="${d}" fill-rule="evenodd"/><circle class="ag-cs-glyph-core" cx="12" cy="12" r="${brand === 'gemini' ? '2.7' : '2.1'}"/>` +
           fixedLock
@@ -246,27 +247,7 @@
       });
 
       const info = parseModelTriggerInfo(modelBtn);
-      if (!isComposerRestyleEnabled()) {
-        qa(modelBtn, '.ag-cs-model-glyph').forEach((n) => n.remove());
-        return info;
-      }
-
-      let glyph = qs(modelBtn, '.ag-cs-model-glyph'), created = false;
-      if (!glyph) {
-        glyph = mk('span', 'ag-cs-model-glyph');
-        sa(glyph, 'data-icon', '1'); sa(glyph, 'aria-hidden', 'true'); sa(glyph, 'data-ag-no-i18n'); sa(glyph, 'data-ag-owned', '1');
-        created = true;
-      }
-      if (modelBtn.firstChild !== glyph) modelBtn.insertBefore(glyph, modelBtn.firstChild);
-      const isMono = readRootAccentTone() === 'mono', monoStr = isMono ? '1' : '0', prevMono = ga(glyph, 'data-mono');
-      if (created || ga(glyph, 'data-brand') !== info.brand || ga(glyph, 'data-tier') !== info.tier || prevMono !== monoStr) {
-        sa(glyph, 'data-brand', info.brand); sa(glyph, 'data-tier', info.tier); sa(glyph, 'data-mono', monoStr);
-        glyph.innerHTML = buildModelGlyphInnerSvg(info.brand, info.tier, isMono);
-        if (!created && prevMono === monoStr && !motionReduced()) {
-          glyph[K_CL].remove('is-pulsing');
-          rAF(() => { if (glyph[K_IC]) glyph[K_CL].add('is-pulsing'); });
-        }
-      }
+      qa(modelBtn, '.ag-cs-model-glyph').forEach((n) => n.remove());
       return info;
     };
 
@@ -313,7 +294,7 @@
           sa(glyph, 'data-brand', info.brand); sa(glyph, 'data-tier', info.tier); sa(glyph, 'data-selected', selStr); sa(glyph, 'data-mono', monoStr);
           glyph.innerHTML = buildPanelRowGlyphSvg(info.brand, info.tier, isSelected, isMono);
           sp(glyph, 'opacity', isSelected ? '1' : '0.78');
-          sp(glyph, 'filter', isSelected && info.brand !== 'openai' && !isMono ? 'drop-shadow(0 0 3px var(--glyph-glow))' : 'none');
+          sp(glyph, 'filter', 'none');
         }
       }
     };
@@ -351,6 +332,20 @@
       if (!trk) return 1;
       let w = trk === mTrk && mTrkWidth > 4 ? mTrkWidth : 0;
       if (!(w > 4)) { w = trk.clientWidth || rc(trk)?.width || 220; if (trk === mTrk && w > 4) mTrkWidth = w; }
+      const clipR = (trk.style?.getPropertyValue?.('--ces-clip-r') || qs(trk, '.ces-fill')?.style?.getPropertyValue?.('--ces-clip-r') || '').trim();
+      if (clipR && w > 4) {
+        if (clipR.endsWith('%')) {
+          const pctR = pF(clipR);
+          if (isF(pctR)) return clamp01(1 - pctR / 100);
+        }
+        const mCalcR = clipR.match(/calc\(\s*\(\s*100%\s*-\s*([0-9.]+)px\s*\)\s*\*\s*([0-9.eE+-]+)(?:\s*\+\s*([0-9.]+)px)?\s*\)/);
+        if (mCalcR) {
+          const spanSub = pF(mCalcR[1]), remP = pF(mCalcR[2]), extra = mCalcR[3] ? pF(mCalcR[3]) : 0;
+          if (isF(spanSub) && isF(remP)) return clamp01(1 - ((w - spanSub) * remP + extra) / w);
+        }
+        const pxR = pF(clipR);
+        if (isF(pxR)) return clamp01(1 - pxR / w);
+      }
       const raw = trk.style?.getPropertyValue?.('--ces-fill')?.trim() || '';
       if (raw && w > 4) {
         const mCalc = raw.match(/calc\(\s*([0-9.]+)px\s*\+\s*\(100%\s*-\s*([0-9.]+)px\)\s*\*\s*([0-9.eE+-]+)\s*\)/);
@@ -362,10 +357,21 @@
         if (isF(px)) return clamp01(px / w);
       }
       const knob = trk === mTrk ? getCachedKnob(trk) : qs(trk, '.ces-knob');
-      if (knob && typeof knob.offsetLeft === 'number' && knob.offsetLeft > 0 && w > 4) return clamp01(knob.offsetLeft / w);
+      if (knob && w > 4) {
+        const mTf = (knob.style?.transform || '').match(/translate(?:3d|X)\(\s*([+-]?[0-9.]+)px/);
+        if (mTf) {
+          const kx = pF(mTf[1]);
+          if (isF(kx)) return clamp01(kx <= 11.5 ? 0 : kx / w);
+        }
+        if (typeof knob.offsetLeft === 'number' && knob.offsetLeft > 0) return clamp01(knob.offsetLeft / w);
+      }
       if (w > 4) {
-        const maxV = pF(ga(trk, 'aria-valuemax')), nowV = pF(ga(trk, 'aria-valuenow'));
-        if (isF(maxV) && maxV > 0 && isF(nowV)) return clamp01((14 + (w - 28) * (nowV / maxV)) / w);
+        const ariaHost = cl(trk, '.ces-root') || trk;
+        const maxV = pF(ga(ariaHost, 'aria-valuemax')), nowV = pF(ga(ariaHost, 'aria-valuenow'));
+        if (isF(maxV) && maxV > 0 && isF(nowV)) {
+          const kr = clHas(trk, 'ag-cs-orch-track') ? 11 : ga(ariaHost, 'data-theme') === 'claude' ? 12 : 14;
+          return nowV <= 0 ? 0 : clamp01((kr + (w - kr * 2) * (nowV / maxV)) / w);
+        }
       }
       return 1;
     };
@@ -376,7 +382,7 @@
       if (!knob) { knobPrismHot = false; mKnobRect = null; return; }
       const clr = () => { if (knobPrismHot) { sp(knob, '--knob-px', '-9999px'); sp(knob, '--knob-py', '-9999px'); knobPrismHot = false; } };
       if (motionReduced() || readRootAmbientFloat() <= 0.001 || !(clientX > -1000 && clientY > -1000)) { clr(); return; }
-      const fillSig = trk?.style?.getPropertyValue?.('--ces-fill') || '', now = nowMs();
+      const fillSig = `${trk?.style?.getPropertyValue?.('--ces-clip-r') || qs(trk, '.ces-fill')?.style?.getPropertyValue?.('--ces-clip-r') || ''}|${trk?.style?.getPropertyValue?.('--ces-fill') || ''}|${knob.style?.transform || ''}`, now = nowMs();
       let rect = mKnobRect;
       if (!rect || fillSig !== mKnobFillSig || now - mKnobRectAt > 120) {
         rect = rc(knob);

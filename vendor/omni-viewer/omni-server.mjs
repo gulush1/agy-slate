@@ -223,6 +223,7 @@ export function isSensitiveFilePath(filePath) {
   const base = path.posix.basename(normalized).toLowerCase();
   if (!base) return false;
   if (base === '.env' || base.startsWith('.env.')) return true;
+  if (base === 'devtoolsactiveport') return true;
   if (/^obsidian-prism-thought.*\.json(?:\.tmp)?$/i.test(base)) return true;
   if (SENSITIVE_BASENAMES.has(base)) return true;
   const ext = path.posix.extname(base);
@@ -232,6 +233,13 @@ export function isSensitiveFilePath(filePath) {
   for (let i = 0; i < segs.length; i++) {
     if (SENSITIVE_DIR_SEGMENTS.has(segs[i])) return true;
     if (segs[i] === 'thought-translator' && base.endsWith('.json')) return true;
+    if (
+      (segs[i] === 'conversations' || segs[i] === 'conversations_archive') &&
+      i < segs.length - 1 &&
+      /\.(?:db|sqlite|sqlite3)(?:-(?:wal|shm|journal))?$/i.test(base)
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -670,14 +678,16 @@ export class OmniServer {
     if (typeof origin !== 'string' || !origin || origin === 'null' || /[\r\n\s]/.test(origin)) {
       return false;
     }
-    const lowOrigin = origin.toLowerCase();
+    const lowOrigin = origin.toLowerCase().replace(/\/+$/, '');
     if (/^(?:vscode-file|app):\/\/[a-z0-9._-]+(?:\/[^\s]*)?$/.test(lowOrigin)) {
       return true;
     }
-    if (/^file:\/\/[^\s]*$/.test(lowOrigin)) {
-      return true;
-    }
-    return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(lowOrigin);
+    const selfOrigin = this.baseUrl
+      ? this.baseUrl.toLowerCase().replace(/\/+$/, '')
+      : this.port > 0
+        ? `http://127.0.0.1:${this.port}`
+        : '';
+    return Boolean(selfOrigin && lowOrigin === selfOrigin);
   }
 
   _resolveCorsHeaders(req, { isSandbox = false } = {}) {

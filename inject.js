@@ -85,14 +85,21 @@ function log(...args) {
   console.log(line);
   if (WATCH) {
     try {
-      fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${line}\n`);
+      fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${line}\n`, { encoding: 'utf8', mode: 0o600 });
     } catch {}
   }
 }
 
 function shortTitle(page) {
-  const t = sanitizeSecretText(page.title || page.url || '');
-  return t.length > 60 ? t.slice(0, 57) + '...' : t;
+  const id = String(page?.id || page?.pageId || 'unknown').slice(0, 16);
+  const rawUrl = String(page?.url || '');
+  let route = 'home';
+  if (/\/c\/[0-9a-f-]+/i.test(rawUrl) || /[?&#]c=/i.test(rawUrl) || /\/c(?:\/|$)/i.test(rawUrl)) {
+    route = '/c/';
+  } else if (/^(?:devtools|chrome-extension|chrome):/i.test(rawUrl)) {
+    route = rawUrl.split(':')[0].toLowerCase();
+  }
+  return `page:${id} (${route})`;
 }
 
 function serializeJsonForEval(val) {
@@ -591,7 +598,8 @@ function acquireLock() {
 async function watch() {
   acquireLock();
   try {
-    fs.writeFileSync(LOG_FILE, '');
+    fs.writeFileSync(LOG_FILE, '', { encoding: 'utf8', mode: 0o600 });
+    try { fs.chmodSync(LOG_FILE, 0o600); } catch {}
   } catch {}
   log(`[*] Obsidian Prism 守护模式启动 (PID ${process.pid})，每 2 秒检查一次窗口`);
 

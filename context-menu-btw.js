@@ -15,18 +15,18 @@
   const SIDE = SA + ',' + SB;
   const SIDE_IN = SA + ' ' + CE + ',' + SB + ' ' + CE;
   const EDIT = BOX + ',' + CE + ',input,textarea,select,[role="textbox"],.monaco-editor,.cm-editor';
-  const EXCL = EDIT + ',a[href],button,[role="button"],aside,[data-testid="conversation-row-sidebar"],[data-testid="diff-line-count"],[data-ag-diff-chip="1"],' + SIDE + ',[role="dialog"],[role="menu"],.ag-cs-ctx-menu,.ag-cs-diff-ctx-menu,.ag-omni-menu,#ag-prism-settings-sec,#ag-cs-settings-sec,.ces-set,.agy-overlay,[data-ag-zh-widget],.ag-zh-widget,#ag-zh-panel,[data-testid="host-i18n-widget"],img,video,audio,canvas,iframe,.agy-selection-pill';
+  const EXCL = EDIT + ',a[href],button,[role="button"],aside,[data-testid="conversation-row-sidebar"],[data-testid="diff-line-count"],[data-ag-diff-chip="1"],' + SIDE + ',[role="dialog"],[role="menu"],.ag-cs-ctx-menu,.ag-cs-diff-ctx-menu,.ag-omni-menu,#ag-prism-settings-sec,#ag-cs-settings-sec,.ces-set,.agy-overlay,[data-ag-zh-widget],.ag-zh-widget,#ag-zh-panel,[data-testid="host-i18n-widget"],img,video,audio,canvas,iframe,.agy-selection-pill,pre,code,.monaco-tokenized-source';
   const SLASH = '[id^="typeahead-item-"][role="option"],[role="listbox"] [role="option"],[data-testid="slash-command-menu"] [role="option"]';
   const SEND = '[data-testid="input-send-button"],[data-testid="send-button"],' + BOX + ' button[type="submit"]';
 
-  // [copy, btw, plan, compact, learn, grill-me]
+  // [copy, btw, plan, compact, learn, grill-me] (24x24 solid Solar-style monochrome icons)
   const ICONS = [
-    'M5 5h8v9H5zM3 11V3h8',
-    'M2 3h12v8H6l-3 3v-3H2zM10 3v8',
-    'M3 4h1M6 4h7M3 8h1M6 8h7M3 12h1M6 12h5',
-    'M3 8h10M8 2v4L6 4m2 2 2-2M8 14v-4l-2 2m2-2 2 2',
-    'M8 2l1.5 4.5L14 8l-4.5 1.5L8 14l-1.5-4.5L2 8l4.5-1.5z',
-    'M2 3h8v6H5l-2 2V9H2zM10 6h4v6h-1v2l-2-2H7v-1',
+    'M8 3.5A2.5 2.5 0 0 1 10.5 1h7A2.5 2.5 0 0 1 20 3.5v11a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 8 14.5v-11ZM4 7.5A2.5 2.5 0 0 1 6.5 5H7v10.5A3.5 3.5 0 0 0 10.5 19H16v.5A2.5 2.5 0 0 1 13.5 22h-7A2.5 2.5 0 0 1 4 19.5v-12Z',
+    'M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H9.6l-3.9 3.1A1 1 0 0 1 4 19.3V5.5Zm10.5 0v9h1.5v-9h-1.5Z',
+    'M5.5 4A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a2.5 2.5 0 0 0 2.5-2.5v-11A2.5 2.5 0 0 0 18.5 4h-13ZM7 8.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm3.5.25h6.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5ZM7 13.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm3.5.25h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5Z',
+    'M12 2.5a1 1 0 0 1 1 1v3.09l1.29-1.3a1 1 0 1 1 1.42 1.42l-3 3a1 1 0 0 1-1.42 0l-3-3a1 1 0 1 1 1.42-1.42L11 6.59V3.5a1 1 0 0 1 1-1ZM4 11a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1Zm7.29 3.29a1 1 0 0 1 1.42 0l3 3a1 1 0 0 1-1.42 1.42L13 17.41v3.09a1 1 0 1 1-2 0v-3.09l-1.29 1.3a1 1 0 1 1-1.42-1.42l3-3Z',
+    'M12 2.2c.46 0 .87.3.99.75l1.36 4.9c.15.56.59 1 1.15 1.15l4.9 1.36a1.03 1.03 0 0 1 0 1.98l-4.9 1.36a1.65 1.65 0 0 0-1.15 1.15l-1.36 4.9a1.03 1.03 0 0 1-1.98 0l-1.36-4.9a1.65 1.65 0 0 0-1.15-1.15l-4.9-1.36a1.03 1.03 0 0 1 0-1.98l4.9-1.36a1.65 1.65 0 0 0 1.15-1.15l1.36-4.9c.12-.45.53-.75.99-.75Z',
+    'M4.5 3.5A2.5 2.5 0 0 0 2 6v6.5A2.5 2.5 0 0 0 4.5 15H6v2.1a.7.7 0 0 0 1.14.55L10.4 15h3.1a2.5 2.5 0 0 0 2.5-2.5V6a2.5 2.5 0 0 0-2.5-2.5h-9ZM17.5 8.5H19.5A2.5 2.5 0 0 1 22 11v5.5a2.5 2.5 0 0 1-2.5 2.5H18v1.9a.7.7 0 0 1-1.14.55L13.8 19H11a2.5 2.5 0 0 1-2.34-1.63l2.24-1.87H13.5a4 4 0 0 0 4-4V8.5Z',
   ];
 
   // 8 语种：[copy, copied, btwPlain, btwSel, planSel, compact, learn, grill, draftBusy, noConv, noComposer, hintSuffix]
@@ -224,8 +224,13 @@
           }
         });
         if (safe(() => doc?.execCommand?.('insertText', false, text)) !== true) {
-          ed.textContent = String(ed.textContent || '') + text;
-          emit = 1;
+          const isLexical = ed.getAttribute?.('data-lexical-editor') === 'true' || Boolean(ed.closest?.('[data-lexical-editor="true"]'));
+          if (isLexical) {
+            fireEvt(ed, 'InputEvent', 'beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text });
+          } else {
+            ed.textContent = String(ed.textContent || '') + text;
+            emit = 1;
+          }
         }
       }
       if (emit) fireEvt(ed, 'InputEvent', 'input', { bubbles: true, inputType: 'insertText', data: text });
@@ -261,10 +266,8 @@
       }
       const nb = tryBtn();
       if (nb) return nb;
-      const { ed, err } = findEmptyComposer({ mode: 'fallback-composer' });
-      if (err) return err;
-      insertText(ed, text ? '/btw ' + clip(text, 1200, 1) : '/btw ');
-      return { ok: true, mode: 'fallback-composer', quoted: !!text };
+      showToast(P()[9], 'warn');
+      return fail('no-btw-button', { mode: 'no-btw' });
     };
 
     const triggerSlashCommand = async (cmd, selectedText = '') => {
@@ -327,16 +330,18 @@
         const ab = guard();
         if (ab) return ab;
 
-        let sendBtn = null;
-        for (const sc of [ed.closest?.(BOX), doc]) {
-          for (const b of qa(SEND, sc)) {
-            if (!inSide(b) && !b.disabled && b.getAttribute?.('aria-disabled') !== 'true' && !b.hasAttribute?.('disabled')) { sendBtn = b; break; }
+        let submitMethod = 'prefill-only';
+        if (norm === '/compact') {
+          let sendBtn = null;
+          for (const sc of [ed.closest?.(BOX), doc]) {
+            for (const b of qa(SEND, sc)) {
+              if (!inSide(b) && !b.disabled && b.getAttribute?.('aria-disabled') !== 'true' && !b.hasAttribute?.('disabled')) { sendBtn = b; break; }
+            }
+            if (sendBtn) break;
           }
-          if (sendBtn) break;
+          if (sendBtn?.click) { safe(() => sendBtn.click()); submitMethod = 'click-send-button'; }
+          else { fireEvt(ed, 'KeyboardEvent', 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }); submitMethod = 'enter-key'; }
         }
-        let submitMethod = 'enter-key';
-        if (sendBtn?.click) { safe(() => sendBtn.click()); submitMethod = 'click-send-button'; }
-        else fireEvt(ed, 'KeyboardEvent', 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true });
         return { ok: true, command: norm, pickedFromMenu, hasQuote: !!quote, submitMethod };
       } finally {
         slashBusy = false;
@@ -447,7 +452,7 @@
         const btn = sa(mk('button'), { role: 'menuitem', 'data-ctx-action': id, type: 'button' });
         const idx = items.length;
         btn.className = id === 'btw' ? 'ag-cs-ctx-item is-primary' : 'ag-cs-ctx-item';
-        const svg = sa(mkS('svg'), { width: '14', height: '14', viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+        const svg = sa(mkS('svg'), { width: '16', height: '16', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
         svg.appendChild(sa(mkS('path'), { d: ICONS[ii] }));
         btn.appendChild(svg);
         btn.appendChild(mk('span', p[li]));

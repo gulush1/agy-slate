@@ -72,16 +72,53 @@
     function measureEditorCaretBox(ed, refreshMetrics = false) {
       if (!ed) return null;
       const edRect = ed.getBoundingClientRect();
-      const { padL, estGlyphH, estEmptyTopOffset } = getCachedEditorMetrics(ed, refreshMetrics);
+      const { padL, padT, lineH, estGlyphH, defaultH, estEmptyTopOffset } = getCachedEditorMetrics(ed, refreshMetrics);
 
       const checkScrollBounds = (box) => {
         if (!box || !box.collapsed) return box;
-        if ((ed.scrollHeight || 0) > (ed.clientHeight || 0) + 2 && edRect.height > 0) {
-          if (box.top < edRect.top - 4 || box.top + box.height > edRect.bottom + 6) {
+        const edH = Number.isFinite(edRect.height) ? edRect.height : Number.isFinite(edRect.bottom) ? edRect.bottom - edRect.top : 0;
+        const edW = Number.isFinite(edRect.width) ? edRect.width : Number.isFinite(edRect.right) ? edRect.right - edRect.left : 0;
+        const edBottom = Number.isFinite(edRect.bottom) ? edRect.bottom : edRect.top + edH;
+        const edRight = Number.isFinite(edRect.right) ? edRect.right : edRect.left + edW;
+        let top = box.top;
+        let height = box.height;
+        if ((ed.scrollHeight || 0) > (ed.clientHeight || 0) + 2 && edH > 0) {
+          if (top < edRect.top - 1 || top + height > edBottom + 1) {
+            return { collapsed: false };
+          }
+          const clippedTop = Math.max(edRect.top, top);
+          const clippedBottom = Math.min(edBottom, top + height);
+          if (clippedBottom <= clippedTop) return { collapsed: false };
+          top = clippedTop;
+          height = clippedBottom - clippedTop;
+        }
+        if ((ed.scrollWidth || 0) > (ed.clientWidth || 0) + 2 && edW > 0) {
+          if (box.left < edRect.left || box.left + 2 > edRight) {
             return { collapsed: false };
           }
         }
-        return box;
+        return top === box.top && height === box.height ? box : { collapsed: true, left: box.left, top, height };
+      };
+
+      const getBlockMetrics = (el) => {
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        const pL = parseFloat(cs?.paddingLeft);
+        const pT = parseFloat(cs?.paddingTop);
+        const pB = parseFloat(cs?.paddingBottom);
+        const bB = parseFloat(cs?.borderBottomWidth);
+        const lH = parseFloat(cs?.lineHeight);
+        const padLeft = Number.isFinite(pL) ? pL : el === ed ? padL : 0;
+        const padTop = Number.isFinite(pT) ? pT : el === ed ? padT : 0;
+        const padBottom = Number.isFinite(pB) ? pB : 0;
+        const borderBottom = Number.isFinite(bB) ? bB : 0;
+        return {
+          leftInset: padLeft + (el.clientLeft || 0),
+          topInset: padTop + (el.clientTop || 0),
+          bottomInset: padBottom + borderBottom,
+          padTop,
+          padBottom,
+          lineH: Number.isFinite(lH) && lH > 0 ? lH : lineH,
+        };
       };
 
       const cacheEmptyProbe = (boxRect) => {
@@ -138,9 +175,10 @@
                   const isManagedEmptyLine =
                     (typeof childPrev.hasAttribute === 'function' && childPrev.hasAttribute('data-lexical-managed-linebreak')) ||
                     sc.childNodes.length === 1;
-                  const scRect = typeof sc.getBoundingClientRect === 'function' ? sc.getBoundingClientRect() : null;
-                  const lineLeft = scRect && scRect.left > 0 ? scRect.left : brRect.left;
-                  const lineTop = isManagedEmptyLine ? brRect.top : brRect.bottom;
+                  const scRect = sc === ed ? edRect : typeof sc.getBoundingClientRect === 'function' ? sc.getBoundingClientRect() : null;
+                  const scMetrics = getBlockMetrics(sc);
+                  const lineLeft = scRect && (scRect.left > 0 || scRect.top > 0) ? scRect.left + scMetrics.leftInset : brRect.left;
+                  const lineTop = isManagedEmptyLine ? brRect.top : brRect.top + Math.max(brRect.height, scMetrics.lineH);
                   const box = { collapsed: true, left: lineLeft, top: lineTop, height: brRect.height };
                   if (isManagedEmptyLine && sc.childNodes.length <= 1 && !ed.textContent) cacheEmptyProbe(box);
                   return checkScrollBounds(box);
@@ -149,11 +187,20 @@
               if (typeof sc.getBoundingClientRect === 'function' && sc !== ed) {
                 const scRect = sc.getBoundingClientRect();
                 if (scRect && (scRect.left > 0 || scRect.top > 0)) {
+                  const scMetrics = getBlockMetrics(sc);
+                  const rawInnerH = sc.clientHeight > 0
+                    ? Math.max(0, sc.clientHeight - scMetrics.padTop - scMetrics.padBottom)
+                    : scRect.height > 0
+                    ? Math.max(0, scRect.height - scMetrics.topInset - scMetrics.bottomInset)
+                    : 0;
+                  const innerH = rawInnerH > 0 ? rawInnerH : 0;
+                  const h = Math.min(estGlyphH, innerH || estGlyphH);
+                  const centerOffset = Math.max(0, Math.round(((innerH || defaultH) - h) / 2));
                   return checkScrollBounds({
                     collapsed: true,
-                    left: scRect.left,
-                    top: scRect.top,
-                    height: Math.min(estGlyphH, scRect.height || estGlyphH),
+                    left: scRect.left + scMetrics.leftInset,
+                    top: scRect.top + scMetrics.topInset + centerOffset,
+                    height: h,
                   });
                 }
               }
@@ -402,7 +449,7 @@
         sync(typingNow, refreshNow, scrollNow);
         return;
       }
-      if (caretRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(caretRaf);
+      if (caretRaf) return;
       if (typeof requestAnimationFrame === 'function') {
         caretRaf = requestAnimationFrame(() => {
           caretRaf = 0;

@@ -33,6 +33,7 @@
   'use strict';
 
   const VERSION = '1.0.8-beta.2';
+  const CAP_PASSIVE = { capture: true, passive: true };
   const STYLE_EL_ID = 'ag-prism-omni-css';
   const HL_URL_NAME = 'ag-omni-url';
   const HL_PATH_NAME = 'ag-omni-path';
@@ -668,7 +669,7 @@
     '.ag-omni-btn:hover:not(:disabled){opacity:1;background:var(--ag-cs-hover-wash,color-mix(in srgb,var(--ag-cs-accent,#669DF6) 14%,transparent))}',
     '.ag-omni-btn:disabled{opacity:.32;cursor:default}',
     '.ag-omni-btn[data-active="1"]{opacity:1;background:color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 18%,transparent);border-color:color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 38%,transparent)}',
-    '.ag-omni-mermaid-zoom-btn{position:absolute;top:6px;right:6px;z-index:3;height:24px;padding:0 7px;border-radius:var(--ag-cs-r-sm,4px);border:1px solid var(--ag-cs-border-2,rgba(148,163,184,.22));background:var(--ag-cs-popover-bg,var(--card,rgba(20,23,30,.88)));color:var(--foreground,#e2e8f0);font-size:11px;cursor:pointer;opacity:0;transition:opacity .14s ease,background-color .14s ease}',
+    '.ag-omni-mermaid-zoom-btn{position:absolute;top:6px;right:6px;z-index:3;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 7px;border-radius:var(--ag-cs-r-sm,4px);border:1px solid var(--ag-cs-border-2,rgba(148,163,184,.22));background:var(--ag-cs-popover-bg,var(--card,rgba(20,23,30,.88)));color:var(--foreground,#e2e8f0);font-size:11px;line-height:1;cursor:pointer;opacity:0;transition:opacity .14s ease,background-color .14s ease}',
     '[data-omni-mermaid-box]:hover>.ag-omni-mermaid-zoom-btn,.ag-omni-mermaid-zoom-btn:focus-visible{opacity:.92}',
     '.ag-omni-mermaid-zoom-btn:hover{opacity:1!important;background:color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 18%,var(--card,#1e293b))}',
     '.ag-omni-aux-bar{display:flex;align-items:center;gap:6px;padding:4px 10px;border-bottom:1px solid var(--ag-cs-border-1,var(--border,rgba(148,163,184,.16)));background:var(--ag-cs-tonal-2,var(--card,var(--ag-cs-panel-bg,rgba(20,23,30,.9))));font-size:11.5px;flex-shrink:0}',
@@ -2987,7 +2988,7 @@
       D.addEventListener('keydown', onDocKeyDown, true);
       D.addEventListener('mousemove', onDocPointerMove, { passive: true });
       D.addEventListener('visibilitychange', onWindowBlurOrScroll);
-      D.addEventListener('scroll', onWindowBlurOrScroll, true);
+      D.addEventListener('scroll', onWindowBlurOrScroll, CAP_PASSIVE);
       W.addEventListener?.('blur', onWindowBlurOrScroll);
       W.addEventListener?.('resize', onWindowBlurOrScroll);
       W.addEventListener?.('message', onWindowMessage);
@@ -2997,6 +2998,8 @@
           for (let i = 0; i < mutations.length; i++) {
             const m = mutations[i];
             if (isIgnoredMutationTarget(m.target)) continue;
+            const mtEl = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
+            if (mtEl && findClosest(mtEl, '[data-testid="conversation-list-sidebar"]')) continue;
             if (m.type === 'childList') {
               const useHl = supportsHighlightApi();
               let queuedTargetAux = false;
@@ -3105,7 +3108,7 @@
         D.removeEventListener('keydown', onDocKeyDown, true);
         D.removeEventListener('mousemove', onDocPointerMove, { passive: true });
         D.removeEventListener('visibilitychange', onWindowBlurOrScroll);
-        D.removeEventListener('scroll', onWindowBlurOrScroll, true);
+        D.removeEventListener('scroll', onWindowBlurOrScroll, CAP_PASSIVE);
         try { D.getElementById?.(STYLE_EL_ID)?.remove?.(); } catch (_) {}
         if (D.documentElement) {
           D.documentElement.removeAttribute?.('data-ag-omni-hover-token');

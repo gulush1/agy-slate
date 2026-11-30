@@ -326,7 +326,9 @@ function resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastCh
         }
       );
     }
-    const prevUsed = tokenCount(lastChatCw?.estimatedTokensUsed);
+    const prevUsed =
+      tokenCount(lastChatCw?.estimatedTokensUsed) ??
+      tokenCount(lastChatWithCw?.chat?.chatStartMetadata?.contextWindowMetadata?.estimatedTokensUsed);
     if (prevUsed !== null || fallbackMax !== null) {
       const est = estimatePostCompactionTokens(latestCompaction, Number(steps?.length) || 0, prevUsed, fallbackMax);
       return contextMetrics(
@@ -342,11 +344,23 @@ function resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastCh
     }
   }
 
-  // 3) Default: latest chatModel's chatStartMetadata.contextWindowMetadata
-  return contextMetrics(lastChatCw, {
-    model,
-    sampledAt: lastChatInfo?.createdAt || null,
-  });
+  // 3) Default: latest chatModel's chatStartMetadata.contextWindowMetadata (falling back to lastChatWithCw)
+  const fallbackCw = lastChatWithCw?.chat?.chatStartMetadata?.contextWindowMetadata || null;
+  const resolvedCw =
+    (tokenCount(lastChatCw?.estimatedTokensUsed) !== null ? lastChatCw : null) ||
+    fallbackCw ||
+    lastChatCw;
+  const resolvedChatInfo =
+    tokenCount(lastChatCw?.estimatedTokensUsed) !== null ? lastChatInfo : (lastChatWithCw || lastChatInfo);
+  return contextMetrics(
+    resolvedCw && fallbackMax && !tokenCount(resolvedCw.maxContextTokens)
+      ? { ...resolvedCw, maxContextTokens: fallbackMax }
+      : resolvedCw,
+    {
+      model,
+      sampledAt: resolvedChatInfo?.createdAt || lastActiveAt || null,
+    }
+  );
 }
 
 export function trajectoryMetrics(response, storage = null) {
@@ -385,7 +399,8 @@ export function trajectoryMetrics(response, storage = null) {
         createdAt,
         createdMs,
       };
-      if (chat.chatStartMetadata?.contextWindowMetadata && typeof chat.chatStartMetadata.contextWindowMetadata === 'object') {
+      const cwMeta = chat.chatStartMetadata?.contextWindowMetadata;
+      if (cwMeta && typeof cwMeta === 'object' && (tokenCount(cwMeta.estimatedTokensUsed) !== null || tokenCount(cwMeta.maxContextTokens) !== null)) {
         lastChatWithCw = lastChatInfo;
       }
     }

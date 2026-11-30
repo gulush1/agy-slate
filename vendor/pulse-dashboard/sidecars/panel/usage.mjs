@@ -100,7 +100,8 @@ async function readBounded(file,budget){
   }finally{await handle.close();}
 }
 const DATE_FMT_CACHE = new Map();
-export function dateKey(time,zone='Asia/Shanghai'){
+const DEFAULT_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+export function dateKey(time,zone=DEFAULT_TIME_ZONE){
   let fmt=DATE_FMT_CACHE.get(zone);
   if(!fmt){
     fmt=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});
@@ -143,7 +144,7 @@ export function usageRecords(raw,conversationId,{maxRows=Infinity,maxBytes=Infin
 const validRow=r=>r&&HASH.test(r.id)&&typeof r.model==='string'&&r.model.length<=120&&
   (r.at===null||Number.isSafeInteger(r.at)&&r.at>=0)&&keys.every(k=>r[k]===null||Number.isSafeInteger(r[k])&&r[k]>=0);
 export class UsageLedger{
-  constructor(directory=join(platformPaths().data,'usage-v1'),{timeZone='Asia/Shanghai',source='desktop-local',maxFiles=256}={}){this.directory=directory;this.timeZone=timeZone;this.source=source;this.maxFiles=Number.isInteger(maxFiles)&&maxFiles>0?maxFiles:256;}
+  constructor(directory=join(platformPaths().data,'usage-v1'),{timeZone=DEFAULT_TIME_ZONE,source='desktop-local',maxFiles=256}={}){this.directory=directory;this.timeZone=timeZone;this.source=source;this.maxFiles=Number.isInteger(maxFiles)&&maxFiles>0?maxFiles:256;}
   _gate=Promise.resolve();_barrier=Promise.resolve();_writes=new Set();_files=new Map();usageWrites=new Map();revision=0;_cache=null;caches=new Map();diskSummaryPending=null;_diskSummaryRetry=null;diskSummaryRetries=new Map();lastDiskWorkerDiagnostic=null;diskSummaryLastError=null;_knownFileCount=null;_pruneWrites=0;_prunePromise=null;
   async pruneOldFiles(maxFiles=this.maxFiles){
     if(!Number.isInteger(maxFiles)||maxFiles<=0)return 0;
@@ -271,7 +272,7 @@ export class UsageLedger{
     const cancel=new SharedArrayBuffer(4),flag=new Int32Array(cancel);
     return new Promise((resolve,reject)=>{
       if(isCurrent()!==true){resolve(null);return;}
-      const worker=new Worker(new URL('./usage-disk-worker.mjs',import.meta.url),{workerData:{...input,cancel},resourceLimits:{maxOldGenerationSizeMb:32,maxYoungGenerationSizeMb:8}});
+      const worker=new Worker(new URL('./usage-disk-worker.mjs',import.meta.url),{workerData:{...input,cancel},resourceLimits:{maxOldGenerationSizeMb:96,maxYoungGenerationSizeMb:8}});
       let result=null,settled=false,workerError=null;
       const timer=setInterval(()=>{if(isCurrent()!==true){Atomics.store(flag,0,1);void worker.terminate();}},100);timer.unref();
       const done=(error,value)=>{if(settled)return;settled=true;clearInterval(timer);error?reject(error):resolve(value);};
@@ -282,7 +283,7 @@ export class UsageLedger{
         else {
           const isOom=workerError?.code==='ERR_WORKER_OUT_OF_MEMORY'||/out of memory|heap limit/i.test(String(workerError?.message||''));
           const diagError=isOom
-            ?Object.assign(Error(`Usage disk worker hit V8 heap limit (maxOldGenerationSizeMb=32, exit=${code})`),{code:'USAGE_WORKER_OOM',exitCode:code})
+            ?Object.assign(Error(`Usage disk worker hit V8 heap limit (maxOldGenerationSizeMb=96, exit=${code})`),{code:'USAGE_WORKER_OOM',exitCode:code})
             :(workerError||Object.assign(Error(`Usage disk processing failed (exit=${code})`),{code:'USAGE_WORKER_EXIT',exitCode:code}));
           this.lastDiskWorkerDiagnostic={at:Date.now(),action:input?.action||'unknown',code:diagError.code||'USAGE_WORKER_ERROR',exitCode:code,oom:isOom,message:diagError.message};
           done(diagError);

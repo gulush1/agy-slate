@@ -1050,12 +1050,7 @@
     function isTriggerCandidateVisible(el) {
       if (!el || el.isConnected === false || el.hidden === true) return false;
       if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
-      if (typeof el.closest === 'function' && el.closest('[hidden], .hidden')) return false;
-      if (typeof el.checkVisibility === 'function') {
-        try {
-          if (!el.checkVisibility()) return false;
-        } catch (e) {}
-      }
+      if (typeof el.closest === 'function' && el.closest('[hidden], .hidden, [aria-hidden="true"], [style*="display: none"], [style*="display:none"], [data-state="inactive"], [inert]')) return false;
       return true;
     }
 

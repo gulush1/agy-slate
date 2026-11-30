@@ -1014,7 +1014,7 @@ void main() {
       glintAccumSec += dt;
       liquidAccumSec += dt;
       const proximityActive = currentProximity > 0.001;
-      const liquidFlowActive = hideLock && !reduceMotion && ambientVal > 0.001 && fillRatio >= 0 && fillRatio < 0.985;
+      const liquidFlowActive = hideLock && !reduceMotion && ambientVal > 0.001 && fillRatio >= 0 && fillRatio < 0.985 && (fillSettleSec > 0 || proximityActive);
       const liquidDirty = liquidFlowActive && liquidAccumSec >= 0.036;
       const glintVisible = !glintMotionOff && maxGlint > 0.015;
       const glintDirty =

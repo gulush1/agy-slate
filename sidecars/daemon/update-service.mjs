@@ -686,101 +686,20 @@ export class UpdateService {
           };
         }
 
-        if (this.platform !== 'win32') {
-          return {
-            ok: true,
-            channel: this.channel,
-            isPrerelease: Boolean(status.isPrerelease),
-            applied: false,
-            manualRequired: true,
-            mode: 'manual',
-            targetVersion: status.latestVersion,
-            latestTag,
-            downloadUrl: status.downloadUrl || status.releaseUrl,
-            releaseUrl: status.releaseUrl,
-          };
-        }
-
-        const sel = this._selectReleaseAssets(this._lastRelease);
-        if (!sel.targetAsset || !sel.downloadUrl) {
-          throw new Error('installer_asset_not_found');
-        }
-
-        const expectedSha256 = await this._resolveExpectedSha256(sel);
-        if (!expectedSha256) {
-          throw new Error('sha256_unavailable');
-        }
-        const dlRes = await this._trustedFetch(sel.downloadUrl, {
-          headers: { 'User-Agent': 'Obsidian-Prism-Updater' },
-          timeoutMs: 120_000,
-        });
-        if (!dlRes.ok) {
-          try { await dlRes.body?.cancel?.(); } catch {}
-          throw new Error(`download_http_${dlRes.status}`);
-        }
-        const buf = await readResponseBufferWithLimit(dlRes, this.maxAssetBytes);
-
-        // 写盘前先在内存中完成 SHA-256 验签，杜绝未验签二进制落盘
-        const actualSha256 = crypto.createHash('sha256').update(buf).digest('hex').toLowerCase();
-        if (actualSha256 !== expectedSha256) {
-          throw new Error('sha256_mismatch');
-        }
-
-        const rootStat = this.lstatSyncFn(this.tmpRoot);
-        if (
-          !rootStat ||
-          (typeof rootStat.isSymbolicLink === 'function' && rootStat.isSymbolicLink()) ||
-          (typeof rootStat.isDirectory === 'function' && !rootStat.isDirectory())
-        ) {
-          throw new Error('refused_symlink_tmproot');
-        }
-        tmpDir = fs.mkdtempSync(path.join(this.tmpRoot, 'ag-prism-upd-'));
-        const dirStat = this.lstatSyncFn(tmpDir);
-        if (dirStat && typeof dirStat.isSymbolicLink === 'function' && dirStat.isSymbolicLink()) {
-          throw new Error('refused_symlink_tmpdir');
-        }
-
-        const exePath = path.join(tmpDir, 'obsidian-prism-installer.exe');
-        const fd = fs.openSync(exePath, 'wx', 0o700);
-        try {
-          fs.writeFileSync(fd, buf);
-        } finally {
-          fs.closeSync(fd);
-        }
-
-        const exeStat = this.lstatSyncFn(exePath);
-        if (!exeStat || (typeof exeStat.isSymbolicLink === 'function' && exeStat.isSymbolicLink()) || (typeof exeStat.isFile === 'function' && !exeStat.isFile())) {
-          throw new Error('refused_symlink_installer');
-        }
-        if (exeStat.size > this.maxAssetBytes) {
-          throw new Error('asset_too_large');
-        }
-
-        const spawnCwd =
-          this.platform === 'win32'
-            ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
-            : path.dirname(exePath);
-        const child = this.spawnFn(exePath, ['--install', '--silent', '--no-relaunch-prompt'], {
-          detached: true,
-          cwd: spawnCwd,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        child?.on?.('error', () => {});
-        child?.unref?.();
-
-        this._lastError = null;
+        // Protect local fork edits: disable automatic upstream .exe installer overwrite across all platforms.
         return {
-          ok: true,
-          applied: true,
-          scheduled: true,
-          hotReloadExpected: true,
-          needsHardReloadHint: true,
-          mode: 'installer',
+          ok: false,
+          channel: this.channel,
+          isPrerelease: Boolean(status.isPrerelease),
+          applied: false,
+          manualRequired: true,
+          mode: 'manual',
+          reason: 'disabled-local-fork-safety',
+          error: 'Automatic upstream installer overwrite is disabled to protect local fork edits',
           targetVersion: status.latestVersion,
           latestTag,
-          sha256: actualSha256,
-          sha256Verified: Boolean(expectedSha256),
+          downloadUrl: status.downloadUrl || status.releaseUrl,
+          releaseUrl: status.releaseUrl,
         };
       } catch (err) {
         if (tmpDir) {

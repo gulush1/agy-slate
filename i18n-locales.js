@@ -708,7 +708,7 @@
     studioPlaceholder: [
       '描述任务或提出问题',
       '描述任務或提出問題',
-      'How can I help you today?',
+      'Describe a task or ask a question',
       'タスクの説明や質問を入力してください',
       '작업 설명이나 질문을 입력하세요',
       'Describe una tarea o haz una pregunta',

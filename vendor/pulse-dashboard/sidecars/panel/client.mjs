@@ -162,18 +162,32 @@ export class AntigravityClient {
   async discoverNow(scope = 'local', slot = this) {
     slot.server = null;
     const cdpPort = this._resolveCdpPort();
-    // 远程/独立 scope 严禁扫描本机日志或连接本机 HTTP LS，仅通过对应渲染器通道探测
-    if (scope && scope !== 'local') {
-      if (typeof this.rendererRpc === 'function') {
-        try {
-          const probe = await this.rendererRpc('Probe', {});
-          if (probe && probe.available) {
-            slot.server = { port: 0, csrf: '', pid: cdpPort || 1, mode: 'renderer-proxy', scopeKey: scope };
-            slot.discoveredAt = this.now();
-            return slot.server;
-          }
-        } catch {}
+    // 远程/独立 scope 严禁扫描本机日志或连接本机 HTTP LS，仅通过对应渲染器通道探测；
+    // 本机配置了 rendererRpc 且 Probe 可用（或前次扫描确认无 --csrf_token）时直接走渲染器快路径，避免每 2 分钟拉起 powershell.exe / csc.exe / netstat.exe
+    if (typeof this.rendererRpc === 'function') {
+      try {
+        const probe = await this.rendererRpc('Probe', {});
+        if (probe && probe.available) {
+          const pid = Number.isInteger(slot._lastRendererPid) && slot._lastRendererPid > 0 ? slot._lastRendererPid : (cdpPort || 1);
+          slot.server = {
+            port: 0,
+            csrf: '',
+            pid,
+            mode: 'renderer-proxy',
+            ...(scope && scope !== 'local' ? { scopeKey: scope } : {}),
+          };
+          slot._lackedCsrfToken = true;
+          slot.discoveredAt = this.now();
+          return slot.server;
+        }
+      } catch {}
+      if (scope && scope !== 'local') {
+        throw new Error(`远程窗口 ${scope} 渲染器通道暂不可用`);
       }
+      if (slot._lackedCsrfToken) {
+        throw new Error('等待 Antigravity 渲染器通道就绪');
+      }
+    } else if (scope && scope !== 'local') {
       throw new Error(`远程窗口 ${scope} 渲染器通道暂不可用`);
     }
     const paths = this.paths(), logs = [], files = [...new Set(paths.logCandidates || [paths.log])];
@@ -199,12 +213,19 @@ export class AntigravityClient {
     }
     const expectedPorts = [...new Set(logs.flatMap(log => log.ports || []))];
     const parsed = await this.processes({ expectedPorts, ...(cdpPort ? { cdpPort } : {}) });
+    const hasAnyCsrf =
+      Array.isArray(parsed) &&
+      parsed.some(r => /--csrf_token(?:=|\s+)"?([^\s"]+)/.test(String(r?.CommandLine || '')));
+    if (!hasAnyCsrf) {
+      slot._lackedCsrfToken = true;
+    }
     if (!parsed || (Array.isArray(parsed) && !parsed.length)) {
       if (typeof this.rendererRpc === 'function') {
         try {
           const probe = await this.rendererRpc('Probe', {});
           if (probe && probe.available) {
-            slot.server = { port: 0, csrf: '', pid: cdpPort || 1, mode: 'renderer-proxy' };
+            slot._lastRendererPid = cdpPort || 1;
+            slot.server = { port: 0, csrf: '', pid: slot._lastRendererPid, mode: 'renderer-proxy' };
             slot.discoveredAt = this.now();
             return slot.server;
           }
@@ -217,6 +238,7 @@ export class AntigravityClient {
     if (Array.isArray(parsed) && parsed.some(r => r?.HubPort)) {
       try {
         slot.server = serverFromPorts(expectedPorts, parsed);
+        slot._lackedCsrfToken = false;
         slot.discoveredAt = this.now();
         return slot.server;
       } catch {}
@@ -228,6 +250,7 @@ export class AntigravityClient {
         if (entry.error) throw entry.error;
         foundLog = true;
         slot.server = serverFromPorts(entry.ports, parsed);
+        slot._lackedCsrfToken = false;
         break;
       } catch (error) {
         if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') lastError = error;
@@ -240,6 +263,7 @@ export class AntigravityClient {
           const probe = await this.rendererRpc('Probe', {});
           if (probe && probe.available) {
             const firstPid = Array.isArray(parsed) && parsed[0]?.ProcessId ? Number(parsed[0].ProcessId) : (cdpPort || 1);
+            slot._lastRendererPid = firstPid;
             slot.server = { port: 0, csrf: '', pid: firstPid, mode: 'renderer-proxy' };
             slot.discoveredAt = this.now();
             return slot.server;
@@ -295,12 +319,10 @@ export class AntigravityClient {
     if (settled) {
       return sumStamp && cached.sumStamp && sumStamp === cached.sumStamp ? 60000 : 20000;
     }
-    // 运行中对话按轨迹体量动态拉长全量 GetCascadeTrajectory TTL（12s~20s），避免长对话每 4s 触发 LS 整树反序列化
+    // 运行中对话期间优先依赖 <1ms 的零 LS-RPC PeekContextState 刷新上下文水位与结束态，全量 GetCascadeTrajectory 节流至 >= 30s
     const steps = Number(cached.ctxSig?.steps ?? cached.data?.numTotalSteps ?? 0) || 0;
-    const bytes = Number(cached.bytes || 0) || 0;
-    if (steps >= 200 || bytes >= 768 * 1024) return 20000;
-    if (steps >= 80 || bytes >= 256 * 1024) return 12000;
-    return 4000;
+    if (steps >= 200) return 45000;
+    return 30000;
   }
 
   async _getProxyTrajectory(cascadeId, force = false, summaryOrOpts = null) {
@@ -319,9 +341,11 @@ export class AntigravityClient {
     const cached = !force ? this._proxyTrajCache.get(key) : null;
     if (cached) {
       const age = now - cached.at;
-      const stampChanged = Boolean(sumStamp && cached.sumStamp && sumStamp !== cached.sumStamp);
-      if (!stampChanged) {
-        const settled = this._isProxySettled(cached.data);
+      const settled = this._isProxySettled(cached.data);
+      const summarySettled = summary && summary.status !== undefined ? this._isProxySettled(summary) : null;
+      const turnJustCompleted = !settled && summarySettled === true;
+      const stampChanged = settled && Boolean(sumStamp && cached.sumStamp && sumStamp !== cached.sumStamp);
+      if (!stampChanged && !turnJustCompleted) {
         const ttl = this._resolveProxyTrajectoryTtl(cached, sumStamp);
         if (age < ttl) {
           let peekChanged = false;
@@ -351,8 +375,8 @@ export class AntigravityClient {
                 }
               }
             } catch {}
-          } else if (!settled && ttl >= 12000 && age >= 3500 && (!cached.peekAt || now - cached.peekAt >= 2500)) {
-            // 2) 运行中长对话：在 12s~20s 动态 TTL 内优先通过零 LS-RPC PeekContextState 刷新上下文水位与结束态
+          } else if (!settled && age >= 2000 && (!cached.peekAt || now - cached.peekAt >= 2000)) {
+            // 2) 运行中对话：在 >=30s TTL 内通过 <1ms 零 LS-RPC PeekContextState 刷新 contextWindowUsage 与结束态，避免反复拉取全量轨迹
             cached.peekAt = now;
             try {
               const peek = await this.rendererRpc('PeekContextState', { cascadeId });
@@ -384,14 +408,10 @@ export class AntigravityClient {
 
     const req = (async () => {
       const data = await this.rendererRpc('GetCascadeTrajectory', { cascadeId });
-      const bytes = Buffer.byteLength(JSON.stringify(data || {}));
-      if (bytes > 8 * 1024 * 1024) {
-        throw new Error('接口响应超过采集上限');
-      }
       const fetchedAt = this.now();
       const ctxSig = this._proxyContextSig(data);
       this._proxyTrajCache.delete(key);
-      this._proxyTrajCache.set(key, { at: fetchedAt, data, bytes, sumStamp, ctxSig, peekAt: fetchedAt, peekMod: '' });
+      this._proxyTrajCache.set(key, { at: fetchedAt, data, bytes: 0, sumStamp, ctxSig, peekAt: fetchedAt, peekMod: '' });
       while (this._proxyTrajCache.size > 32) {
         this._proxyTrajCache.delete(this._proxyTrajCache.keys().next().value);
       }

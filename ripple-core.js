@@ -889,7 +889,9 @@ color = vec4(rgb * a, a);
       },
       dispose(keep) {
         free();
-        if (!keep) try { gl.getExtension?.('WEBGL_lose_context')?.loseContext?.(); } catch {}
+        if (!keep) {
+          try { gl.getExtension?.('WEBGL_lose_context')?.loseContext?.(); } catch {}
+        }
       },
     };
   }
@@ -1110,7 +1112,12 @@ color = vec4(rgb * a, a);
         }
         ctx.putImageData(image, 0, 0);
       },
-      dispose() {},
+      dispose(keep) {
+        if (!keep && atlas) {
+          atlas.width = 0;
+          atlas.height = 0;
+        }
+      },
     };
   }
   function normalizeZones(zones) {
@@ -1394,13 +1401,15 @@ color = vec4(rgb * a, a);
         }
         const tick = tickAt(now, still);
         const waveActive = waves.active();
+        const pointerActive = Boolean(eff.aura && eff.aura.active);
+        const hasActiveEnergy = waveActive || glowing || burst > 0;
         const needIdleRefresh =
           stale ||
           tick !== lastTick ||
           eff.dark !== lastIdleDark ||
           eff.alphaScale !== lastIdleAlphaScale ||
           renderer.mode !== 'webgl2' ||
-          Math.abs(now - lastIdleRefreshMs) >= 40;
+          ((hasActiveEnergy || pointerActive) && Math.abs(now - lastIdleRefreshMs) >= 40);
 
         if (renderer.mode === 'webgl2' && !needIdleRefresh && !waveActive && !glowing && burst <= 0) {
           renderer.draw(eff, canvas.width / (columns * cellWidth), false);
@@ -2019,7 +2028,9 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
       },
       dispose(keep) {
         free();
-        if (!keep) try { gl.getExtension?.('WEBGL_lose_context')?.loseContext?.(); } catch {}
+        if (!keep) {
+          try { gl.getExtension?.('WEBGL_lose_context')?.loseContext?.(); } catch {}
+        }
       },
     };
   }
@@ -2321,7 +2332,12 @@ outColor = clamp(vec4(premulRgb, outAlpha), 0.0, 1.0);
         drawStaticSnapshot() { return false; },
         isSleeping() { return true; },
         isContextLost() { return false; },
-        dispose() {},
+        dispose(keep) {
+        if (!keep && atlas) {
+          atlas.width = 0;
+          atlas.height = 0;
+        }
+      },
       };
     }
     const force2D = Boolean(options.prefer2D || options.force2D) || (typeof globalThis !== 'undefined' && globalThis.__agRippleForce2D === true);

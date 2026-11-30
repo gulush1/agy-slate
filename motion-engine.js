@@ -221,40 +221,7 @@ return {iconEl:ic,svgEl:svg,hostEl:host||ic,iconName:ic.getAttribute('data-anim-
 }
 
 function triggerIcon(el,state='trigger',opts={}){
-const t=findTarget(el);if(!t)return noop();
-const {iconEl,svgEl,hostEl,iconName}=t,tier=resolveTier(opts);
-const reg=opts.iconRegistry||(typeof globalThis!=='undefined'&&globalThis.__agAnimatedIcons);
-const spec=((reg&&reg.ICON_SPECS)||reg||{})[iconName];
-const oldT=TIMERS.get(hostEl);if(oldT){clearTimeout(oldT);TIMERS.delete(hostEl);}
-if(state&&state!=='hover'&&state!=='press'){
-if(iconEl.setAttribute)iconEl.setAttribute('data-icon-state',state);
-if(svgEl!==iconEl&&svgEl.setAttribute)svgEl.setAttribute('data-icon-state',state);
-}
-if(iconName==='copy-check'&&(state==='check'||state==='copy')){
-const cp=svgEl.querySelector&&svgEl.querySelector('.ai-part-copy'),ck=svgEl.querySelector&&svgEl.querySelector('.ai-part-check');
-if(cp&&cp.style)cp.style.opacity=state==='check'?'0':'1';
-if(ck&&ck.style)ck.style.opacity=state==='check'?'1':'0';
-}
-if(tier==='subtle'&&state==='hover')return {iconName,stateName:state,handles:[],finished:Promise.resolve(),cancel(){}};
-const steps=(spec&&spec.states&&spec.states[state])||(spec&&state==='trigger'&&spec.trigger)||(spec&&spec.hover)||
-[{keyframes:[{transform:'scale(1)'},{transform:'scale(1.12)'},{transform:'scale(1)'}],origin:'12px 12px'}];
-const handles=[];
-for(const s of steps){
-const nodes=s.part?(svgEl.querySelectorAll?Array.from(svgEl.querySelectorAll(s.part)):[]):[svgEl];
-nodes.forEach((node,i)=>{
-if(s.drawStroke)handles.push(...drawStroke(node,{stiffness:s.stiffness??290,damping:s.damping??26,reducedMotion:opts.reducedMotion,motionTier:opts.motionTier}));
-if(s.keyframes)handles.push(spring(node,s.keyframes,{
-stiffness:s.stiffness??420,damping:s.damping??22,mass:s.mass??.85,delay:(s.delay||0)+i*(s.staggerMs||45),
-fill:s.fill||'none',transformBox:s.box||'view-box',transformOrigin:s.origin||'12px 12px',
-reducedMotion:opts.reducedMotion,motionTier:opts.motionTier,applyReducedFinal:s.fill==='forwards'||s.fill==='both',slot:s.slot||'micro',
-}));
-});
-}
-const revMs=+opts.revertAfterMs||0;
-if(revMs>0&&state==='check'&&iconName==='copy-check'){
-TIMERS.set(hostEl,setTimeout(()=>{TIMERS.delete(hostEl);triggerIcon(hostEl,'copy',{...opts,revertAfterMs:0});},revMs));
-}
-return {iconName,stateName:state,handles,finished:Promise.all(handles.map(h=>h.finished)),cancel(){handles.forEach(h=>h.cancel());}};
+return noop();
 }
 
 function isEditable(el){
@@ -294,49 +261,7 @@ return hit;
 
 function bindMicroInteractions(root,opts={}){
 const r=root||(typeof document!=='undefined'?document:null);
-if(!r||typeof r.addEventListener!=='function')return {root:r,unbind(){},trigger:triggerIcon};
-if(ROOTS.has(r))return ROOTS.get(r);
-const cd=clamp(+(opts.cooldownMs??150),40,1000);
-const gate=h=>{const now=Date.now();if(now-(CDS.get(h)||0)<cd)return false;CDS.set(h,now);return true;};
-const onOver=e=>{
-if(!e)return;
-const tier=resolveTier(opts);if(tier==='off'||tier==='subtle')return;
-if(isThoughtExcluded(e.target))return;
-const t=findTarget(e.target);
-if(!t||isDis(t.hostEl)||(e.relatedTarget&&t.hostEl.contains&&t.hostEl.contains(e.relatedTarget)))return;
-if(gate(t.hostEl))triggerIcon(t.hostEl,'hover',opts);
-};
-const onFocus=e=>{
-if(!e)return;
-const tier=resolveTier(opts);if(tier==='off'||tier==='subtle')return;
-if(isThoughtExcluded(e.target))return;
-try{if(e.target.matches&&!e.target.matches(':focus-visible'))return;}catch(_){}
-const t=findTarget(e.target);if(t&&!isDis(t.hostEl)&&gate(t.hostEl))triggerIcon(t.hostEl,'hover',opts);
-};
-const onDown=e=>{
-if(!e||(typeof e.button==='number'&&e.button!==0)||isThoughtExcluded(e.target))return;
-const tier=resolveTier(opts);if(tier!=='standard'&&tier!=='ultra')return;
-const t=findTarget(e.target);
-if(t&&!isDis(t.hostEl)){
-spring(t.svgEl,[{transform:'scale(1)'},{transform:'scale(0.9)'},{transform:'scale(1)'}],{
-stiffness:520,damping:28,mass:.7,transformBox:'view-box',transformOrigin:'12px 12px',
-reducedMotion:opts.reducedMotion,motionTier:opts.motionTier,slot:'press',
-});
-}
-const btn=findPressBtn(e.target);
-if(btn){
-const tf=btn.style&&btn.style.transform?String(btn.style.transform).trim():'';
-const kf=tf&&tf!=='none'&&!/^scale\([^)]+\)$/.test(tf)?[{scale:'1'},{scale:'0.965'},{scale:'1'}]:[{transform:'scale(1)'},{transform:'scale(0.965)'},{transform:'scale(1)'}];
-spring(btn,kf,{stiffness:520,damping:30,mass:.72,reducedMotion:opts.reducedMotion,motionTier:opts.motionTier,slot:'btn-press'});
-}
-};
-r.addEventListener('pointerover',onOver,{passive:true});
-r.addEventListener('focusin',onFocus,{passive:true});
-r.addEventListener('pointerdown',onDown,{passive:true});
-const binding={root:r,trigger:triggerIcon,unbind(){
-r.removeEventListener('pointerover',onOver);r.removeEventListener('focusin',onFocus);r.removeEventListener('pointerdown',onDown);ROOTS.delete(r);
-}};
-ROOTS.set(r,binding);return binding;
+return {root:r,unbind(){},trigger:triggerIcon};
 }
 
 return Object.freeze({SPRING_PRESETS,prefersReducedMotion,getMotionTier,springLinear,spring,stagger,glideIndicator,drawStroke,bindMicroInteractions,triggerIcon,isThoughtExcluded,invalidateExclusionCache});

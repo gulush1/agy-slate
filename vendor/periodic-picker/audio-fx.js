@@ -115,6 +115,15 @@
       return dest;
     }
 
+    function bindBusDisconnect(tailNode, bus) {
+      if (!tailNode || !bus || typeof bus.disconnect !== 'function') return;
+      tailNode.onended = function () {
+        try {
+          bus.disconnect();
+        } catch (e) {}
+      };
+    }
+
     function connectFilteredNoise(ctx, bus, nBuf, startTime, durationSec, gainVal, bpFreq, bpQ) {
       if (!nBuf || typeof ctx.createBufferSource !== 'function') return;
       var src = ctx.createBufferSource();
@@ -154,6 +163,7 @@
       magGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.092);
       magOsc.connect(magGain);
       magGain.connect(bus);
+      bindBusDisconnect(magOsc, bus);
       magOsc.start(now);
       magOsc.stop(now + 0.098);
 
@@ -213,6 +223,7 @@
       coreGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.056);
       coreOsc.connect(coreGain);
       coreGain.connect(bus);
+      bindBusDisconnect(coreOsc, bus);
       coreOsc.start(now);
       coreOsc.stop(now + 0.062);
 
@@ -252,6 +263,7 @@
       plateGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.102);
       plateOsc.connect(plateGain);
       plateGain.connect(masterBus);
+      bindBusDisconnect(plateOsc, masterBus);
       plateOsc.start(now);
       plateOsc.stop(now + 0.108);
 
@@ -319,6 +331,7 @@
       bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
       bodyOsc.connect(bodyGain);
       bodyGain.connect(bus);
+      bindBusDisconnect(bodyOsc, bus);
       bodyOsc.start(now + 0.006);
       bodyOsc.stop(now + 0.036);
 
@@ -355,6 +368,7 @@
       s2Gain.gain.exponentialRampToValueAtTime(0.0001, t2 + 0.044);
       s2Osc.connect(s2Gain);
       s2Gain.connect(bus);
+      bindBusDisconnect(s2Osc, bus);
       s2Osc.start(t2);
       s2Osc.stop(t2 + 0.05);
 
@@ -377,6 +391,7 @@
       thockGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
       thockOsc.connect(thockGain);
       thockGain.connect(bus);
+      bindBusDisconnect(thockOsc, bus);
       thockOsc.start(now);
       thockOsc.stop(now + 0.05);
 
@@ -401,6 +416,7 @@
       var welcomeBus = createLowpassBus(ctx, ctx.destination, 1480, 0.65, now);
       var freqs = [293.66, 440.0];
       var gains = [0.038, 0.02];
+      var lastOsc = null;
       for (var i = 0; i < freqs.length; i += 1) {
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
@@ -411,9 +427,11 @@
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24 + i * 0.035);
         osc.connect(gain);
         gain.connect(welcomeBus);
+        lastOsc = osc;
         osc.start(now + i * 0.024);
         osc.stop(now + 0.28 + i * 0.035);
       }
+      bindBusDisconnect(lastOsc, welcomeBus);
     }
 
     /**
@@ -431,6 +449,7 @@
       dGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
       dOsc.connect(dGain);
       dGain.connect(downBus);
+      bindBusDisconnect(dOsc, downBus);
       dOsc.start(now);
       dOsc.stop(now + 0.042);
     }
@@ -463,6 +482,7 @@
       snapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.088);
       snapOsc.connect(snapGain);
       snapGain.connect(resetBus);
+      bindBusDisconnect(snapOsc, resetBus);
       snapOsc.start(now + 0.018);
       snapOsc.stop(now + 0.094);
     }
@@ -487,6 +507,7 @@
 
       var chimeFreqs = [659.25, 987.77];
       var chimeGains = [0.044, 0.026];
+      var lastHOsc = null;
       for (var ci = 0; ci < chimeFreqs.length; ci += 1) {
         var hOsc = ctx.createOscillator();
         var hGain = ctx.createGain();
@@ -498,9 +519,11 @@
         hGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.105 + ci * 0.022);
         hOsc.connect(hGain);
         hGain.connect(waveBus);
+        lastHOsc = hOsc;
         hOsc.start(now + ci * 0.008);
         hOsc.stop(now + 0.118 + ci * 0.022);
       }
+      bindBusDisconnect(lastHOsc, waveBus);
 
       var wnBuf = typeof getNoiseBuf === 'function' ? getNoiseBuf(ctx) : createShortNoiseBuffer(ctx);
       connectFilteredNoise(ctx, waveBus, wnBuf, now, 0.018, 0.04, 1220, 2.4);
@@ -521,6 +544,7 @@
       lGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.054);
       lOsc.connect(lGain);
       lGain.connect(lockBus);
+      bindBusDisconnect(lOsc, lockBus);
       lOsc.start(now);
       lOsc.stop(now + 0.06);
     }
@@ -550,7 +574,8 @@
         if (audioCtx) {
           if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
             try {
-              audioCtx.resume();
+              var pr = audioCtx.resume();
+              if (pr && typeof pr.catch === 'function') pr.catch(function () {});
             } catch (e) {}
           }
           return audioCtx;
@@ -567,7 +592,7 @@
 
       function playSound(kind, stepIndex) {
         var ctx = getAudioContext();
-        if (!ctx) return false;
+        if (!ctx || ctx.state !== 'running') return false;
         try {
           var now = ctx.currentTime || 0;
           if (kind === 'chime' || kind === 'open') {
@@ -607,7 +632,8 @@
         noiseBuf = null;
         if (audioCtx && audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
           try {
-            audioCtx.suspend();
+            var ps = audioCtx.suspend();
+            if (ps && typeof ps.catch === 'function') ps.catch(function () {});
             return true;
           } catch (e) {}
         }
@@ -621,11 +647,13 @@
         audioCtx = null;
         try {
           if (typeof ctx.close === 'function') {
-            ctx.close();
+            var pc = ctx.close();
+            if (pc && typeof pc.catch === 'function') pc.catch(function () {});
             return true;
           }
           if (typeof ctx.suspend === 'function') {
-            ctx.suspend();
+            var psc = ctx.suspend();
+            if (psc && typeof psc.catch === 'function') psc.catch(function () {});
             return true;
           }
         } catch (e) {}

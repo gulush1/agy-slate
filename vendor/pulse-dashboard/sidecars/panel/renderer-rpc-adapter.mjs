@@ -407,31 +407,37 @@ export function normalizeRendererTrajectory(raw, cascadeId, modelLabelMap = null
     const cm = g.chatModel || (g.metadata?.case === 'chatModel' ? g.metadata.value : null);
     if (!cm || typeof cm !== 'object') continue;
     const u = cm.usage && typeof cm.usage === 'object' ? cm.usage : null;
-    if (!u) continue;
-    const modelKey = cm.model !== undefined && cm.model !== null ? String(cm.model) : u.model !== undefined && u.model !== null ? String(u.model) : '';
+    const csm = cm.chatStartMetadata && typeof cm.chatStartMetadata === 'object' ? cm.chatStartMetadata : null;
+    const cw = csm?.contextWindowMetadata && typeof csm.contextWindowMetadata === 'object' ? csm.contextWindowMetadata : null;
+    if (!u && !cw) continue;
+    const modelKey = cm.model !== undefined && cm.model !== null ? String(cm.model) : u && u.model !== undefined && u.model !== null ? String(u.model) : '';
     const displayName =
       (typeof cm.modelDisplayName === 'string' && cm.modelDisplayName.trim()) ||
       (modelLabelMap && modelKey && modelLabelMap.get(modelKey)) ||
       (modelLabelMap && typeof cm.responseModel === 'string' && modelLabelMap.get(cm.responseModel)) ||
       '';
-    const provider = normalizeApiProvider(u.apiProvider, {
-      modelDisplayName: displayName,
-      responseModel: cm.responseModel,
-      responseModelFull: cm.responseModelFull,
-      customMetadata: cm.customMetadata,
-    });
-    const normUsage = {
-      model: u.model,
-      inputTokens: u.inputTokens,
-      outputTokens: u.outputTokens,
-      ...(u.thinkingOutputTokens !== undefined ? { thinkingOutputTokens: u.thinkingOutputTokens } : {}),
-      ...(u.responseOutputTokens !== undefined ? { responseOutputTokens: u.responseOutputTokens } : {}),
-      ...(u.cacheWriteTokens !== undefined ? { cacheWriteTokens: u.cacheWriteTokens } : {}),
-      ...(u.cacheReadTokens !== undefined ? { cacheReadTokens: u.cacheReadTokens } : {}),
-      apiProvider: provider,
-      ...(typeof u.messageId === 'string' && u.messageId ? { messageId: u.messageId } : {}),
-      ...(typeof u.responseId === 'string' && u.responseId ? { responseId: u.responseId } : {}),
-    };
+    const normUsage = u
+      ? (() => {
+          const provider = normalizeApiProvider(u.apiProvider, {
+            modelDisplayName: displayName,
+            responseModel: cm.responseModel,
+            responseModelFull: cm.responseModelFull,
+            customMetadata: cm.customMetadata,
+          });
+          return {
+            model: u.model,
+            inputTokens: u.inputTokens,
+            outputTokens: u.outputTokens,
+            ...(u.thinkingOutputTokens !== undefined ? { thinkingOutputTokens: u.thinkingOutputTokens } : {}),
+            ...(u.responseOutputTokens !== undefined ? { responseOutputTokens: u.responseOutputTokens } : {}),
+            ...(u.cacheWriteTokens !== undefined ? { cacheWriteTokens: u.cacheWriteTokens } : {}),
+            ...(u.cacheReadTokens !== undefined ? { cacheReadTokens: u.cacheReadTokens } : {}),
+            apiProvider: provider,
+            ...(typeof u.messageId === 'string' && u.messageId ? { messageId: u.messageId } : {}),
+            ...(typeof u.responseId === 'string' && u.responseId ? { responseId: u.responseId } : {}),
+          };
+        })()
+      : undefined;
     const retryInfos = Array.isArray(cm.retryInfos)
       ? cm.retryInfos
           .filter((ri) => ri && ri.usage && typeof ri.usage === 'object')
@@ -443,8 +449,6 @@ export function normalizeRendererTrajectory(raw, cascadeId, modelLabelMap = null
             },
           }))
       : [];
-    const csm = cm.chatStartMetadata && typeof cm.chatStartMetadata === 'object' ? cm.chatStartMetadata : null;
-    const cw = csm?.contextWindowMetadata && typeof csm.contextWindowMetadata === 'object' ? csm.contextWindowMetadata : null;
     const csmCreated = protoTimestampToIso(csm?.createdAt);
     const csmStartIdx = csm?.startStepIndex !== undefined && csm?.startStepIndex !== null ? Number(csm.startStepIndex) : undefined;
     const csmCpIdx = csm?.checkpointIndex !== undefined && csm?.checkpointIndex !== null ? Number(csm.checkpointIndex) : undefined;
@@ -478,7 +482,7 @@ export function normalizeRendererTrajectory(raw, cascadeId, modelLabelMap = null
         ...(displayName ? { modelDisplayName: displayName } : {}),
         ...(typeof cm.responseModel === 'string' && cm.responseModel ? { responseModel: cm.responseModel } : {}),
         ...(typeof cm.responseModelFull === 'string' && cm.responseModelFull ? { responseModelFull: cm.responseModelFull } : {}),
-        usage: normUsage,
+        ...(normUsage ? { usage: normUsage } : {}),
         ...(retryInfos.length ? { retryInfos } : {}),
         ...(chatStartMetadata ? { chatStartMetadata } : {}),
         ...(ttft !== undefined ? { timeToFirstToken: ttft } : {}),
@@ -1388,10 +1392,11 @@ export function buildRendererRpcExpression(method, body = {}) {
         for (let i = 0; i < rawGms.length; i += 1) {
           const g = rawGms[i];
           const cm = g && ((g.metadata && g.metadata.case === 'chatModel' && g.metadata.value) || g.chatModel);
-          if (!cm || !cm.usage) continue;
-          const u = cm.usage;
+          if (!cm) continue;
+          const u = cm.usage && typeof cm.usage === 'object' ? cm.usage : null;
           const csm = cm.chatStartMetadata;
           const cw = csm && csm.contextWindowMetadata;
+          if (!u && !cw) continue;
           const cmMeta = cm.customMetadata && typeof cm.customMetadata === 'object'
             ? { used_claude: cm.customMetadata.used_claude, used_non_gemini_model: cm.customMetadata.used_non_gemini_model }
             : undefined;
@@ -1405,18 +1410,22 @@ export function buildRendererRpcExpression(method, body = {}) {
               customMetadata: cmMeta,
               timeToFirstToken: dur(cm.timeToFirstToken),
               streamingDuration: dur(cm.streamingDuration),
-              usage: {
-                model: numVal(u.model),
-                inputTokens: numStr(u.inputTokens),
-                outputTokens: numStr(u.outputTokens),
-                thinkingOutputTokens: numStr(u.thinkingOutputTokens),
-                responseOutputTokens: numStr(u.responseOutputTokens),
-                cacheWriteTokens: numStr(u.cacheWriteTokens),
-                cacheReadTokens: numStr(u.cacheReadTokens),
-                apiProvider: u.apiProvider,
-                messageId: typeof u.messageId === 'string' ? u.messageId : undefined,
-                responseId: typeof u.responseId === 'string' ? u.responseId : undefined,
-              },
+              ...(u
+                ? {
+                    usage: {
+                      model: numVal(u.model),
+                      inputTokens: numStr(u.inputTokens),
+                      outputTokens: numStr(u.outputTokens),
+                      thinkingOutputTokens: numStr(u.thinkingOutputTokens),
+                      responseOutputTokens: numStr(u.responseOutputTokens),
+                      cacheWriteTokens: numStr(u.cacheWriteTokens),
+                      cacheReadTokens: numStr(u.cacheReadTokens),
+                      apiProvider: u.apiProvider,
+                      messageId: typeof u.messageId === 'string' ? u.messageId : undefined,
+                      responseId: typeof u.responseId === 'string' ? u.responseId : undefined,
+                    },
+                  }
+                : {}),
               retryInfos: Array.isArray(cm.retryInfos)
                 ? cm.retryInfos
                     .filter((ri) => ri && ri.usage)

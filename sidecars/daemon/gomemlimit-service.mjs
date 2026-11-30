@@ -214,7 +214,7 @@ export async function getGoMemLimitStatus({
     currentValue,
     processEnvValue,
     source,
-    supportedAutoApply: platform === 'win32' || platform === 'darwin' || platform === 'linux',
+    supportedAutoApply: false,
     recommendedValue: RECOMMENDED_GOMEMLIMIT,
     presets: [...ALLOWED_GOMEMLIMIT_PRESETS],
     restartRequired,
@@ -222,7 +222,7 @@ export async function getGoMemLimitStatus({
   };
 }
 
-export async function setGoMemLimit(rawValue, opts = {}) {
+export async function setGoMemLimit(rawValue, _opts = {}) {
   const value = String(rawValue || '').trim();
   if (!isValidGoMemLimitValue(value)) {
     return {
@@ -231,45 +231,12 @@ export async function setGoMemLimit(rawValue, opts = {}) {
       error: `Invalid GOMEMLIMIT value; allowed presets: ${ALLOWED_GOMEMLIMIT_PRESETS.join(', ')}`,
     };
   }
-  const platform = opts.platform || process.platform;
-  const execAsync = typeof opts.execAsync === 'function' ? opts.execAsync : defaultExecFileAsync;
-  const env = opts.env || process.env;
-  const homeDir = opts.homeDir || os.homedir();
-
-  try {
-    if (platform === 'win32') {
-      await execAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', WIN_SET_USER_ENV_B64],
-        {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 12000,
-          env: { ...env, AG_PRISM_GOMEMLIMIT_VAL: value },
-        }
-      );
-    } else if (platform === 'darwin') {
-      await execAsync('/bin/launchctl', ['setenv', 'GOMEMLIMIT', value], { encoding: 'utf8', timeout: 5000 });
-      const plistPath = opts.macPlistPath || getMacLaunchAgentPlistPath(homeDir);
-      writeAtomicPrivateFile(plistPath, buildMacLaunchAgentPlist(value), 0o600);
-    } else if (platform === 'linux') {
-      const envFile = opts.linuxEnvFile || getLinuxEnvDFilePath(homeDir, env);
-      writeAtomicPrivateFile(envFile, `# Managed by Obsidian Prism (optional Go soft memory limit)\nGOMEMLIMIT=${value}\n`, 0o600);
-    } else {
-      return { ok: false, code: 'UNSUPPORTED_PLATFORM', error: `Unsupported platform: ${platform}` };
-    }
-    const status = await getGoMemLimitStatus({
-      platform,
-      execAsync,
-      env,
-      homeDir,
-      linuxEnvFile: opts.linuxEnvFile,
-      macPlistPath: opts.macPlistPath,
-    });
-    return { ...status, ok: true, appliedValue: value, restartRequired: true };
-  } catch (err) {
-    return { ok: false, code: 'APPLY_FAILED', error: String(err?.message || err) };
-  }
+  return {
+    ok: false,
+    code: 'DISABLED_GLOBAL_ENV_SAFETY',
+    reason: 'disabled-global-env-safety',
+    error: 'Writing global OS-wide GOMEMLIMIT is disabled for safety; configure GOMEMLIMIT per-process if needed.',
+  };
 }
 
 export async function clearGoMemLimit(opts = {}) {

@@ -1080,11 +1080,30 @@
         };
       }
 
+      var normBenchKey = benchKey;
+      if (
+        normBenchKey !== undefined &&
+        normBenchKey !== null &&
+        !Object.prototype.hasOwnProperty.call(BENCHMARK_2026Q4_DB, normBenchKey)
+      ) {
+        var bStr = String(normBenchKey);
+        if (/^claude-opus(?:-\d|$)/.test(bStr) && bStr.indexOf('-lite') === -1 && bStr.indexOf('-mini') === -1) {
+          normBenchKey = 'claude-opus';
+        } else if (
+          /^claude-sonnet(?:-\d|$)/.test(bStr) &&
+          bStr.indexOf('-lite') === -1 &&
+          bStr.indexOf('-mini') === -1
+        ) {
+          normBenchKey = 'claude-sonnet';
+        } else if (/^flash(?:-\d|$)/.test(bStr) && bStr.indexOf('-lite') === -1 && bStr.indexOf('-mini') === -1) {
+          normBenchKey = 'flash';
+        }
+      }
       var hasRecord =
-        benchKey !== undefined &&
-        benchKey !== null &&
-        Object.prototype.hasOwnProperty.call(BENCHMARK_2026Q4_DB, benchKey);
-      var rec = hasRecord ? BENCHMARK_2026Q4_DB[benchKey] : null;
+        normBenchKey !== undefined &&
+        normBenchKey !== null &&
+        Object.prototype.hasOwnProperty.call(BENCHMARK_2026Q4_DB, normBenchKey);
+      var rec = hasRecord ? BENCHMARK_2026Q4_DB[normBenchKey] : null;
       if (!rec) {
         return {
           isKnownBenchmark: false,
@@ -1228,10 +1247,12 @@
       if (!EFFORT_LABELS[effResolved]) effResolved = '';
 
       if (/\bflash\b/.test(hay)) {
-        var verFlash = /\b(\d+\.\d+)\b/.exec(stripped.baseName);
+        var verFlash = /\b(\d+(?:\.\d+)?)\b/.exec(stripped.baseName);
+        var flashTier = /\blite\b/.test(hay) ? '-lite' : /\bmini\b/.test(hay) ? '-mini' : '';
+        var flashGroup = 'flash' + (verFlash ? '-' + verFlash[1] : '') + flashTier;
         var fEff = effResolved || 'high';
         return {
-          groupKey: 'flash',
+          groupKey: flashGroup,
           priority: 1,
           preset: AUX_MODEL_PRESETS[1],
           baseName: stripped.baseName,
@@ -1246,9 +1267,11 @@
 
       if (/\bopus\b/.test(hay)) {
         var verOpus = /\b(\d+(?:\.\d+)?)\b/.exec(stripped.baseName);
+        var opusTier = /\blite\b/.test(hay) ? '-lite' : /\bmini\b/.test(hay) ? '-mini' : '';
+        var opusGroup = 'claude-opus' + (verOpus ? '-' + verOpus[1] : '') + opusTier;
         var oEff = effResolved || 'high';
         return {
-          groupKey: 'claude-opus',
+          groupKey: opusGroup,
           priority: 2,
           preset: AUX_MODEL_PRESETS[2],
           baseName: stripped.baseName,
@@ -1263,9 +1286,11 @@
 
       if (/\bsonnet\b/.test(hay)) {
         var verSonnet = /\b(\d+(?:\.\d+)?)\b/.exec(stripped.baseName);
+        var sonnetTier = /\blite\b/.test(hay) ? '-lite' : /\bmini\b/.test(hay) ? '-mini' : '';
+        var sonnetGroup = 'claude-sonnet' + (verSonnet ? '-' + verSonnet[1] : '') + sonnetTier;
         var sEff = effResolved || 'high';
         return {
-          groupKey: 'claude-sonnet',
+          groupKey: sonnetGroup,
           priority: 3,
           preset: AUX_MODEL_PRESETS[3],
           baseName: stripped.baseName,
@@ -1286,7 +1311,11 @@
         var clBadge = isHaiku ? 'HAIKU' : 'CLAUDE';
         var clSub = extractSubVersionToken(stripped.baseName);
         var clEff = effResolved || 'high';
-        var clGroup = isHaiku ? 'claude-haiku' : 'custom:' + stripped.baseName.toLowerCase();
+        var verHaiku = isHaiku ? /\b(\d+(?:\.\d+)?)\b/.exec(stripped.baseName) : null;
+        var haikuTier = isHaiku ? (/\blite\b/.test(hay) ? '-lite' : /\bmini\b/.test(hay) ? '-mini' : '') : '';
+        var clGroup = isHaiku
+          ? 'claude-haiku' + (verHaiku ? '-' + verHaiku[1] : '') + haikuTier
+          : 'custom:' + stripped.baseName.toLowerCase();
         return {
           groupKey: clGroup,
           priority: isHaiku ? 3.5 : 3.7,
@@ -1303,11 +1332,12 @@
         };
       }
 
-      if (/\bgpt[-_\s]?oss\b/.test(hay)) {
+      if (/\bgpt(?:[-_\s]?(?:oss|\d+(?:\.\d+)?[a-z0-9.-]*))?\b|\bo[134](?:-[a-z0-9]+)?\b|\bcodex\b/.test(hay)) {
+        var isGptOss = /\bgpt[-_\s]?oss\b/.test(hay);
         var subGpt = /\b(\d+[bB])\b/.exec(stripped.baseName);
         var gEff = effResolved || 'medium';
         return {
-          groupKey: 'gpt-oss',
+          groupKey: isGptOss ? 'gpt-oss' : 'gpt:' + stripped.baseName.toLowerCase(),
           priority: 4,
           preset: AUX_MODEL_PRESETS[4],
           baseName: stripped.baseName,
@@ -1451,7 +1481,7 @@
         var demoReal = [];
         for (var di = 0; di < AUX_PAGE_SIZE; di += 1) {
           var dp = AUX_MODEL_PRESETS[di];
-          var isDemoAvail = di < 5;
+          var isDemoAvail = false;
           var demoOpt = isDemoAvail
             ? { label: dp.defaultTitle, value: dp.id, modelId: dp.id }
             : null;

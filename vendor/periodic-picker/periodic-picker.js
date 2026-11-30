@@ -606,6 +606,7 @@
       var suppressTimer = 0;
 
       var overlayEl = null;
+      var postCloseEvictTimer = 0;
       var deskmatEl = null;
       var dockTopRimEl = null;
       var dockGripEl = null;
@@ -876,7 +877,23 @@
 
       /* ── Immediate VRAM / Offscreen / Audio Cache Release ──────────────── */
 
+      function clearPostCloseEvictTimer() {
+        if (postCloseEvictTimer) {
+          clearTimer(postCloseEvictTimer);
+          postCloseEvictTimer = 0;
+        }
+      }
+
+      function schedulePostCloseEvictTimer() {
+        clearPostCloseEvictTimer();
+        postCloseEvictTimer = setTimer(function () {
+          postCloseEvictTimer = 0;
+          if (!overlayEl && !isDestroyed) releaseAllHeavyCaches();
+        }, 30000);
+      }
+
       function releaseAllHeavyCaches() {
+        clearPostCloseEvictTimer();
         cachedShell = null;
         cachedHostTelemetry = null;
         if (activeRenderer) {
@@ -1133,71 +1150,16 @@
       function syncMiniKeycapOnSingleButton(btn, profile) {
         if (!btn || !doc) return;
         var existing = typeof btn.querySelector === 'function' ? btn.querySelector('.ag-pp-mini-keycap') : null;
-        var desc = resolveButtonBadgeDescriptor(btn);
-        if (!desc) {
-          if (existing) {
-            isMutatingBadge = true;
-            try { safeRemove(existing); } finally { isMutatingBadge = false; }
-          }
-          return;
+        if (existing) {
+          isMutatingBadge = true;
+          try { safeRemove(existing); } finally { isMutatingBadge = false; }
         }
-        var isAuxDesc = desc.kind === 'aux';
-        var zText = isAuxDesc ? '' : String(desc.slotZ);
-        var symText = isAuxDesc ? desc.shortLabel : desc.symbol;
-        var colors = isAuxDesc
-          ? bentoUi.miniKeycapColorsForAux(desc.miniKey, profile)
-          : bentoUi.miniKeycapColorsForZ(desc.slotZ, profile);
-        var sig =
-          (isAuxDesc ? 'aux:' + desc.auxId + ':' + symText : desc.slotZ + ':' + desc.symbol) +
-          ':' + profile.id + ':' + (profile.accent || 'follow') + ':' + (profile.isMono ? '1' : '0');
-
-        isMutatingBadge = true;
-        try {
-          var badge = existing;
-          if (!badge) {
-            badge = mkEl(doc, 'span', 'ag-pp-mini-keycap');
-            markPeriodicOwnedRoot(badge);
-            badge.setAttribute('data-ag-no-i18n', '1');
-            badge.setAttribute('data-ag-owned', '1');
-            badge.setAttribute('aria-hidden', 'true');
-            badge.appendChild(mkEl(doc, 'span', 'ag-pp-mk-z', zText));
-            badge.appendChild(mkEl(doc, 'span', 'ag-pp-mk-sym', symText));
-            placeMiniBadgeInButton(btn, badge);
-          } else {
-            placeMiniBadgeInButton(btn, badge);
-            if (badge.getAttribute('data-sig') !== sig) {
-              var zNode = badge.querySelector ? badge.querySelector('.ag-pp-mk-z') : badge.firstChild;
-              var sNode = badge.querySelector ? badge.querySelector('.ag-pp-mk-sym') : badge.children && badge.children[1];
-              if (zNode) zNode.textContent = zText;
-              if (sNode) sNode.textContent = symText;
-            }
-          }
-          if (badge.getAttribute('data-sig') !== sig) {
-            badge.setAttribute('data-sig', sig);
-            if (isAuxDesc) {
-              badge.removeAttribute('data-z');
-              badge.setAttribute('data-aux-id', desc.auxId);
-              badge.setAttribute('data-symbol', symText);
-            } else {
-              badge.removeAttribute('data-aux-id');
-              badge.setAttribute('data-z', String(desc.slotZ));
-              badge.setAttribute('data-symbol', desc.symbol);
-            }
-            setStyleVar(badge, '--mk-bg', colors.bg);
-            setStyleVar(badge, '--mk-fg', colors.fg);
-            setStyleVar(badge, '--mk-border', colors.border);
-            setStyleVar(badge, '--mk-skirt', null);
-            setStyleVar(badge, '--mk-gloss', null);
-            setStyleVar(badge, '--mk-gleam', null);
-          }
-        } finally {
-          isMutatingBadge = false;
-        }
+        return;
       }
 
       function syncMiniKeycapBadges() {
         if (isDestroyed || currentMode === 'off' || !doc) return;
-        bentoUi.ensureStyles(doc);
+        bentoUi.ensureStyles(doc, Boolean(overlayEl && !isDrawerClosing));
         var profile = bentoUi.resolvePrismThemeProfile(doc, root);
         var buttons = hostBridge.collectVisibleModelTriggerButtons(doc);
         if (
@@ -4018,7 +3980,7 @@
             hostBridge.findFallbackModelTrigger(docRef, triggerEl);
           var convEl =
             (effectiveTrigger && typeof effectiveTrigger.closest === 'function' && effectiveTrigger.closest('[data-testid="conversation-view"]')) ||
-            (typeof docRef.querySelector === 'function' ? docRef.querySelector('[data-testid="conversation-view"]') : null);
+            (!effectiveTrigger && typeof docRef.querySelector === 'function' ? docRef.querySelector('[data-testid="conversation-view"]') : null);
           if (convEl && typeof convEl.appendChild === 'function') return { host: convEl, inFlow: true };
           var inputBox =
             (effectiveTrigger && typeof effectiveTrigger.closest === 'function' && effectiveTrigger.closest('[data-testid="agent-input-box"]')) ||
@@ -4888,7 +4850,8 @@
           }
           return false;
         }
-        bentoUi.ensureStyles(doc);
+        clearPostCloseEvictTimer();
+        bentoUi.ensureStyles(doc, true);
         if (audioEngine && typeof audioEngine.rearm === 'function') audioEngine.rearm();
         lastStageCursor = '';
         rimGlowWasActive = false;
@@ -6099,6 +6062,10 @@
           hudChipByZ.clear();
           safeRemove(toRemove);
           syncMiniKeycapBadges();
+          if (typeof bentoUi.setStylesDisabled === 'function') bentoUi.setStylesDisabled(doc, true);
+          if (!co.releaseHeavyCaches && !isDestroyed && currentMode !== 'off') {
+            schedulePostCloseEvictTimer();
+          }
         }
 
         /* Restore host desktop pet immediately out of peek mode */
@@ -6367,7 +6334,10 @@
               if (holdState.prewarmTimer) { clearTimer(holdState.prewarmTimer); holdState.prewarmTimer = 0; }
               if (holdState.openTimer) { clearTimer(holdState.openTimer); holdState.openTimer = 0; }
               if (holdState.ring) {
-                try { holdState.ring.remove(); } catch (eRing) {}
+                if (holdState.ring.raf && cancelRaf) {
+                  try { cancelRaf(holdState.ring.raf); } catch (eRingRaf) {}
+                }
+                if (holdState.ring.el) safeRemove(holdState.ring.el);
                 holdState.ring = null;
               }
               if (typeof hostBridge.setHoldTooltipSuppression === 'function') {
@@ -6497,7 +6467,6 @@
         }
 
         if (!suppressUntilMs) {
-          if (ev && ev.type === 'click' && !overlayEl) syncMiniKeycapBadges();
           return;
         }
         if (Date.now() > suppressUntilMs) {
@@ -6534,6 +6503,10 @@
           return;
         }
         if (isEditableInputEvent(ev, doc)) return;
+        var actEl = doc && doc.activeElement;
+        if (stageMode !== 'fullscreen' && (!overlayEl || !actEl || typeof overlayEl.contains !== 'function' || !overlayEl.contains(actEl))) {
+          return;
+        }
 
         if ((ev.key === 'f' || ev.key === 'F') && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && !isConfirmClosing) {
           if (typeof ev.preventDefault === 'function') ev.preventDefault();
@@ -6551,13 +6524,14 @@
             if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
             return;
           }
-          var actEl = doc && doc.activeElement;
           if (actEl && typeof actEl.getAttribute === 'function') {
             var actKind = actEl.getAttribute('data-ag-pp-action');
             var actTestId = actEl.getAttribute('data-testid');
             if (
               actEl.getAttribute('data-ag-pp-effort') ||
               actEl.getAttribute('data-bento-effort') ||
+              actEl.getAttribute('data-z') !== null ||
+              actEl.getAttribute('data-aux-index') !== null ||
               actKind === 'mute' ||
               actKind === 'reset-view' ||
               actTestId === 'ag-pp-stage-mode-btn' ||
@@ -6666,7 +6640,6 @@
           }
           if (sawThemeAttr) {
             bentoUi.invalidateComputedThemeCache(doc);
-            syncMiniKeycapBadges();
             if (overlayEl && !isDrawerClosing) syncSceneAndDom(true);
           }
         });
@@ -6702,7 +6675,7 @@
       function activate() {
         if (!doc || !doc.documentElement) return;
         doc.documentElement.setAttribute(ROOT_MARKER_ATTR, '1');
-        bentoUi.ensureStyles(doc);
+        bentoUi.ensureStyles(doc, false);
         onDoc('pointerdown', onDocPointerDown, true);
         onDoc('mousedown', onDocMouseDown, true);
         onDoc('pointermove', onDocPointerMove, true);

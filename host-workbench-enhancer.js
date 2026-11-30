@@ -377,17 +377,18 @@
       if (!doc || typeof doc.createElementNS !== 'function') {
         const sp = doc.createElement('span');
         sp.setAttribute('aria-hidden', 'true');
+        if (kind === 'menu') sp.textContent = '☰';
         return sp;
       }
       const svg = doc.createElementNS(SVG_NS, 'svg');
       svg.setAttribute('width', String(size));
       svg.setAttribute('height', String(size));
-      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('viewBox', kind === 'menu' ? '0 0 12 12' : '0 0 24 24');
       svg.setAttribute('fill', 'none');
       svg.setAttribute('stroke', 'currentColor');
-      svg.setAttribute('stroke-width', '1.6');
+      svg.setAttribute('stroke-width', kind === 'menu' ? '1.4' : '1.6');
       svg.setAttribute('stroke-linecap', 'round');
-      svg.setAttribute('stroke-linejoin', 'round');
+      if (kind !== 'menu') svg.setAttribute('stroke-linejoin', 'round');
       svg.setAttribute('aria-hidden', 'true');
       const addNode = (tag, attrs) => {
         const n = doc.createElementNS(SVG_NS, tag);
@@ -400,6 +401,8 @@
         addNode('circle', { cx: '6', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
         addNode('circle', { cx: '12', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
         addNode('circle', { cx: '18', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
+      } else if (kind === 'menu') {
+        addNode('path', { d: 'M1.5 2.5H10.5M1.5 6H10.5M1.5 9.5H10.5' });
       }
       return svg;
     }
@@ -420,6 +423,7 @@
         )
       );
     }
+    const isConvRunning = () => checkConvRunning();
 
     function isFormalConv(cv) {
       return Boolean(
@@ -597,6 +601,7 @@
       const set = new Set();
       doc.querySelectorAll('iframe[data-testid="sidecar-iframe"]').forEach((f) => set.add(f));
       doc.querySelectorAll('[data-testid="sidecar-iframe-slot"] iframe').forEach((f) => set.add(f));
+      doc.querySelectorAll('iframe.ag-ov-embed-frame').forEach((f) => set.add(f));
       return Array.from(set);
     }
 
@@ -718,6 +723,8 @@
       if (!isElementLike(pre)) return null;
       const card = pre.firstElementChild;
       if (!isElementLike(card) || tagU(card) !== 'DIV') return null;
+      const cardCls = String(card.className || '');
+      if (/\b(?:carousel|mermaid)\b/i.test(cardCls) || ga(card, 'data-testid') === 'carousel') return null;
       const kids = card.children;
       if (!kids || kids.length < 2) return null;
       const header = kids[0];
@@ -889,7 +896,12 @@
           }
 
           const parts = resolveCodeCardParts(pre);
-          if (!parts) continue;
+          if (!parts) {
+            qs(pre, '.ag-cs-code-fold-btn')?.remove();
+            const staleHdr = qs(pre, `[${AS}="1"]`);
+            if (staleHdr) ra(staleHdr, AS);
+            continue;
+          }
           const { card, header, body } = parts;
           setA(header, AS, '1');
 
@@ -1041,7 +1053,7 @@
         lastA = aResps[aResps.length - 1] || null;
       const multi = aResps.length >= 2 || uSteps.length >= 2;
       const cols = Array.from(
-        qa(conv, '[data-testid="worked-for-collapsible"][aria-expanded="true"], [data-testid="thinking-collapsible-trigger"][aria-expanded="true"]')
+        qa(conv, '[data-testid="tool-group-collapsible"][aria-expanded="true"], [data-testid="thinking-collapsible-trigger"][aria-expanded="true"]')
       );
       const tgts = [];
       for (let i = 0; i < cols.length; i++) {
@@ -1421,7 +1433,7 @@
         boundNavRails.add(rail);
         let trigBtn = qs(rail, S_TRIG) || null;
         if (!trigBtn && doc.createElement && rail.appendChild) {
-          trigBtn = markNoTr(mk('button', 'ag-cs-nav-outline-trigger', '☰'));
+          trigBtn = markNoTr(mk('button', 'ag-cs-nav-outline-trigger', null, mkSvgIcon('menu', 12)));
           trigBtn.type = 'button';
           sa(trigBtn, 'data-ag-owned', '1');
           sa(trigBtn, 'aria-label', getStrings().outlineBtn || 'Outline');
@@ -1543,11 +1555,638 @@
       return false;
     }
 
-    function syncSubagentRunningAmbient() {
+    function syncOverviewChatCenter() {
       if (isDead() || !doc?.querySelectorAll) return;
+      const hosts = qa(doc, '[data-testid="overview-panel-host"]');
+      mut(() => {
+        for (const host of hosts) {
+          const cv = qs(host, S_CV);
+          if (!cv) continue;
+          const gutter = qs(host, '[data-testid="overview-panel-host-gutter"]');
+          let pad = 0;
+          if (gutter && !gutter.hidden && !ha(gutter, 'data-ending-style') && (gutter.offsetWidth || 0) > 40) {
+            const hR = host.getBoundingClientRect?.();
+            const gR = gutter.getBoundingClientRect?.();
+            if (hR && gR && hR.width > 0 && gR.width > 40) {
+              const occ = Math.round(hR.right - gR.left);
+              if (occ >= 120 && hR.width - occ >= 640) pad = occ;
+            }
+          }
+          if (pad > 0) {
+            const px = `${pad}px`;
+            if (cv.style?.getPropertyValue?.('--ag-ov-pad') !== px) cv.style?.setProperty?.('--ag-ov-pad', px);
+            setA(cv, 'data-ag-ov-pad', '1');
+          } else {
+            if (ha(cv, 'data-ag-ov-pad')) ra(cv, 'data-ag-ov-pad');
+            if (cv.style?.getPropertyValue?.('--ag-ov-pad')) cv.style?.removeProperty?.('--ag-ov-pad');
+          }
+        }
+      });
+    }
+
+    const OV_EMBED_SPECS = [
+      { key: 'context', label: 'Context', defaultOpen: true },
+      { key: 'swarm', label: 'Swarm', defaultOpen: false },
+    ];
+    const OV_EMBED_BTN_CLS =
+      'flex w-full items-center gap-1.5 rounded-lg border-none text-left outline-none focus-visible:ring-1 focus-visible:ring-ring bg-transparent py-1 pl-2 pr-1.5 group cursor-pointer';
+    const OV_EMBED_LBL_CLS =
+      'agy-hover-label text-sm opacity-50 font-medium select-none group-hover:opacity-100 transition-opacity';
+    const ovEmbedOpenState = { context: true, swarm: false };
+    const ovNativeCache = {
+      cid: '',
+      ctx: null,
+      swm: null,
+      ctxEtag: '',
+      swmEtag: '',
+      lastCtxAt: 0,
+      lastSwmAt: 0,
+      inflight: false,
+    };
+    let ovStealthTimer = 0;
+    let ovStealthRaf = 0;
+    let ovPollTimer = 0;
+    let lastSubagentChatSyncAt = 0;
+    let subagentChatTrailingTimer = 0;
+
+    function clearOvStealth() {
+      if (ovStealthTimer) {
+        clearTimeout(ovStealthTimer);
+        ovStealthTimer = 0;
+      }
+      if (ovStealthRaf && win?.cancelAnimationFrame) {
+        try {
+          win.cancelAnimationFrame(ovStealthRaf);
+        } catch {}
+      }
+      ovStealthRaf = 0;
+      if (doc?.documentElement && ha(doc.documentElement, 'data-ag-ov-stealth')) {
+        mut(() => ra(doc.documentElement, 'data-ag-ov-stealth'));
+      }
+    }
+
+    function stopOvPoll() {
+      if (ovPollTimer) {
+        clearInterval(ovPollTimer);
+        ovPollTimer = 0;
+      }
+    }
+
+    function getActiveOverviewCascadeId() {
+      try {
+        const m = String(win?.location?.pathname || '').match(/\/c\/([^/?#]+)/);
+        if (m?.[1]) return decodeURIComponent(m[1]);
+      } catch {}
+      const sel = qs(doc, '[data-testid="conversation-row-sidebar"][data-selected="true"]');
+      return String(ga(sel, 'data-cascade-id') || sel?.dataset?.cascadeId || '').trim();
+    }
+
+    function getContextSidecarEndpoint() {
+      if (!doc?.querySelectorAll) return null;
+      for (const f of qa(doc, 'iframe')) {
+        const src = String(f.getAttribute?.('src') || f.src || '');
+        if (!src || !src.includes('context--context_meter')) continue;
+        try {
+          const u = new URL(src);
+          return { origin: u.origin, token: u.searchParams.get('token') || '' };
+        } catch {}
+      }
+      return null;
+    }
+
+    function triggerNativePluginSidecar(ovPanel, sidecarId) {
+      if (isDead() || !doc || !sidecarId) return;
+      const sel = `[data-testid="plugins-submenu-item"][data-sidecar-id="${sidecarId}"]`;
+      const existing = qs(doc, sel);
+      if (existing) {
+        existing.click();
+        return;
+      }
+      const pluginsBtn = qs(ovPanel, '[data-testid="overview-panel-row-plugins"]') || qs(doc, '[data-testid="overview-panel-row-plugins"]');
+      if (!pluginsBtn) return;
+      clearOvStealth();
+      if (doc.documentElement) mut(() => setA(doc.documentElement, 'data-ag-ov-stealth', '1'));
+      ovStealthTimer = setTimeout(clearOvStealth, 450);
+      try {
+        pluginsBtn.click();
+      } catch {}
+      let tries = 0;
+      const poll = () => {
+        ovStealthRaf = 0;
+        if (isDead()) {
+          clearOvStealth();
+          return;
+        }
+        const item = qs(doc, sel);
+        if (item) {
+          try {
+            item.click();
+          } catch {}
+          if (ovStealthTimer) clearTimeout(ovStealthTimer);
+          ovStealthTimer = setTimeout(clearOvStealth, 48);
+          return;
+        }
+        tries += 1;
+        if (tries === 3 && !qs(doc, '[data-testid="plugins-submenu-item"]')) {
+          try {
+            if (typeof win?.PointerEvent === 'function') {
+              pluginsBtn.dispatchEvent(new win.PointerEvent('pointerenter', { bubbles: true }));
+              pluginsBtn.dispatchEvent(new win.PointerEvent('pointerdown', { bubbles: true }));
+            }
+            pluginsBtn.click();
+          } catch {}
+        }
+        if (tries < 24 && typeof win?.requestAnimationFrame === 'function') {
+          ovStealthRaf = win.requestAnimationFrame(poll);
+        } else {
+          clearOvStealth();
+        }
+      };
+      if (typeof win?.requestAnimationFrame === 'function') {
+        ovStealthRaf = win.requestAnimationFrame(poll);
+      } else {
+        setTimeout(poll, 16);
+      }
+    }
+
+    function fmtOvTok(n) {
+      const v = Math.max(0, Number(n) || 0);
+      if (v >= 1000000) return `${(v / 1000000).toFixed(2)}M`;
+      if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+      return `${Math.round(v)}`;
+    }
+
+    function fmtOvPct(p) {
+      const v = Math.max(0, Number(p) || 0);
+      return `${v.toFixed(1)}%`;
+    }
+
+    function renderNativeContextBody(secEl, data) {
+      const metaEl = qs(secEl, '.ag-ov-embed-meta');
+      const bodyEl = qs(secEl, '.ag-ov-embed-body');
+      if (!bodyEl) return;
+      if (!data) {
+        if (metaEl) metaEl.textContent = '…';
+        bodyEl.replaceChildren();
+        const emp = doc.createElement('div');
+        emp.className = 'ag-ov-embed-empty';
+        emp.textContent = 'Loading context…';
+        bodyEl.appendChild(emp);
+        return;
+      }
+      const limit = Math.max(1, Number(data.config?.contextWindowTokens) || 550000);
+      const active = Math.max(0, Number(data.activeTokens) || 0);
+      const usedPct = Math.min(100, Math.round((active / limit) * 100));
+      if (metaEl) metaEl.textContent = `${fmtOvTok(active)} / ${fmtOvTok(limit)} (${usedPct}%)`;
+
+      const byId = new Map();
+      if (Array.isArray(data.breakdown)) {
+        for (const item of data.breakdown) byId.set(item.id, Math.max(0, Number(item.tokens) || 0));
+      }
+      const msgTok = (byId.get('model') || 0) + (byId.get('user') || 0);
+      const toolTok = byId.get('tools') || 0;
+      const sysTok = byId.get('system') || Math.max(0, Number(data.systemTokens) || 0);
+      const freeTok = Math.max(0, limit - active);
+
+      const msgPct = Math.min(100, (msgTok / limit) * 100);
+      const toolPct = Math.min(Math.max(0, 100 - msgPct), (toolTok / limit) * 100);
+      const sysPct = Math.min(Math.max(0, 100 - msgPct - toolPct), (sysTok / limit) * 100);
+      const freePct = Math.max(0, 100 - msgPct - toolPct - sysPct);
+
+      const rows = [
+        { label: 'Messages', tok: msgTok, pct: msgPct, color: '#2589ff', inBar: true },
+        { label: 'Tool output', tok: toolTok, pct: toolPct, color: '#60a5fa', inBar: true },
+        { label: 'System & rules', tok: sysTok, pct: sysPct, color: '#93c5fd', inBar: true },
+        { label: 'Free space', tok: freeTok, pct: freePct, color: '#52525b', inBar: false },
+      ];
+
+      const frag = doc.createDocumentFragment();
+      const bar = doc.createElement('div');
+      bar.className = 'ag-ov-ctx-bar';
+      for (const r of rows) {
+        if (!r.inBar || r.pct <= 0.05) continue;
+        const seg = doc.createElement('div');
+        seg.className = 'ag-ov-ctx-seg';
+        seg.style.width = `${r.pct.toFixed(2)}%`;
+        seg.style.background = r.color;
+        bar.appendChild(seg);
+      }
+      frag.appendChild(bar);
+
+      const list = doc.createElement('div');
+      list.className = 'ag-ov-ctx-list';
+      for (const r of rows) {
+        const row = doc.createElement('div');
+        row.className = 'ag-ov-ctx-row';
+        const dot = doc.createElement('span');
+        dot.className = 'ag-ov-ctx-dot';
+        dot.style.background = r.color;
+        const lbl = doc.createElement('span');
+        lbl.className = 'ag-ov-ctx-lbl';
+        lbl.textContent = r.label;
+        const tok = doc.createElement('span');
+        tok.className = 'ag-ov-ctx-tok';
+        tok.textContent = fmtOvTok(r.tok);
+        const pct = doc.createElement('span');
+        pct.className = 'ag-ov-ctx-pct';
+        pct.textContent = fmtOvPct(r.pct);
+        row.appendChild(dot);
+        row.appendChild(lbl);
+        row.appendChild(tok);
+        row.appendChild(pct);
+        list.appendChild(row);
+      }
+      frag.appendChild(list);
+      bodyEl.replaceChildren(frag);
+    }
+
+    function shortSwarmModel(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (!s) return '';
+      if (s.includes('carbon')) return 'carbon';
+      if (s.includes('hydrogen')) return 'hydrogen';
+      if (s.includes('neon')) return 'neon';
+      if (s.includes('flash')) return 'flash';
+      if (s.includes('pro')) return 'pro';
+      return s.replace(/^gemini-[\d.]+-/, '').slice(0, 12);
+    }
+
+    function cleanSwarmAct(m) {
+      if (m.status === 'waiting_on' && m.waitingOn) return `Waiting on @${m.waitingOn}`;
+      let txt = String(m.live || m.now || '').replace(/\s+/g, ' ').trim();
+      if (/^Project root:\s*\S+/i.test(txt)) {
+        const rest = txt.replace(/^Project root:\s*\S+\s*/i, '').trim();
+        if (rest) txt = rest;
+      }
+      if (/^ROLE:\s*/i.test(txt)) txt = txt.replace(/^ROLE:\s*/i, '').trim();
+      if (!txt) return m.status === 'working' ? 'Working…' : 'Waiting on board';
+      return txt.length > 76 ? `${txt.slice(0, 75).trimEnd()}…` : txt;
+    }
+
+    function renderNativeSwarmBody(ovPanel, secEl, swmData) {
+      const metaEl = qs(secEl, '.ag-ov-embed-meta');
+      const bodyEl = qs(secEl, '.ag-ov-embed-body');
+      if (!bodyEl) return;
+      const sw = swmData?.swarm || null;
+      if (!sw) {
+        if (metaEl) metaEl.textContent = '';
+        bodyEl.replaceChildren();
+        const emp = doc.createElement('div');
+        emp.className = 'ag-ov-embed-empty';
+        emp.textContent = 'No active swarm in this chat';
+        bodyEl.appendChild(emp);
+        return;
+      }
+      const c = sw.counts || { done: 0, running: 0, blocked: 0, queued: 0, total: 0 };
+      if (metaEl) metaEl.textContent = c.total > 0 ? `${c.done}/${c.total}` : sw.anyWorking ? 'Live' : '';
+
+      const frag = doc.createDocumentFragment();
+      const head = doc.createElement('div');
+      head.className = 'ag-ov-swm-head';
+      const title = doc.createElement('span');
+      title.className = 'ag-ov-swm-title';
+      title.textContent = sw.title || 'Swarm';
+      const pill = doc.createElement('span');
+      pill.className = 'ag-ov-swm-pill';
+      if (sw.anyWorking) setA(pill, 'data-live', '1');
+      pill.textContent = sw.anyWorking ? `${sw.activeWorkers || 1} live` : sw.finished ? 'Done' : 'Idle';
+      head.appendChild(title);
+      head.appendChild(pill);
+      frag.appendChild(head);
+
+      if (c.total > 0) {
+        const bar = doc.createElement('div');
+        bar.className = 'ag-ov-swm-bar';
+        const doneW = (c.done / c.total) * 100;
+        const runW = (c.running / c.total) * 100;
+        const blkW = (c.blocked / c.total) * 100;
+        for (const [w, col] of [
+          [doneW, '#22c55e'],
+          [runW, '#3b82f6'],
+          [blkW, '#ef4444'],
+        ]) {
+          if (w <= 0) continue;
+          const s = doc.createElement('div');
+          s.className = 'ag-ov-swm-seg';
+          s.style.width = `${w.toFixed(1)}%`;
+          s.style.background = col;
+          bar.appendChild(s);
+        }
+        frag.appendChild(bar);
+      }
+
+      if (Array.isArray(sw.attention) && sw.attention.length) {
+        for (const att of sw.attention.slice(0, 2)) {
+          const al = doc.createElement('div');
+          al.className = 'ag-ov-swm-alert';
+          al.textContent = att.title || att.detail || 'Needs attention';
+          frag.appendChild(al);
+        }
+      }
+
+      const rankMember = (m) => {
+        if (m.status === 'error' || m.status === 'stuck') return 0;
+        if (m.status === 'working' && m.role !== 'coordinator') return 1;
+        if (m.status === 'working') return 2;
+        if (m.status === 'waiting_on') return 3;
+        if (m.role !== 'coordinator') return 4;
+        return 5;
+      };
+      const alive = (Array.isArray(sw.members) ? sw.members : [])
+        .filter((m) => !m.killed)
+        .sort((a, b) => rankMember(a) - rankMember(b) || a.name.localeCompare(b.name));
+
+      if (alive.length) {
+        const agentsBox = doc.createElement('div');
+        agentsBox.className = 'ag-ov-swm-agents';
+        for (const m of alive.slice(0, 5)) {
+          const card = doc.createElement('div');
+          card.className = 'ag-ov-swm-agent';
+          setA(card, 'data-st', m.status || 'waiting');
+          const top = doc.createElement('div');
+          top.className = 'ag-ov-swm-agent-top';
+          if (m.status === 'working') {
+            const sp = doc.createElement('span');
+            sp.className = 'ag-ov-swm-spin';
+            top.appendChild(sp);
+          } else {
+            const st = doc.createElement('span');
+            st.className = 'ag-ov-swm-st';
+            setA(st, 'data-st', m.status || 'waiting');
+            top.appendChild(st);
+          }
+          const nm = doc.createElement('span');
+          nm.className = 'ag-ov-swm-aname';
+          nm.textContent = m.name;
+          const tag = doc.createElement('span');
+          tag.className = 'ag-ov-swm-tag';
+          const mod = shortSwarmModel(m.model);
+          tag.textContent = m.status === 'working' ? (mod || 'working') : m.status === 'waiting' ? 'waiting' : m.status;
+          top.appendChild(nm);
+          top.appendChild(tag);
+          const act = doc.createElement('div');
+          act.className = 'ag-ov-swm-act';
+          const actText = cleanSwarmAct(m);
+          act.textContent = actText;
+          act.title = String(m.live || m.now || '');
+          card.appendChild(top);
+          card.appendChild(act);
+          agentsBox.appendChild(card);
+        }
+        frag.appendChild(agentsBox);
+      } else if (Array.isArray(sw.doneTasks) && sw.doneTasks.length) {
+        const list = doc.createElement('div');
+        list.className = 'ag-ov-swm-list';
+        for (const dt of sw.doneTasks.slice(0, 3)) {
+          const item = doc.createElement('div');
+          item.className = 'ag-ov-swm-item';
+          const st = doc.createElement('span');
+          st.className = 'ag-ov-swm-st';
+          setA(st, 'data-st', 'done');
+          const nm = doc.createElement('span');
+          nm.className = 'ag-ov-swm-name';
+          nm.textContent = dt.id || dt.title || 'Task';
+          const cnt = doc.createElement('span');
+          cnt.className = 'ag-ov-swm-cnt';
+          cnt.textContent = 'done';
+          item.appendChild(st);
+          item.appendChild(nm);
+          item.appendChild(cnt);
+          list.appendChild(item);
+        }
+        frag.appendChild(list);
+      }
+
+      const namedThreads = (Array.isArray(sw.threads) ? sw.threads : []).filter(
+        (t) => t.title && !/^(?:остальные|задачи)$/i.test(t.title)
+      );
+      if (namedThreads.length) {
+        const list = doc.createElement('div');
+        list.className = 'ag-ov-swm-list';
+        for (const th of namedThreads.slice(0, 3)) {
+          const item = doc.createElement('div');
+          item.className = 'ag-ov-swm-item';
+          const st = doc.createElement('span');
+          st.className = 'ag-ov-swm-st';
+          setA(st, 'data-st', th.state || 'queued');
+          const nm = doc.createElement('span');
+          nm.className = 'ag-ov-swm-name';
+          nm.textContent = th.title;
+          const tc = th.counts || {};
+          const tot = (tc.done || 0) + (tc.running || 0) + (tc.blocked || 0) + (tc.queued || 0);
+          const cnt = doc.createElement('span');
+          cnt.className = 'ag-ov-swm-cnt';
+          cnt.textContent = tot > 0 ? `${tc.done || 0}/${tot}` : th.state || '';
+          item.appendChild(st);
+          item.appendChild(nm);
+          item.appendChild(cnt);
+          list.appendChild(item);
+        }
+        frag.appendChild(list);
+      }
+
+      const openBtn = doc.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'ag-ov-swm-open';
+      const oLbl = doc.createElement('span');
+      oLbl.textContent = 'Open Swarm Board';
+      const oArr = doc.createElement('span');
+      oArr.textContent = '↗';
+      openBtn.appendChild(oLbl);
+      openBtn.appendChild(oArr);
+      openBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        triggerNativePluginSidecar(ovPanel, 'swarm/swarm_board');
+      });
+      frag.appendChild(openBtn);
+      bodyEl.replaceChildren(frag);
+    }
+
+    function paintOverviewNativeSections(ovPanel, force = false) {
+      const ctxSec = qs(ovPanel, '[data-ag-ov-embed="context"]');
+      const swmSec = qs(ovPanel, '[data-ag-ov-embed="swarm"]');
+      const ctxKey = `${ovNativeCache.cid}|${ovNativeCache.ctxEtag}|${ovNativeCache.ctx ? 1 : 0}`;
+      const swmKey = `${ovNativeCache.cid}|${ovNativeCache.swmEtag}|${ovNativeCache.swm ? 1 : 0}`;
+      if (ctxSec && (force || ctxSec.dataset.agRenderKey !== ctxKey)) {
+        ctxSec.dataset.agRenderKey = ctxKey;
+        renderNativeContextBody(ctxSec, ovNativeCache.ctx);
+      }
+      if (swmSec && (force || swmSec.dataset.agRenderKey !== swmKey)) {
+        swmSec.dataset.agRenderKey = swmKey;
+        renderNativeSwarmBody(ovPanel, swmSec, ovNativeCache.swm);
+      }
+    }
+
+    async function refreshOverviewNativeData(force = false) {
+      if (isDead() || ovNativeCache.inflight) return;
+      const ovPanels = qa(doc, '[data-testid="overview-panel"]');
+      if (!ovPanels.length) {
+        stopOvPoll();
+        return;
+      }
+      const cid = getActiveOverviewCascadeId();
+      const now = Date.now();
+      const cidChanged = cid !== ovNativeCache.cid;
+      if (cidChanged) {
+        ovNativeCache.cid = cid;
+        ovNativeCache.ctxEtag = '';
+        ovNativeCache.swmEtag = '';
+        ovNativeCache.ctx = null;
+        ovNativeCache.swm = null;
+        ovNativeCache.lastCtxAt = 0;
+        ovNativeCache.lastSwmAt = 0;
+      }
+      const wantCtx = force || cidChanged || !ovNativeCache.ctx || (ovEmbedOpenState.context && now - ovNativeCache.lastCtxAt >= 5000);
+      const wantSwm = force || cidChanged || !ovNativeCache.swm || (ovEmbedOpenState.swarm && now - ovNativeCache.lastSwmAt >= 2500);
+      if (!wantCtx && !wantSwm) return;
+      const ep = getContextSidecarEndpoint();
+      if (!ep || typeof win?.fetch !== 'function') return;
+      ovNativeCache.inflight = true;
+      if (wantCtx) ovNativeCache.lastCtxAt = now;
+      if (wantSwm) ovNativeCache.lastSwmAt = now;
+      try {
+        const headers = ep.token ? { Authorization: `Bearer ${ep.token}` } : {};
+        const mkUrl = (pathPart, etag) => {
+          const p = new URLSearchParams();
+          if (cid) p.set('conversationId', cid);
+          if (ep.token) p.set('token', ep.token);
+          if (etag) p.set('etag', etag);
+          return `${ep.origin}${pathPart}?${p.toString()}`;
+        };
+        const [rCtx, rSwm] = await Promise.all([
+          wantCtx
+            ? win.fetch(mkUrl('/api/context', ovNativeCache.ctxEtag), { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+            : null,
+          wantSwm
+            ? win.fetch(mkUrl('/api/swarm', ovNativeCache.swmEtag), { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+            : null,
+        ]);
+        if (isDead() || ovNativeCache.cid !== cid) return;
+        let changed = false;
+        if (rCtx && !rCtx.unchanged) {
+          ovNativeCache.ctx = {
+            config: { contextWindowTokens: Number(rCtx.config?.contextWindowTokens) || 550000 },
+            activeTokens: Number(rCtx.activeTokens) || 0,
+            systemTokens: Number(rCtx.systemTokens) || 0,
+            breakdown: Array.isArray(rCtx.breakdown)
+              ? rCtx.breakdown.map((b) => ({ id: b.id, tokens: Number(b.tokens) || 0 }))
+              : [],
+          };
+          ovNativeCache.ctxEtag = rCtx.etag || String(now);
+          changed = true;
+        }
+        if (rSwm && !rSwm.unchanged) {
+          ovNativeCache.swm = rSwm;
+          ovNativeCache.swmEtag = rSwm.etag || String(now);
+          changed = true;
+        }
+        if (changed) {
+          mut(() => {
+            for (const p of qa(doc, '[data-testid="overview-panel"]')) paintOverviewNativeSections(p, false);
+          });
+        }
+      } finally {
+        ovNativeCache.inflight = false;
+      }
+    }
+
+    function ensureOvPoll() {
+      if (ovPollTimer || isDead()) return;
+      ovPollTimer = setInterval(() => {
+        if (isDead() || !qs(doc, '[data-testid="overview-panel"]')) {
+          stopOvPoll();
+          return;
+        }
+        if (doc?.hidden || ga(doc?.documentElement, 'data-ag-cs-win-blur') === '1') return;
+        if (!ovEmbedOpenState.context && !ovEmbedOpenState.swarm && ovNativeCache.ctx && ovNativeCache.swm) return;
+        refreshOverviewNativeData(false);
+      }, 2500);
+    }
+
+    function syncOverviewEmbeddedSections(ovPanel) {
+      for (const old of qa(ovPanel, '[data-testid="overview-panel-row-ag-context"], [data-testid="overview-panel-row-ag-swarm"]')) {
+        old.remove();
+      }
+      const divY = qs(ovPanel, '.divide-y');
+      if (!divY || !doc?.createElement) return;
+      for (const spec of OV_EMBED_SPECS) {
+        let sec = qs(divY, `[data-ag-ov-embed="${spec.key}"]`);
+        if (!sec) {
+          const isOpen = Boolean(ovEmbedOpenState[spec.key]);
+          sec = doc.createElement('div');
+          sec.className = 'p-1';
+          setA(sec, 'data-ag-owned', '1');
+          setA(sec, 'data-ag-ov-embed', spec.key);
+          markNoTr(sec);
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = OV_EMBED_BTN_CLS;
+          setA(btn, 'aria-expanded', isOpen ? 'true' : 'false');
+          const lbl = doc.createElement('span');
+          lbl.className = OV_EMBED_LBL_CLS;
+          lbl.textContent = spec.label;
+          const meta = doc.createElement('span');
+          meta.className = 'ag-ov-embed-meta';
+          const chev = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          chev.setAttribute('width', '14');
+          chev.setAttribute('height', '14');
+          chev.setAttribute('viewBox', '0 0 24 24');
+          chev.setAttribute('fill', 'none');
+          chev.setAttribute('stroke', 'currentColor');
+          chev.setAttribute('stroke-width', '2');
+          chev.setAttribute('stroke-linecap', 'round');
+          chev.setAttribute('stroke-linejoin', 'round');
+          chev.setAttribute('aria-hidden', 'true');
+          chev.setAttribute('class', 'ag-ov-embed-chev');
+          const cp = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+          cp.setAttribute('d', 'M9 6l6 6-6 6');
+          chev.appendChild(cp);
+          btn.appendChild(lbl);
+          btn.appendChild(meta);
+          btn.appendChild(chev);
+          const body = doc.createElement('div');
+          body.className = 'ag-ov-embed-body';
+          body.hidden = !isOpen;
+          btn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const next = ga(btn, 'aria-expanded') !== 'true';
+            ovEmbedOpenState[spec.key] = next;
+            mut(() => {
+              setA(btn, 'aria-expanded', next ? 'true' : 'false');
+              body.hidden = !next;
+            });
+            if (next) refreshOverviewNativeData(true);
+          });
+          sec.appendChild(btn);
+          sec.appendChild(body);
+          divY.appendChild(sec);
+        }
+      }
+      paintOverviewNativeSections(ovPanel);
+      ensureOvPoll();
+      refreshOverviewNativeData(false);
+    }
+
+    function syncSubagentRunningAmbient(syncLayout = true) {
+      if (isDead() || !doc?.querySelectorAll) return;
+      if (syncLayout) syncOverviewChatCenter();
       const SP = '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]';
       const rows = qa(doc, '[data-testid="subagent-node"], [data-testid="running-row"], [data-testid="background-task-row"]');
       const sps = qa(doc, '[data-testid="step-plan"]');
+      const collapsedChips = qa(doc, '[data-testid="step-plan-chip"][aria-expanded="false"]');
+      if (collapsedChips.length) {
+        const nowTs = Date.now();
+        for (const ch of collapsedChips) {
+          const prevTs = Number(ch.dataset?.agSpAutoExp || 0);
+          if (nowTs - prevTs < 1500) continue;
+          try {
+            if (ch.dataset) ch.dataset.agSpAutoExp = String(nowTs);
+            ch.click();
+          } catch {}
+        }
+      }
       const ovPanels = qa(doc, '[data-testid="overview-panel"]');
       const ovShells = qa(doc, '[data-ag-cs-overview-shell="1"]');
       const runPanels = qa(doc, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]');
@@ -1560,8 +2199,22 @@
           if (qs(r, SP)) setA(r, 'data-ag-sub-running', '1');
           else if (ha(r, 'data-ag-sub-running')) ra(r, 'data-ag-sub-running');
         }
-        for (const sp of sps) {
-          if (qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]')) setA(sp, 'data-ag-sp-running', '1');
+        for (let spi = 0; spi < sps.length; spi++) {
+          const sp = sps[spi];
+          const hasInProg = Boolean(qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"]'));
+          const spCv = cl(sp, S_CV);
+          const spRunning =
+            hasInProg &&
+            Boolean(
+              qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]') ||
+                qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-task-running"]') ||
+                qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] svg.animate-spin') ||
+                (spi === sps.length - 1 &&
+                  (qs(spCv || doc, '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="agent-loading"], .shimmer-text-mask') ||
+                    qs(doc, '[data-testid="conversation-row-sidebar"][data-selected="true"][data-ag-cs-row-running="1"]') ||
+                    qs(doc, '.ag-ov-swm-pill[data-live="1"], .ag-ov-swm-spin')))
+            );
+          if (spRunning) setA(sp, 'data-ag-sp-running', '1');
           else if (ha(sp, 'data-ag-sp-running')) ra(sp, 'data-ag-sp-running');
         }
         if (!ovPanels.length) {
@@ -1569,12 +2222,15 @@
           return;
         }
         for (const ovPanel of ovPanels) {
+          syncOverviewEmbeddedSections(ovPanel);
           const ovCv = cl(ovPanel, S_CV);
           const localRun = ovCv
             ? Boolean(qs(qs(ovCv, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]'), SP))
             : anyInRun;
           let ovRun = localRun || Boolean(qs(ovPanel, SP));
           for (const sec of qa(ovPanel, '.p-1')) {
+            if (ha(sec, 'data-ag-ov-hide')) ra(sec, 'data-ag-ov-hide');
+            if (ha(sec, 'data-ag-ov-embed')) continue;
             const hb = qs(sec, 'button');
             if (!hb) continue;
             const sp = Boolean(qs(sec, SP));
@@ -1833,7 +2489,7 @@
       const btn = cl(ev.target, 'button');
       if (!btn || ga(btn, 'data-testid') === 'overview-panel-customize-trigger' || ga(btn, 'aria-haspopup') === 'menu') return false;
       const secEl = btn.parentElement;
-      if (!secEl?.classList?.contains?.('p-1') || secEl.firstElementChild !== btn || !cl(secEl, '[data-testid="overview-panel"]')) return false;
+      if (!secEl?.classList?.contains?.('p-1') || ha(secEl, 'data-ag-ov-embed') || secEl.firstElementChild !== btn || !cl(secEl, '[data-testid="overview-panel"]')) return false;
 
       if (secEl._agOvBypassClick) {
         secEl._agOvBypassClick = false;
@@ -1849,34 +2505,12 @@
       }
 
       if ((secEl.children?.length || 0) > 1) {
-        ev.preventDefault?.();
-        ev.stopImmediatePropagation?.();
         clearOvSecTimers(secEl);
         if (ga(secEl, A_OVC) === '1') {
           mut(() => ra(secEl, A_OVC));
-          if (setOvSecSiblingsAnim(secEl, btn, 'open')) scheduleOvSecOpenCleanup(secEl, btn);
-          return true;
-        }
-        mut(() => sa(secEl, A_OVC, '1'));
-        setOvSecSiblingsAnim(secEl, btn, 'closing');
-        const closeTid = setTimeout(() => {
-          nonDiffAnimTimers.delete(closeTid);
-          secEl._agOvCloseTimer = 0;
-          if (isDead() || secEl.isConnected === false) return;
-          mut(() => {
-            if (ha(secEl, A_OVC)) ra(secEl, A_OVC);
-          });
           setOvSecSiblingsAnim(secEl, btn, null);
-          secEl._agOvBypassClick = true;
-          try {
-            if (btn.isConnected !== false) btn.click?.();
-          } finally {
-            secEl._agOvBypassClick = false;
-          }
-        }, 130);
-        secEl._agOvCloseTimer = closeTid;
-        nonDiffAnimTimers.add(closeTid);
-        return true;
+        }
+        return false;
       }
 
       clearOvSecTimers(secEl);
@@ -1935,6 +2569,13 @@
           return;
         }
         if (handleOverviewSectionClick(ev)) return;
+        const ovTog = cl(t, '[data-testid="toggle-overview-panel"], [data-testid="toggle-aux-sidebar"]');
+        if (ovTog) {
+          win?.requestAnimationFrame?.(() => {
+            if (!isDead()) syncOverviewChatCenter();
+          });
+          schedNonDiffTimer(syncOverviewChatCenter, 80);
+        }
         const qb = cl(t, 'button'),
           qc = cl(qb, '[data-testid="queued-messages-card"]');
         if (qb && qc) return triggerQueuedRowActionFeedback(qb, qc);
@@ -1984,25 +2625,50 @@
       const curLang = String(getLang() || '');
       const langChanged = Boolean(lastSyncedLang && curLang !== lastSyncedLang);
       lastSyncedLang = curLang;
-      if (isFull || flags.c || flags.l || flags.r || flags.s) syncCascadeChange(true);
+      if (isFull || flags.l || flags.r || flags.s) syncCascadeChange(true);
       if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-      if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
+      if (isFull || flags.l || flags.r || flags.t || langChanged || (flags.c && !isConvRunning())) {
         syncCodeBlocks();
         syncNavRails();
       }
-      if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
-        syncSubagentRunningAmbient();
+      const needOvLayout = isFull || flags.l || flags.r || flags.t || langChanged || flags.o;
+      if (needOvLayout) {
+        if (subagentChatTrailingTimer) {
+          clearTimeout(subagentChatTrailingTimer);
+          subagentChatTrailingTimer = 0;
+        }
+        lastSubagentChatSyncAt = Date.now();
+        syncSubagentRunningAmbient(true);
+      } else if (flags.c) {
+        const nowTs = Date.now();
+        const elapsed = nowTs - lastSubagentChatSyncAt;
+        if (elapsed >= 650) {
+          if (subagentChatTrailingTimer) {
+            clearTimeout(subagentChatTrailingTimer);
+            subagentChatTrailingTimer = 0;
+          }
+          lastSubagentChatSyncAt = nowTs;
+          syncSubagentRunningAmbient(false);
+        } else if (!subagentChatTrailingTimer) {
+          subagentChatTrailingTimer = setTimeout(() => {
+            subagentChatTrailingTimer = 0;
+            if (isDead()) return;
+            lastSubagentChatSyncAt = Date.now();
+            syncSubagentRunningAmbient(false);
+          }, Math.max(80, 650 - elapsed));
+          if (subagentChatTrailingTimer && typeof subagentChatTrailingTimer.unref === 'function') subagentChatTrailingTimer.unref();
+        }
       }
       if (isFull || flags.s || flags.r || flags.t || langChanged) {
         syncSidebarOverflowTools();
       }
-      if (isFull || flags.o || flags.c || flags.b || flags.r) {
+      if (isFull || flags.o || flags.r) {
         syncPermissionsMenuState();
       }
       if (isFull || flags.g || flags.o || flags.r) {
         syncSettingsDialogChrome(doc, mut, setA);
       }
-      if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
+      if (isFull || flags.l || flags.r || flags.t || langChanged || (flags.c && !isConvRunning())) {
         try {
           win?.__agPrismInlineDiff?.sync?.(getConfig(), {
             t: tFn,
@@ -2021,6 +2687,12 @@
     function destroy() {
       if (localDestroyed) return;
       localDestroyed = true;
+      stopOvPoll();
+      clearOvStealth();
+      if (subagentChatTrailingTimer) {
+        clearTimeout(subagentChatTrailingTimer);
+        subagentChatTrailingTimer = 0;
+      }
       cancelFoldRaf();
       cancelHideOutlineTimer();
       cancelScrollGlide();
@@ -2065,15 +2737,27 @@
 
       if (doc && typeof doc.querySelectorAll === 'function') {
         mut(() => {
-          for (const sel of ['.ag-cs-code-fold-btn', '.ag-cs-nav-outline-popover', '.ag-cs-nav-outline-trigger', '.ag-cs-sb-more-wrap']) {
+          for (const sel of [
+            '.ag-cs-code-fold-btn',
+            '.ag-cs-nav-outline-popover',
+            '.ag-cs-nav-outline-trigger',
+            '.ag-cs-sb-more-wrap',
+            '[data-testid="overview-panel-row-ag-context"]',
+            '[data-testid="overview-panel-row-ag-swarm"]',
+            '[data-ag-ov-embed]',
+          ]) {
             qa(doc, sel).forEach((n) => n.remove());
           }
-          for (const k of 'cs-code-folded|cs-code-sticky|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|sb-more-hidden|sb-more-item|scrolling|ov-sec-anim|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split(
+          for (const k of 'cs-code-folded|cs-code-sticky|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|sb-more-hidden|sb-more-item|scrolling|ov-sec-anim|ov-hide|ov-stealth|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split(
             '|'
           )) {
             const a = 'data-ag-' + k;
             qa(doc, `[${a}]`).forEach((el) => ra(el, a));
           }
+          qa(doc, '[data-ag-ov-pad]').forEach((el) => {
+            ra(el, 'data-ag-ov-pad');
+            el.style?.removeProperty?.('--ag-ov-pad');
+          });
           qa(doc, '[data-ag-queued-act]').forEach((el) => {
             ra(el, 'data-ag-queued-act');
             delete el._agQueuedActTimer;
@@ -2111,6 +2795,7 @@
       closeNavOutline,
       toggleInlineDiffPreview: (...a) => win?.__agPrismInlineDiff?.toggleInlineDiffPreview?.(...a) ?? false,
       runFastScrollToBottom,
+      syncOverviewChatCenter,
       syncSidebarOverflowTools,
       getDebugState: () => ({
         ...stats,

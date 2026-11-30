@@ -580,7 +580,7 @@
     }
 
     function hasCjkText(str) {
-      return /[\u4e00-\u9fff]/.test(String(str || ''));
+      return /[\u4e00-\u9fff\u3040-\u30ff\u31f0-\u31ff\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(String(str || ''));
     }
 
     function extractElementUpperName(info) {

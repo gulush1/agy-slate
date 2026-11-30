@@ -22,6 +22,8 @@
     'ag_prism_thought_zh_cache_v1',
     'ag_prism_thought_view_mode_v1',
     'ag_prism_thought_style_tag_v1',
+    'ag_prism_pp_muted',
+    'ag.prism.effortMemory.v1',
   ];
 
   const clearPrismLocalStorage = (store) => {
@@ -45,18 +47,18 @@
   const S_F = O.freeze(mkSp([true, false], false));
 
   const PRISM_SETTINGS_SCHEMA = O.freeze({
-    palette: mkSp(['obsidian', 'host', 'warm'], null, { claude: 'warm' }),
+    palette: mkSp(['obsidian', 'host', 'warm'], 'host', { claude: 'warm' }),
     lightPreset: mkSp(['crystal', 'alabaster']),
     accentTone: mkSp(['follow', 'cobalt', 'iris', 'amber', 'mono']),
     cornerStyle: mkSp(['sharp', 'balanced', 'soft'], 'balanced'),
-    ambientIntensity: mkSp(['0', '35', '70', '100'], '100'),
-    motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'ultra'),
-    targetFps: mkSp(['60', '120', '180', 'native'], '180'),
+    ambientIntensity: mkSp(['0', '35', '70', '100'], '0'),
+    motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'standard'),
+    targetFps: mkSp(['60', '120', '180', 'native'], 'native'),
     homeLayout: mkSp(['studio', 'classic', 'off']),
-    homeRipple: S_T,
+    homeRipple: S_F,
     convRipple: mkSp(['off', 'subtle', 'medium', 'full'], 'off', { on: 'medium', true: 'medium', false: 'off' }),
     logoInk: mkSp(['accent', 'foreground']),
-    language: mkSp(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'], 'zh-CN', { yue: 'zh-CN', 'zh-HK': 'zh-TW', 'zh-MO': 'zh-TW' }),
+    language: mkSp(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'], 'en', { yue: 'zh-CN', 'zh-HK': 'zh-TW', 'zh-MO': 'zh-TW' }),
     hostLocalization: S_AUTO,
     composerRestyle: S_T,
     placeholderStyle: mkSp(['studio', 'host']),
@@ -75,7 +77,7 @@
     telemetryModule: S_AUTO,
     effortSliderModule: S_AUTO,
     effortMemory: S_ON,
-    periodicModelPicker: S_ON,
+    periodicModelPicker: S_OFF,
     omniModule: S_ON,
     linkTarget: mkSp(['builtin', 'external']),
     sidebarStudio: S_OFF,
@@ -880,8 +882,10 @@
       return dpr;
     };
 
+    const isBlurPaused = () => Boolean(doc?.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1');
+
     const drawStageFrame = (now, force = false) => {
-      if (!isOpen || disposed || doc.hidden || view.isConnected === false) {
+      if (!isOpen || disposed || doc.hidden || isBlurPaused() || view.isConnected === false) {
         reclaimStageVram();
         return;
       }
@@ -1278,6 +1282,7 @@
       if (webglStage) {
         try { webglStage.dispose(); } catch {}
         webglStage = null;
+        swapToFreshCanvas();
       }
       canvas.width = 0;
       canvas.height = 0;
@@ -1294,8 +1299,12 @@
         reclaimStageVram();
         return;
       }
+      if (isBlurPaused()) {
+        stopLoop();
+        return;
+      }
       drawStageFrame(ts || nowMs(), false);
-      if (isOpen && !disposed && !doc.hidden && !isReducedMotion()) {
+      if (isOpen && !disposed && !doc.hidden && !isBlurPaused() && !isReducedMotion()) {
         rafId = reqAF(stepLoop);
       }
     };
@@ -1314,6 +1323,8 @@
       if (view.isConnected === false) { closeStage(); return; }
       if (doc.hidden) {
         reclaimStageVram();
+      } else if (isBlurPaused()) {
+        stopLoop();
       } else {
         drawStageFrame(nowMs(), true);
         if (!rafId && !isReducedMotion()) rafId = reqAF(stepLoop);
@@ -1321,15 +1332,21 @@
     };
 
     let detachMo = null;
+    let blurMo = null;
     const stopDetachObserver = () => {
-      if (!detachMo) return;
-      try { detachMo.disconnect(); } catch {}
-      detachMo = null;
+      if (detachMo) {
+        try { detachMo.disconnect(); } catch {}
+        detachMo = null;
+      }
+      if (blurMo) {
+        try { blurMo.disconnect(); } catch {}
+        blurMo = null;
+      }
     };
     const startDetachObserver = () => {
       stopDetachObserver();
       const MO = win?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
-      const watchRoot = doc.body || sec.closest?.('[role="dialog"]')?.parentNode || sec.parentNode;
+      const watchRoot = sec.closest?.('[role="dialog"]')?.parentNode || sec.parentNode || doc.body;
       if (!MO || !watchRoot) return;
       try {
         detachMo = new MO(() => {
@@ -1338,6 +1355,22 @@
         detachMo.observe(watchRoot, { childList: true, subtree: true });
       } catch {
         detachMo = null;
+      }
+      if (doc?.documentElement) {
+        try {
+          blurMo = new MO(() => {
+            if (!isOpen || disposed) return;
+            if (isBlurPaused()) {
+              stopLoop();
+            } else if (!doc.hidden && !rafId && !isReducedMotion()) {
+              drawStageFrame(nowMs(), true);
+              rafId = reqAF(stepLoop);
+            }
+          });
+          blurMo.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-ag-cs-win-blur'] });
+        } catch {
+          blurMo = null;
+        }
       }
     };
 
@@ -1363,7 +1396,7 @@
       doc.addEventListener?.('keydown', onDocKeyDown, true);
       doc.addEventListener?.('visibilitychange', onDocVisChange);
       startDetachObserver();
-      if (!doc.hidden) {
+      if (!doc.hidden && !isBlurPaused()) {
         drawStageFrame(nowMs(), true);
         if (!isReducedMotion()) rafId = reqAF(stepLoop);
       }
@@ -2148,15 +2181,21 @@
         }
       } catch {}
 
+      const cleanupSettingsHandles = (targetSec) => {
+        if (!targetSec) return;
+        try { qs(targetSec, `[data-testid="${K_WP}"]`)?.__agPrismWpUiHandle?.destroy?.(); } catch {}
+        try { qs(targetSec, `[data-testid="${K_SG}"]`)?.__agPrismSgUiHandle?.destroy?.(); } catch {}
+        try { targetSec.__prismThoughtUiHandle?.destroy?.(); targetSec.__prismThoughtUiHandle = null; } catch {}
+        try { targetSec.__agMascotStageApi?.dispose?.(); } catch {}
+        try { targetSec.__prismDetachMo?.disconnect?.(); targetSec.__prismDetachMo = null; } catch {}
+      };
       const existing = doc.getElementById(SETTINGS_SEC_ID);
       if (existing) {
         if (qs(panel, '#' + SETTINGS_SEC_ID) === existing && ga(existing, 'data-ag-cs-lang') === lang) {
           syncRootState(existing, lang, ui);
           return;
         }
-        try { qs(existing, `[data-testid="${K_WP}"]`)?.__agPrismWpUiHandle?.destroy?.(); } catch {}
-        try { qs(existing, `[data-testid="${K_SG}"]`)?.__agPrismSgUiHandle?.destroy?.(); } catch {}
-        try { existing.__agMascotStageApi?.dispose?.(); } catch {}
+        cleanupSettingsHandles(existing);
         existing.remove();
       }
 
@@ -2508,7 +2547,7 @@
               sa(rosterBox, 'data-ag-mascot-roster', '1');
               if (rosterBox.style) {
                 O.assign(rosterBox.style, {
-                  margin: '2px 0 10px',
+                  margin: '2px 15px 10px',
                   padding: '8px 10px',
                   borderRadius: '10px',
                   border: '1px solid var(--ag-cs-border, rgba(148,163,184,0.22))',
@@ -2586,7 +2625,10 @@
             writeStore(STORAGE_SETTINGS_SUBTAB_KEY, sid);
             for (const sb of subTabBtns) sa(sb, 'aria-selected', ga(sb, 'data-ag-cs-subtab') === sid);
             for (const [gid, gel] of groupElsById.entries()) setVis(gel, sid === 'all' || sid === gid);
-            if (sid === 'beta' || sid === 'all') try { sec.__prismMountSg?.(); } catch {}
+            if (sid === 'beta' || sid === 'all') {
+              try { sec.__prismMountWp?.(); } catch {}
+              try { sec.__prismMountSg?.(); } catch {}
+            }
           };
           for (const [sid, slbl] of [
             ['appearance', U('subTabAppearance', 'Appearance')],
@@ -3239,7 +3281,7 @@
             aboutBox,
             ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', U('storageHealthTitle', 'DB')), storageChip), archiveBtn),
             ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', U('storageAutoExitTitle', 'Auto-Archive')), mkEl('span', 'ag-cs-thought-hint', U('storageAutoExitDesc'))), ap(mkEl('div', 'ag-cs-thought-btn-group'), autoExitOffBtn, autoExitOnBtn)),
-            ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-about-repo-info'), archActionChip), ap(mkEl('div', 'ag-cs-thought-btn-group'), archRestartBtn, restoreBtn)),
+            ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-thought-btn-group'), archRestartBtn, restoreBtn), ap(mkEl('div', 'ag-cs-about-repo-info'), archActionChip)),
             archConfirmBox,
             restoreConfirmBox,
             stWb,
@@ -3295,7 +3337,9 @@
           ap(groupsWrap, ap(aboutGrp, mkEl('div', 'ag-cs-settings-subhead', U('aboutGroupTitle', 'About')), aboutBox));
           ap(foldBody, groupsWrap);
           mountThoughtUiIfReady();
+          try { sec.__prismMountWp?.(lang); } catch {}
           try { sec.__prismMountSg?.(lang); } catch {}
+          sec.__lastBetaLang = lang;
 
           let uBusy = false;
           onClk(uBtn, () => runGuardedMut(() => setVis(uBox, !!(uBox.hidden))));
@@ -3305,6 +3349,9 @@
             uBusy = true;
             const purgeData = !!(uCb.checked);
             if (purgeData) clearPrismLocalStorage();
+            try { delete G.__agCsLocales; } catch {}
+            try { const _w = getWin(); if (_w && _w !== G) delete _w.__agCsLocales; } catch {}
+            cleanupSettingsHandles(sec);
             runGuardedMut(() => { uConfirm.disabled = true; });
             void invokePrismRepoAction('uninstall', version, { confirm: true, purgeData })
               .then((r) => {
@@ -3445,7 +3492,7 @@
           const resetBtn = mkB('ag-cs-cfg-btn', U('cfgResetBtn', 'Reset Defaults'), 'data-ag-cs-cfg-action', 'reset');
           onClk(resetBtn, () => {
             const defs = getDefaultSettingsPatch();
-            defs.language = 'auto';
+            defs.language = PRISM_SETTINGS_SCHEMA.language.default;
             pendingCfgToast = { key: 'cfgResetOk', fallback: 'OK', tone: 'ok', exp: Date.now() + 2500 };
             applyBatch(defs);
             const curTh = getThoughtUiHandle();
@@ -3484,6 +3531,19 @@
             handledGroupClicks,
             BTN,
           });
+          {
+            const MO = (doc.defaultView || G)?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+            const watchSecRoot = sec.closest?.('[role="dialog"]')?.parentNode || sec.parentNode;
+            if (MO && watchSecRoot) {
+              try {
+                const secDetachMo = new MO(() => {
+                  if (sec[K_IC] === false) cleanupSettingsHandles(sec);
+                });
+                secDetachMo.observe(watchSecRoot, { childList: true, subtree: true });
+                sec.__prismDetachMo = secDetachMo;
+              } catch {}
+            }
+          }
 
           applySubTab(activeSubTab);
           sec.__lastSyncSig = '';

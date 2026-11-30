@@ -660,16 +660,28 @@
     var allowNonSwarmLocation = Boolean(options.allowNonSwarmLocation);
 
     var makeInactive = function (ok, status, reason) {
-      return {
+      var res = {
         ok: ok,
         status: status,
         reason: reason || null,
         scan: function () {},
-        destroy: function () {},
+        destroy: function () {
+          try {
+            if (win && win.__agPrismSwarmI18n === res) {
+              delete win.__agPrismSwarmI18n;
+            }
+          } catch (_) {}
+        },
         getStatus: function () {
           return { status: status, reason: reason || null, translatedNodes: 0, translatedAttrs: 0 };
         },
       };
+      try {
+        if (win && status === 'yielded') {
+          win.__agPrismSwarmI18n = res;
+        }
+      } catch (_) {}
+      return res;
     };
 
     if (!win || !doc || !doc.documentElement) {
@@ -695,6 +707,7 @@
 
     var engine = createSwarmI18nEngine(dict);
     var origTextByNode = new WeakMap();
+    var untranslatedTextByNode = new WeakMap();
     var origAttrsByEl = new WeakMap();
     var trackedTextNodes = [];
     var trackedAttrEls = [];
@@ -708,14 +721,13 @@
     var rafId = null;
     var timerId = null;
     var pendingWhileHidden = false;
-    var winBlurred = false;
     var domReadyListener = null;
 
     var translatedNodeCount = 0;
     var translatedAttrCount = 0;
 
     function isHibernating() {
-      return Boolean((doc && doc.hidden === true) || winBlurred);
+      return Boolean(doc && doc.hidden === true);
     }
 
     function disconnectObserver() {
@@ -776,14 +788,28 @@
       if (existing && existing.translated === val) {
         return;
       }
+      if (untranslatedTextByNode.get(node) === val) {
+        return;
+      }
 
-      if (isProtectedByViewCopy(parent, trimmed, customUi)) return;
+      if (isProtectedByViewCopy(parent, trimmed, customUi)) {
+        untranslatedTextByNode.set(node, val);
+        return;
+      }
 
       var check = canTranslateTextUnderElement(parent, trimmed);
-      if (!check.allow) return;
+      if (!check.allow) {
+        untranslatedTextByNode.set(node, val);
+        return;
+      }
 
       var translated = check.isOption ? engine.translateOption(val) : engine.translate(val);
-      if (!translated || translated === val) return;
+      if (!translated || translated === val) {
+        untranslatedTextByNode.set(node, val);
+        return;
+      }
+
+      untranslatedTextByNode.delete(node);
 
       if (!existing) {
         origTextByNode.set(node, {
@@ -937,20 +963,8 @@
       }
     }
 
-    function onWindowBlur() {
-      winBlurred = true;
-      cancelPendingFrame();
-    }
-
-    function onWindowFocus() {
-      winBlurred = false;
-      if (!destroyed && status === 'active' && pendingWhileHidden) {
-        pendingWhileHidden = false;
-        scheduleScan();
-      }
-    }
-
     function restoreAllDom() {
+      untranslatedTextByNode = new WeakMap();
       disconnectObserver();
       isApplying = true;
       try {
@@ -1012,12 +1026,6 @@
           doc.removeEventListener('visibilitychange', onVisibilityChange);
         } catch (_) {}
       }
-      if (typeof win.removeEventListener === 'function') {
-        try {
-          win.removeEventListener('blur', onWindowBlur);
-          win.removeEventListener('focus', onWindowFocus);
-        } catch (_) {}
-      }
       restoreAllDom();
       try {
         doc.documentElement.removeAttribute(ROOT_ATTR);
@@ -1058,12 +1066,6 @@
           doc.addEventListener('visibilitychange', onVisibilityChange);
         } catch (_) {}
       }
-      if (typeof win.addEventListener === 'function') {
-        try {
-          win.addEventListener('blur', onWindowBlur);
-          win.addEventListener('focus', onWindowFocus);
-        } catch (_) {}
-      }
 
       scan();
     }
@@ -1086,6 +1088,10 @@
       },
     };
 
+    try {
+      win.__agPrismSwarmI18n = instance;
+    } catch (_) {}
+
     if (hasSwarmDomSentinel(doc)) {
       startActive();
     } else if (readyState === 'loading' && typeof doc.addEventListener === 'function') {
@@ -1097,8 +1103,8 @@
     }
 
     try {
-      if (status === 'active') {
-        win.__agPrismSwarmI18n = instance;
+      if (status !== 'active' && status !== 'yielded' && win.__agPrismSwarmI18n === instance) {
+        delete win.__agPrismSwarmI18n;
       }
     } catch (_) {}
 

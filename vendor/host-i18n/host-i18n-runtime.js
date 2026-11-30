@@ -1960,6 +1960,7 @@
     var translateSingleUnit = null;
     var translatedValues = Object.create(null);
     var activeCrossNodeRules = [];
+    var everWroteDom = false;
 
     function selectEngineForMode(targetMode) {
       if (targetMode === 'off') {
@@ -2412,6 +2413,7 @@
 
     function rollbackAllSnapshots() {
       disconnectObserver();
+      if (!everWroteDom) return;
       var rollbackTextNode = function (node) {
         var snap = textSnapshots.get(node);
         if (snap) {
@@ -2481,6 +2483,7 @@
           }
         } catch (e) {}
       }
+      everWroteDom = false;
     }
 
     function resetTransientRuntimeCaches() {
@@ -2508,6 +2511,18 @@
       rollbackAllSnapshots();
       restoreTier1Suppression();
       resetTransientRuntimeCaches();
+      activeEngine = null;
+      forwardEngine = null;
+      reverseEngine = null;
+      translateSingleUnit = null;
+      activeCrossNodeRules = [];
+      translatedValues = Object.create(null);
+      if (nextReason === 'destroyed') {
+        internalDictSeed = null;
+        customReversePatterns = null;
+        customReverseOverrides = null;
+        customReverseCrossRules = null;
+      }
       pendingNodes.length = 0;
       pendingNodeSet.clear();
       delayedExternalNodes.clear();
@@ -2757,6 +2772,7 @@
       var prevSnap = textSnapshots.get(node);
       var baseOrig = prevSnap ? prevSnap.orig : origVal;
       var now = nowFn();
+      everWroteDom = true;
       node.nodeValue = newVal;
       textSnapshots.set(node, {
         orig: baseOrig,
@@ -2985,6 +3001,7 @@
           if (!(attr in mapRec.entries)) mapRec.count++;
           mapRec.entries[attr] = { orig: baseOrig, expected: trans };
           modifiedAttrElements.add(el);
+          everWroteDom = true;
           wroteAnyAttr = true;
           if (untransMap && attr in untransMap) delete untransMap[attr];
         } else {
@@ -3843,8 +3860,6 @@
       mode = targetMode === 'on' || targetMode === 'off' ? targetMode : 'auto';
       state.mode = mode;
 
-      selectEngineForMode(mode);
-
       state.destroyed = false;
       state.yielded = false;
       state.reason = null;
@@ -3860,6 +3875,22 @@
       globalConflictRecords.length = 0;
 
       if (mode === 'off') {
+        var htmlLangVal =
+          (doc &&
+            doc.documentElement &&
+            (doc.documentElement.lang ||
+              (typeof doc.documentElement.getAttribute === 'function' ? doc.documentElement.getAttribute('lang') : '') ||
+              '')) ||
+          '';
+        var extOff = detectExternalLocalization(win, doc);
+        if (!everWroteDom && !extOff.detected && !/^zh/i.test(htmlLangVal)) {
+          state.active = false;
+          state.status = 'off-clean';
+          state.reason = 'off-clean';
+          removeRootStatusAttr();
+          return;
+        }
+        selectEngineForMode(mode);
         var l1Pre = detectLayer1External(win, doc);
         if (l1Pre.hit) {
           state.detectedProvider = l1Pre.provider || null;
@@ -3896,6 +3927,7 @@
         }
       }
 
+      selectEngineForMode(mode);
       state.active = true;
       state.status = 'active';
       setRootStatusAttr('active');
