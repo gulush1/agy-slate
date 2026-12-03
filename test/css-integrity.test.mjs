@@ -128,9 +128,31 @@ test('style.css preserves key visual invariants and excludes removed regressions
   assert.equal(diskCss.includes('ag-cs-sidebar-glide-pill'), false, 'sidebar glide pill must stay removed');
 
   // Composer focus outline must remain neutral (no terracotta #D97757 / rgba(217,119,87))
-  const composerIdx = diskCss.indexOf('& .surface-composer-card{');
+  const composerIdx = diskCss.indexOf('& .surface-composer-card');
   assert.ok(composerIdx >= 0, 'Missing .surface-composer-card rule');
   const composerRuleLine = diskCss.slice(composerIdx, diskCss.indexOf('\n', composerIdx));
   assert.match(composerRuleLine, /&:focus-within\{border-color:color-mix\(in srgb,var\(--foreground\)/);
   assert.equal(/#d97757|217,\s*119,\s*87|terracotta/i.test(composerRuleLine), false);
+
+  // Antigravity 2.36 / 2.37 surface invariants
+  assert.equal(
+    diskCss.includes('model-selector-panel"]>:is(div,button,hr,section):not(:first-child)'),
+    false,
+    'Must not hide 2.37.0 model-selector footer/View Usage'
+  );
+  assert.ok(
+    diskCss.includes('.surface-composer-card:not(.agy-floating-composer-pill'),
+    'Must not crush 2.36/2.37 floating composer pill'
+  );
+  for (const sel of [
+    'model-quota-panel',
+    'model-selector-plan-footer',
+    'model-selector-plan-locked-group',
+    'aux-pane-floating-composer',
+    'chat-mention-chip',
+    'session-ref-pill',
+    'plugin-suggestion-card-unavailable',
+  ]) {
+    assert.ok(diskCss.includes(sel), `Missing Antigravity 2.36/2.37 selector: ${sel}`);
+  }
 });

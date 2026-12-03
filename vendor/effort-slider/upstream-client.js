@@ -2150,7 +2150,7 @@ if (el) out.push(el);
 return out;
 }
 function _badBox(m) {
-return !m || !activePanel || m === activePanel || Boolean(m.contains && m.contains(activePanel)) || Boolean(m.querySelector && m.querySelector('[data-testid="model-selector-panel"],[data-testid="model-selector-orchestrator"],[data-testid="quota-progress-circle"],.ces-ag-section'));
+return !m || !activePanel || m === activePanel || Boolean(m.contains && m.contains(activePanel)) || Boolean(m.closest && m.closest('[data-testid="model-quota-panel"]')) || Boolean(m.querySelector && m.querySelector('[data-testid="model-selector-panel"],[data-testid="model-selector-orchestrator"],[data-testid="quota-progress-circle"],[data-testid="model-quota-panel"],.ces-ag-section'));
 }
 function _isSub(m, c) {
 if (_badBox(m) || !_hasOrch(c)) return false;

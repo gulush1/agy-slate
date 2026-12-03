@@ -882,4 +882,64 @@ html[data-ag-cs-style] {
       pointer-events: none;
     }
   }
+
+  & :is([data-testid="plugin-suggestion-card"], [data-testid="plugin-suggestion-card-loading"]) {
+    border-radius: 12px !important;
+    background-color: var(--card, #141418) !important;
+    background-image: none !important;
+    border: 1px solid var(--ag-cs-border-1, rgba(255, 255, 255, .08)) !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+
+    & [data-testid="customization-card"] {
+      background-color: transparent !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      transition: background-color 120ms ease !important;
+
+      &:hover {
+        background-color: var(--ag-cs-hover-wash, rgba(255, 255, 255, .045)) !important;
+      }
+    }
+
+    & :is(button, a):focus-visible {
+      outline: none !important;
+      box-shadow: none !important;
+    }
+  }
+
+  & [data-testid="plugin-suggestion-card-unavailable"] {
+    padding: 8px 12px !important;
+    border-radius: 10px !important;
+    background-color: color-mix(in srgb, var(--foreground) 3.5%, transparent) !important;
+    border: 1px solid color-mix(in srgb, var(--foreground) 7.5%, transparent) !important;
+    color: var(--muted-foreground) !important;
+    font-size: 12.5px !important;
+    line-height: 18px !important;
+    box-shadow: none !important;
+  }
+
+  & [data-testid="plugin-detail-blocked"] {
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    background-color: rgba(234, 67, 53, .08) !important;
+    border: 1px solid rgba(234, 67, 53, .20) !important;
+    color: #F28B82 !important;
+    font-size: 13px !important;
+    box-shadow: none !important;
+  }
+
+  & :is([data-testid="plugin-controls-note"], [data-testid="plugin-detail-controls-note"]) {
+    font-size: 12px !important;
+    line-height: 16px !important;
+    color: var(--muted-foreground) !important;
+    opacity: .82 !important;
+  }
+
+  & :is([data-testid="customizations-installed-plugins"], [data-testid="customizations-marketplace"], [data-testid="plugin-detail"]) [role="alert"] {
+    border-radius: 10px !important;
+    background-color: rgba(234, 67, 53, .08) !important;
+    border: 1px solid rgba(234, 67, 53, .20) !important;
+    box-shadow: none !important;
+  }
 }

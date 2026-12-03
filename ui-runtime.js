@@ -1473,8 +1473,6 @@
     latestPaneModelMap = paneModelMap;
     if (primaryCard || primaryConv) notifyActivePaneModules(primaryCard, primaryConv);
     const priPlan = primaryCard ? cPlan.byCard.get(primaryCard) : null;
-    const pulseOpen = readOpenPulseCardState();
-    const pulseCoversPri = Boolean(pulseOpen.openNow && (!pulseOpen.openHost || !primaryConv || primaryConv.contains?.(pulseOpen.openHost) || primaryCard?.contains?.(pulseOpen.openHost)));
     const popupMenus = qa(D, '[data-testid="permissions-menu"], [data-testid="slash-command-menu"], [data-testid="fastpick"], .agy-fastpick');
     let composerPopupOpen = false;
     for (let i = 0; i < popupMenus.length; i++) {
@@ -1483,7 +1481,6 @@
     const mascotShouldPeek = Boolean(
       priPlan?.mo ||
       composerPopupOpen ||
-      pulseCoversPri ||
       (measured && 'modelPanelNow' in measured ? measured.modelPanelNow : qs(D, MODEL_PANEL_SEL))
     );
     const activeInfoForCrab = getLightweightActiveInfo(primaryCard);

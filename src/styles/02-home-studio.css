@@ -49,8 +49,9 @@ html[data-ag-cs-style] {
   & [data-testid="conversation-view"] [data-testid="input-card-drag-highlight"]:not(.surface-composer-card [data-testid="input-card-drag-highlight"]) {
     inset: 6px !important;
     border-radius: 12px !important;
-    border-color: color-mix(in srgb, var(--primary) 42%, transparent) !important;
-    background-color: color-mix(in srgb, var(--primary) 5%, transparent) !important;
+    border: 1px dashed color-mix(in srgb, var(--foreground) 22%, transparent) !important;
+    background-color: color-mix(in srgb, var(--foreground) 4.5%, transparent) !important;
+    box-shadow: none !important;
   }
 
   & :is([data-testid="conversation-view"], [data-testid="autoscroll-viewport"]) {

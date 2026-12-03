@@ -1857,16 +1857,16 @@
         const doneW = (c.done / c.total) * 100;
         const runW = (c.running / c.total) * 100;
         const blkW = (c.blocked / c.total) * 100;
-        for (const [w, col] of [
-          [doneW, '#22c55e'],
-          [runW, '#3b82f6'],
-          [blkW, '#ef4444'],
+        for (const [w, segKey] of [
+          [doneW, 'done'],
+          [runW, 'run'],
+          [blkW, 'blk'],
         ]) {
           if (w <= 0) continue;
           const s = doc.createElement('div');
           s.className = 'ag-ov-swm-seg';
+          setA(s, 'data-seg', segKey);
           s.style.width = `${w.toFixed(1)}%`;
-          s.style.background = col;
           bar.appendChild(s);
         }
         frag.appendChild(bar);

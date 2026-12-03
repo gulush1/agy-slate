@@ -90,7 +90,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     }
   }
 
-  & .surface-composer-card {
+  & .surface-composer-card:not(.agy-floating-composer-pill .surface-composer-card) {
     contain: style;
     position: relative !important;
     display: flex !important;
@@ -298,8 +298,20 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
   & [data-testid="input-card-drag-highlight"] {
     bottom: 34px !important;
     border-radius: 14px !important;
-    border-color: color-mix(in srgb, var(--primary) 55%, transparent) !important;
-    background-color: color-mix(in srgb, var(--primary) 7%, transparent) !important;
+    border: 1px dashed color-mix(in srgb, var(--foreground) 24%, transparent) !important;
+    background-color: color-mix(in srgb, var(--foreground) 5%, transparent) !important;
+    background-image: none !important;
+    box-shadow: none !important;
+
+    & kbd {
+      background-color: color-mix(in srgb, var(--foreground) 10%, transparent) !important;
+      border: 1px solid color-mix(in srgb, var(--foreground) 16%, transparent) !important;
+      color: var(--foreground) !important;
+      border-radius: 5px !important;
+      font-size: 11.5px !important;
+      padding: 1px 6px !important;
+      box-shadow: none !important;
+    }
   }
 }
 
@@ -584,7 +596,7 @@ html[data-ag-cs-style] {
     z-index: 25 !important;
   }
 
-  & .surface-composer-card {
+  & .surface-composer-card:not(.agy-floating-composer-pill .surface-composer-card) {
     z-index: auto !important;
   }
 
@@ -1117,5 +1129,186 @@ html[data-ag-cs-style] {
     box-shadow: none !important;
     backdrop-filter: none !important;
     border-radius: calc(var(--ag-cs-r-lg) - 1px) !important;
+  }
+
+  /* 2.36/2.37 Floating Composer in maximized side panels */
+  &:is([data-ag-cs-motion="subtle"], [data-ag-cs-motion="off"]) .agy-floating-composer-presence {
+    transform: none !important;
+    transition: opacity 130ms ease !important;
+  }
+
+  & .agy-floating-composer-pill {
+    padding: 0 !important;
+    border-radius: 22px !important;
+    background-color: var(--ag-cs-menu-bg, #28282A) !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .09)) !important;
+    box-shadow: 0 10px 28px -6px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .30) !important;
+    overflow: hidden !important;
+
+    &[data-has-status="true"] {
+      border-radius: 16px !important;
+    }
+
+    & > .surface-composer-card {
+      display: flex !important;
+      flex-direction: row !important;
+      align-items: center !important;
+      min-height: 40px !important;
+      padding: 0 6px 0 14px !important;
+      gap: 8px !important;
+      background-color: transparent !important;
+      background-image: none !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+    }
+
+    & [data-testid="aux-pane-floating-composer-trigger"] {
+      font-size: 13.5px !important;
+      line-height: 20px !important;
+      outline: none !important;
+      box-shadow: none !important;
+
+      &:focus-visible {
+        outline: none !important;
+        box-shadow: none !important;
+      }
+    }
+
+    & [data-testid="aux-pane-floating-composer-mic"] {
+      width: 28px !important;
+      height: 28px !important;
+      min-width: 28px !important;
+      padding: 0 !important;
+      border-radius: 999px !important;
+      border: 0 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      background-color: transparent !important;
+      color: var(--muted-foreground) !important;
+      box-shadow: none !important;
+
+      &:hover {
+        background-color: var(--ag-cs-hover-wash, rgba(255, 255, 255, .07)) !important;
+        color: var(--foreground) !important;
+      }
+    }
+
+    & :is([data-testid="aux-pane-floating-composer-comment-badge"], [data-testid="aux-pane-floating-composer-attachment-badge"]) {
+      height: 20px !important;
+      padding: 0 6px !important;
+      border-radius: 6px !important;
+      font-size: 11.5px !important;
+      line-height: 16px !important;
+      font-weight: 500 !important;
+      background-color: color-mix(in srgb, var(--foreground) 7.5%, transparent) !important;
+      color: var(--secondary-foreground) !important;
+      border: 0 !important;
+      box-shadow: none !important;
+    }
+  }
+
+  & [data-testid="aux-pane-floating-composer-status"] {
+    background-color: color-mix(in srgb, var(--foreground) 2.5%, transparent) !important;
+    border-bottom: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .07)) !important;
+    color: var(--secondary-foreground) !important;
+    font-size: 12px !important;
+    line-height: 16px !important;
+    box-shadow: none !important;
+
+    &:hover {
+      background-color: color-mix(in srgb, var(--foreground) 5.5%, transparent) !important;
+      color: var(--foreground) !important;
+    }
+
+    &:focus-visible {
+      box-shadow: none !important;
+      outline: none !important;
+      background-color: color-mix(in srgb, var(--foreground) 6.5%, transparent) !important;
+      color: var(--foreground) !important;
+    }
+  }
+
+  & .agy-floating-composer-expanded {
+    border-radius: 16px !important;
+    background-color: var(--ag-cs-menu-bg, #262628) !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .09)) !important;
+    box-shadow: 0 16px 40px -8px rgba(0, 0, 0, .58), 0 4px 12px rgba(0, 0, 0, .34) !important;
+    padding: 8px 10px 6px !important;
+    overflow: visible !important;
+
+    & .surface-composer {
+      background-color: transparent !important;
+      background-image: none !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+    }
+
+    & [data-testid="aux-pane-floating-composer-status"] {
+      border-radius: 8px !important;
+      border-bottom: 0 !important;
+      margin-bottom: 6px !important;
+    }
+  }
+
+  /* 2.37.0 Drag-in overlays & Mention / Session chips */
+  & [data-testid="conversation-view-drag-tint"] {
+    background-color: color-mix(in srgb, var(--foreground) 4%, transparent) !important;
+    backdrop-filter: none !important;
+  }
+
+  & [data-testid="side-panel-link-drop-zone"] {
+    background-color: color-mix(in srgb, var(--foreground) 4.5%, transparent) !important;
+    border: 1px dashed color-mix(in srgb, var(--foreground) 22%, transparent) !important;
+    border-radius: 10px !important;
+  }
+
+  & [data-testid="side-panel-link-drop-indicator"] {
+    background-color: color-mix(in srgb, var(--foreground) 34%, transparent) !important;
+    box-shadow: none !important;
+  }
+
+  & [data-testid="chat-mention-chip"] {
+    background-color: color-mix(in srgb, var(--foreground) 8%, transparent) !important;
+    color: var(--foreground) !important;
+    border-radius: 5px !important;
+    padding: 1px 6px !important;
+    font-weight: 500 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+
+  & [data-testid="session-ref-pill"] {
+    background-color: color-mix(in srgb, var(--foreground) 6.5%, transparent) !important;
+    border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent) !important;
+    border-radius: 7px !important;
+    color: var(--foreground) !important;
+    box-shadow: none !important;
+
+    &:hover {
+      background-color: color-mix(in srgb, var(--foreground) 10.5%, transparent) !important;
+      border-color: color-mix(in srgb, var(--foreground) 16%, transparent) !important;
+    }
+  }
+
+  & [data-testid="session-ref-card"] {
+    background-color: color-mix(in srgb, var(--foreground) 3.5%, var(--card, #141418)) !important;
+    background-image: none !important;
+    border: 1px solid var(--ag-cs-border-1, rgba(255, 255, 255, .08)) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+
+    &:hover {
+      border-color: color-mix(in srgb, var(--foreground) 16%, transparent) !important;
+      background-color: color-mix(in srgb, var(--foreground) 5.5%, var(--card, #141418)) !important;
+    }
   }
 }
