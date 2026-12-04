@@ -852,6 +852,12 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="model-selector-panel"] {
+    & [data-testid="model-selector-icon"],
+    & [role="menuitem"] [data-icon],
+    & [role="option"] [data-icon] {
+      display: none !important;
+    }
+
     &[data-testid="model-selector-panel"] > [role="separator"],
     &[data-testid="model-selector-panel"] [role="separator"] {
       height: 1px !important;

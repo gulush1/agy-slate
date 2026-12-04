@@ -160,4 +160,13 @@ test('style.css preserves key visual invariants and excludes removed regressions
     /\.md-table-host\{[^}]*margin-inline-start:0!important[^}]*transform:none!important/,
     'Chat markdown tables must stay flush with the conversation column (no bleed shift)'
   );
+  assert.ok(
+    diskCss.includes('[data-testid="model-selector-icon"]'),
+    'Must hide duplicate 2.38.0 native model-selector-icon beside Prism glyphs'
+  );
+  assert.match(
+    diskCss,
+    /\[data-testid="holiday-frost-overlay"\]\{[^}]*bottom:34px!important[^}]*border-radius:14px!important/,
+    'Must clip 2.38.0 holiday frost overlay cleanly to the rounded composer input pill'
+  );
 });
