@@ -155,4 +155,9 @@ test('style.css preserves key visual invariants and excludes removed regressions
   ]) {
     assert.ok(diskCss.includes(sel), `Missing Antigravity 2.36/2.37 selector: ${sel}`);
   }
+  assert.match(
+    diskCss,
+    /\.md-table-host\{[^}]*margin-inline-start:0!important[^}]*transform:none!important/,
+    'Chat markdown tables must stay flush with the conversation column (no bleed shift)'
+  );
 });

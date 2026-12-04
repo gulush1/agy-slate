@@ -141,8 +141,9 @@ html[data-ag-cs-style] {
 
     & .ag-ov-embed-meta {
       margin-left: auto;
+      flex: none;
       font-family: var(--font-sans);
-      font-size: 11.5px;
+      font-size: 11px;
       line-height: 16px;
       font-weight: 450;
       font-variant-numeric: tabular-nums;
@@ -153,6 +154,7 @@ html[data-ag-cs-style] {
 
     & .ag-ov-embed-body {
       padding: 2px 9px 6px;
+      min-width: 0;
     }
 
     & .ag-ov-embed-body[hidden] {
@@ -186,8 +188,9 @@ html[data-ag-cs-style] {
     & .ag-ov-ctx-row {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-size: 12.5px;
+      gap: 6px;
+      min-width: 0;
+      font-size: 12px;
       line-height: 18px;
       color: color-mix(in srgb, var(--foreground) 88%, transparent);
     }
@@ -209,21 +212,22 @@ html[data-ag-cs-style] {
 
     & .ag-ov-ctx-tok {
       flex: none;
-      font-size: 12px;
+      font-size: 11.5px;
       font-variant-numeric: tabular-nums;
       color: var(--muted-foreground);
       text-align: right;
-      min-width: 44px;
+      white-space: nowrap;
     }
 
     & .ag-ov-ctx-pct {
       flex: none;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
       color: var(--foreground);
       text-align: right;
-      min-width: 42px;
+      min-width: 36px;
+      white-space: nowrap;
     }
 
     & .ag-ov-swm-head {

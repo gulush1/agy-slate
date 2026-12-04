@@ -428,45 +428,86 @@ html[data-ag-cs-style] {
       background-color: color-mix(in srgb, var(--card, #141418) 90%, var(--background, #0B0B0E));
     }
 
-    & .agy-md-table.md-table-frame,
+    & .md-table-host {
+      width: 100% !important;
+      max-width: 100% !important;
+      margin-inline-start: 0 !important;
+      margin-inline-end: 0 !important;
+      transform: none !important;
+    }
+
     & .md-table-host > .md-table-scroll {
-      border-radius: var(--ag-cs-r-md) !important;
+      width: 100% !important;
+      border-radius: 10px !important;
       border: 1px solid var(--ag-cs-border-1) !important;
-      background-color: color-mix(in srgb, var(--card, #141418) 65%, transparent);
-      box-shadow: var(--_bs) !important;
+      background-color: color-mix(in srgb, var(--foreground) 1.8%, var(--card, #141418)) !important;
+      box-shadow: none !important;
+      overflow-x: auto !important;
+      overflow-y: hidden !important;
+    }
+
+    & .agy-md-table.md-table-frame {
+      border: 0 !important;
+      border-radius: 0 !important;
+      background-color: transparent !important;
+      box-shadow: none !important;
     }
 
     & table.md-table-el {
+      width: 100% !important;
+      min-width: 100% !important;
+      border-collapse: separate !important;
+      border-spacing: 0 !important;
       border: 0 !important;
       border-radius: 0 !important;
       box-shadow: none !important;
     }
 
     & table:not(.md-table-el) {
+      width: 100% !important;
       border-collapse: separate !important;
       border-spacing: 0 !important;
       border: 1px solid var(--ag-cs-border-1) !important;
-      border-radius: var(--ag-cs-r-md) !important;
+      border-radius: 10px !important;
+      background-color: color-mix(in srgb, var(--foreground) 1.8%, var(--card, #141418)) !important;
       overflow: hidden;
     }
 
     & :is(th, td) {
+      padding: 8px 13px !important;
+      border-inline-start: 0 !important;
+      border-inline-end: 0 !important;
+      border-left: 0 !important;
+      border-right: 0 !important;
       font-variant-numeric: tabular-nums;
+      vertical-align: middle;
     }
 
     & thead th {
-      background-color: var(--ag-cs-tonal-3) !important;
-      border-bottom: 1px solid var(--ag-cs-border-2) !important;
-      font-weight: 500;
-      color: var(--foreground);
+      background-color: color-mix(in srgb, var(--foreground) 4%, transparent) !important;
+      border-top: 0 !important;
+      border-bottom: 1px solid var(--ag-cs-border-2, rgba(255, 255, 255, .11)) !important;
+      font-size: 12.5px !important;
+      font-weight: 550 !important;
+      line-height: 1.4 !important;
+      color: var(--foreground) !important;
+      white-space: nowrap;
+    }
+
+    & tbody td {
+      border-top: 0 !important;
+      border-bottom: 0 !important;
+      font-size: 13px !important;
+      line-height: 1.45 !important;
+      color: color-mix(in srgb, var(--foreground) 90%, transparent) !important;
     }
 
     & tbody tr + tr td {
-      border-top: 1px solid var(--ag-cs-border-1);
+      border-top: 1px solid color-mix(in srgb, var(--foreground) 6.5%, transparent) !important;
     }
 
     & tbody tr:hover td {
-      background-color: var(--_tw) !important;
+      background-color: color-mix(in srgb, var(--foreground) 3%, transparent) !important;
       transition: background-color 100ms ease;
     }
 
