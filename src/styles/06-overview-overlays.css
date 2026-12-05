@@ -827,7 +827,7 @@ html[data-ag-cs-style] {
     }
   }
 
-  & :is(.agy-overlay-item, [data-testid="model-selector-panel"] [role="menuitem"]):not([data-testid="model-selector-plan-footer"]):not([data-testid="model-quota-plan-footer"]) .rounded-full {
+  & [data-testid="model-selector-panel"] :is(.agy-overlay-item, [role="menuitem"]):not([data-testid="model-selector-plan-footer"]):not([data-testid="model-quota-plan-footer"]) .rounded-full:not([role="switch"]):not(.w-7):not(.w-3):not(.h-3) {
     height: 18px !important;
     min-height: 18px !important;
     padding: 0 6px !important;
