@@ -1438,6 +1438,13 @@
         }
         let lastHoverTarget = null;
         let lastHoverAt = 0;
+        let navHoverTm = 0;
+        const cancelNavHover = () => {
+          if (navHoverTm) {
+            clearTimeout(navHoverTm);
+            navHoverTm = 0;
+          }
+        };
         const onPointerHover = (ev) => {
           const tgt = ev?.target || null;
           const onTrig = Boolean(cl(tgt, S_TRIG));
@@ -1447,6 +1454,7 @@
             (onGrp ||
               qs(rail, `${S_NT}[data-base-ui-tooltip-trigger],${S_NT}[data-trigger-disabled],${S_NT}[data-turn-index]`))
           ) {
+            cancelNavHover();
             lastHoverTarget = tgt;
             if (outlineOpen && doc.activeElement !== outlineSearchInput) {
               if (onGrp || cl(tgt, S_NT)) closeNavOutline();
@@ -1455,6 +1463,7 @@
             return;
           }
           if (outlineOpen && activeNavRail === rail && outlinePopover && outlinePopover.isConnected !== false) {
+            cancelNavHover();
             cancelHideOutlineTimer();
             lastHoverTarget = tgt;
             return;
@@ -1464,9 +1473,15 @@
           lastHoverTarget = tgt;
           lastHoverAt = now;
           if (isHostGroupCardVisible()) return;
-          openNavOutline(rail);
+          if (!navHoverTm) {
+            navHoverTm = setTimeout(() => {
+              navHoverTm = 0;
+              if (!isDead() && !isHostGroupCardVisible()) openNavOutline(rail);
+            }, 130);
+          }
         };
         const onLeave = () => {
+          cancelNavHover();
           lastHoverTarget = null;
           scheduleHideOutline();
         };
@@ -1477,6 +1492,7 @@
           el: rail,
           unsub: () => {
             try {
+              cancelNavHover();
               rail.removeEventListener('pointerenter', onPointerHover, PASSIVE_OPT);
               rail.removeEventListener('pointerover', onPointerHover, PASSIVE_OPT);
               rail.removeEventListener('pointerleave', onLeave, PASSIVE_OPT);

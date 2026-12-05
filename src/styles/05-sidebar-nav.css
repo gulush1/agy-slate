@@ -467,6 +467,7 @@ html[data-ag-cs-style] {
         gap: 0 !important;
         padding: 0 !important;
         background: transparent !important;
+        transition: none !important;
 
         &::before {
           content: none !important;
@@ -486,16 +487,18 @@ html[data-ag-cs-style] {
           height: 22px !important;
           padding: 0 !important;
           border-radius: 6px !important;
-          background: color-mix(in srgb, var(--foreground) 8%, transparent) !important;
+          background: color-mix(in srgb, var(--foreground) 8%, var(--ag-row-solid)) !important;
           color: var(--secondary-foreground) !important;
+          transition: none !important;
 
           &:hover {
-            background: color-mix(in srgb, var(--foreground) 14%, transparent) !important;
+            background: color-mix(in srgb, var(--foreground) 15%, var(--ag-row-solid)) !important;
             color: var(--foreground) !important;
           }
 
           & svg {
             transform: rotate(90deg) !important;
+            transition: none !important;
           }
         }
       }
@@ -512,15 +515,14 @@ html[data-ag-cs-style] {
           top: 0;
           right: 0;
           bottom: 0;
-          width: 24px;
+          width: 34px;
           background: linear-gradient(90deg, transparent, var(--ag-row-solid) 82%);
           pointer-events: none;
         }
       }
 
       &:hover > div.grow::after {
-        width: 36px;
-        background: linear-gradient(90deg, transparent, var(--ag-row-solid) 38%);
+        background: linear-gradient(90deg, transparent, var(--ag-row-solid) 32%);
       }
 
       & span.truncate {
@@ -540,6 +542,10 @@ html[data-ag-cs-style] {
 
       &:hover .agy-row-status {
         opacity: 0 !important;
+
+        &::after {
+          animation-play-state: paused !important;
+        }
       }
 
       & .agy-row-status > :is(svg, [data-testid="status-loading-spinner"], [data-testid="status-task-running"], [data-testid="status-unread-dot"], span.relative, span[data-screenshot-volatile="true"]) {
@@ -1031,13 +1037,10 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       }
     }
 
-    & [data-testid="conversation-list-sidebar"] [data-ag-date-grp] {
-      padding-top: 0 !important;
-
-      &::before {
-        display: none !important;
-        content: none !important;
-      }
+    & [data-testid="conversation-list-sidebar"] [data-ag-date-grp]::before {
+      color: rgba(255, 255, 255, .40);
+      font-size: 11px;
+      font-weight: 450;
     }
 
     & :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
@@ -1059,7 +1062,15 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         color: rgba(255, 255, 255, .96) !important;
 
         & > div.grow::after {
-          background: linear-gradient(90deg, transparent, #2E2E2E 38%) !important;
+          background: linear-gradient(90deg, transparent, #2E2E2E 30%) !important;
+        }
+
+        & [data-testid="conversation-kebab"] {
+          background-color: #2E2E2E !important;
+
+          &:hover {
+            background-color: #3F3F3F !important;
+          }
         }
       }
 
@@ -1072,18 +1083,30 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         box-shadow: none !important;
 
         & > div.grow::after {
-          background: linear-gradient(90deg, transparent, #383838 78%) !important;
+          background: linear-gradient(90deg, transparent, #383838 72%) !important;
+        }
+
+        &:hover > div.grow::after {
+          background: linear-gradient(90deg, transparent, #383838 26%) !important;
+        }
+
+        & [data-testid="conversation-kebab"] {
+          background-color: #383838 !important;
+
+          &:hover {
+            background-color: #4A4A4A !important;
+          }
         }
       }
 
       & [data-testid="conversation-kebab"] {
         border-radius: 8px !important;
-        background-color: transparent !important;
+        background-color: #2E2E2E !important;
         background-image: none !important;
-        color: rgba(255, 255, 255, .62) !important;
+        color: rgba(255, 255, 255, .64) !important;
 
         &:hover {
-          background-color: rgba(255, 255, 255, .12) !important;
+          background-color: #3F3F3F !important;
           color: rgba(255, 255, 255, .96) !important;
         }
       }
