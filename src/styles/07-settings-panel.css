@@ -217,7 +217,6 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     border-color: color-mix(in srgb, var(--primary) 48%, transparent);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
     color: var(--foreground);
-    font-weight: 600;
   }
 
   & .ag-cs-subtabs {
@@ -257,7 +256,6 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
       background: var(--_k2);
       box-shadow: var(--_ks2);
       color: var(--foreground);
-      font-weight: 600;
     }
   }
 
@@ -847,6 +845,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & .ag-cs-subtab-btn {
       border-radius: 6px !important;
       color: rgba(255, 255, 255, .64) !important;
+      font-weight: 450 !important;
 
       &:hover {
         background-color: rgba(255, 255, 255, .075) !important;
@@ -857,7 +856,6 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         background-color: rgba(255, 255, 255, .14) !important;
         box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
         color: #EDEDED !important;
-        font-weight: 500 !important;
       }
     }
 
@@ -871,6 +869,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       & > button {
         border-radius: 6px !important;
         color: rgba(255, 255, 255, .64) !important;
+        font-weight: 400 !important;
 
         &:hover:not([data-pressed]) {
           background-color: rgba(255, 255, 255, .075) !important;
@@ -882,7 +881,6 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         background-color: rgba(255, 255, 255, .14) !important;
         box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
         color: #EDEDED !important;
-        font-weight: 500 !important;
       }
     }
 

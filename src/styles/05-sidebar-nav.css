@@ -204,7 +204,6 @@ html[data-ag-cs-style] {
   & .ag-cs-nav-outline-item[data-active="1"] {
     background: var(--_ss);
     color: var(--foreground);
-    font-weight: 450;
   }
 
   & .ag-cs-nav-outline-num {
@@ -539,7 +538,7 @@ html[data-ag-cs-style] {
       }
 
       & span.truncate {
-        font-weight: 400 !important;
+        font-weight: inherit !important;
         text-overflow: clip !important;
         mask-image: none !important;
         -webkit-mask-image: none !important;
@@ -568,18 +567,9 @@ html[data-ag-cs-style] {
       &:hover:not([data-selected="true"]) {
         background-color: color-mix(in srgb, var(--foreground) 5%, var(--sidebar, var(--ag-cs-sidebar))) !important;
         color: var(--foreground) !important;
-        font-weight: 400 !important;
 
         & > div.grow::after {
           background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--foreground) 5%, var(--sidebar, var(--ag-cs-sidebar))) 38%);
-        }
-      }
-
-      &[data-ag-cs-row-unread="1"] {
-        font-weight: 400 !important;
-
-        & .truncate {
-          font-weight: 400 !important;
         }
       }
 
@@ -642,8 +632,9 @@ html[data-ag-cs-style] {
     & :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
       font-weight: 400 !important;
 
+      & .truncate,
       & span.truncate {
-        font-weight: 400 !important;
+        font-weight: inherit !important;
       }
 
       &::before,
@@ -661,11 +652,6 @@ html[data-ag-cs-style] {
         border-color: transparent !important;
         box-shadow: none !important;
         color: var(--foreground) !important;
-        font-weight: 400 !important;
-
-        & .truncate {
-          font-weight: 400 !important;
-        }
       }
 
       &[data-ag-cs-row-running="1"] {
@@ -673,7 +659,6 @@ html[data-ag-cs-style] {
         border-radius: 7px !important;
         background-image: none !important;
         color: var(--foreground) !important;
-        font-weight: 400 !important;
 
         & .agy-row-status > :is(svg, [data-testid="status-loading-spinner"]) {
           display: none !important;
@@ -700,7 +685,6 @@ html[data-ag-cs-style] {
 
         & .truncate {
           color: var(--foreground) !important;
-          font-weight: 400 !important;
         }
       }
     }
@@ -963,6 +947,10 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       font-weight: 360 !important;
       color: rgba(255, 255, 255, .90) !important;
 
+      & span {
+        font-weight: inherit !important;
+      }
+
       & svg {
         opacity: .86;
       }
@@ -1046,15 +1034,17 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
       border-radius: 8px !important;
       color: rgba(255, 255, 255, .90) !important;
+      font-weight: 360 !important;
       --ag-row-solid: #1F1F1F;
       --row-bg: #1F1F1F !important;
 
       & > div.grow,
       & > div.grow > div,
       & > div.grow > div > div,
+      & .truncate,
       & span.truncate {
         color: inherit !important;
-        font-weight: 360 !important;
+        font-weight: inherit !important;
       }
 
       &:hover:not([data-selected="true"]) {

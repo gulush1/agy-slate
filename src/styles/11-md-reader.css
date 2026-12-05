@@ -926,7 +926,6 @@
   &[data-active="1"] {
     background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
     color: var(--foreground);
-    font-weight: 550;
   }
 
   &:focus-visible {
