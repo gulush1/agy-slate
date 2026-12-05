@@ -14,6 +14,7 @@ html[data-ag-cs-style] {
   --ag-cs-r-md: 6px;
   --ag-cs-r-lg: 10px;
   --ag-cs-r-pill: 999px;
+  -webkit-font-smoothing: antialiased;
   --font-sans: 'Google Sans Flex', 'Google Sans', 'Google Sans Text', 'Inter', 'Segoe UI Variable', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', system-ui, sans-serif;
   --ag-cs-serif-stack: 'Lora', 'PT Serif', 'Noto Serif', 'Georgia', ui-serif, serif;
   --ag-cs-mono-stack: var(--editor-font-family, 'Google Sans Code', 'Cascadia Code', Consolas, ui-monospace, monospace);
@@ -510,6 +511,10 @@ html[data-ag-cs-style] {
     --sdk-sidebar-bg: var(--sidebar, var(--ag-cs-tonal-1)) !important;
     --sdk-primary: var(--primary) !important;
     --sdk-border: var(--ag-cs-border-1) !important;
+  }
+
+  &:not([data-ag-cs-theme="light"]) > body {
+    font-weight: 330;
   }
 
   &:is([data-ag-cs-palette="obsidian"], [data-ag-cs-palette="warm"]) > body:not([data-has-browser-hole="true"]) {

@@ -54,7 +54,7 @@ html[data-ag-cs-style] {
     padding: 3px 8px !important;
     min-height: 26px !important;
     font-variant-numeric: tabular-nums !important;
-    font-weight: 500;
+    font-weight: 430;
   }
 
   & [data-ag-coll-body="changed"] > div {
@@ -836,16 +836,26 @@ html[data-ag-cs-style] :is([data-testid="planner-response-text"], [data-testid="
   border: 0 !important;
 }
 
+html[data-ag-cs-style]:not([data-ag-cs-theme="light"]) :is([data-testid="user-message-bubble"], .agy-user-bubble) {
+  color: color-mix(in srgb, var(--foreground) 88%, #B8B5AD) !important;
+  font-weight: 330 !important;
+}
+
+html[data-ag-cs-style]:not([data-ag-cs-theme="light"]) [data-lexical-editor="true"] {
+  color: color-mix(in srgb, var(--foreground) 90%, #B8B5AD) !important;
+  font-weight: 330;
+}
+
 html[data-ag-cs-style]:not([data-ag-cs-theme="light"]) :is([data-testid="planner-response-text"], [data-testid="agent-response"]) {
-  color: color-mix(in srgb, var(--foreground) 91%, #E5DCCB);
+  color: color-mix(in srgb, var(--foreground) 86%, #B4ADA0);
 
   & :is(p, li) {
     line-height: 1.6;
   }
 
   & :is(h1, h2, h3, h4) {
-    color: var(--foreground);
-    font-weight: 600;
+    color: color-mix(in srgb, var(--foreground) 94%, #DDD8CE);
+    font-weight: 550;
     letter-spacing: -.015em;
   }
 
@@ -855,22 +865,24 @@ html[data-ag-cs-style]:not([data-ag-cs-theme="light"]) :is([data-testid="planner
     font-size: .875em;
     background-color: color-mix(in srgb, var(--foreground) 6.5%, transparent);
     border: 0 !important;
-    color: color-mix(in srgb, var(--foreground) 94%, #F2D8C8);
+    color: color-mix(in srgb, var(--foreground) 86%, #D8C2B2);
   }
 }
 
 html[data-ag-cs-style][data-ag-cs-chat-font="serif"] :is([data-testid="planner-response-text"], [data-testid="artifact-view"]) {
   font-family: var(--ag-cs-serif-stack) !important;
-  font-size: 15px !important;
-  line-height: 1.66 !important;
+  font-size: 14.5px !important;
+  line-height: 1.65 !important;
+  font-weight: 400;
   font-kerning: normal;
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
 
   & :is(p, li, blockquote, dd, dt, .markdown-alert) {
     font-family: var(--ag-cs-serif-stack) !important;
-    font-size: 15px !important;
-    line-height: 1.66 !important;
+    font-size: 14.5px !important;
+    line-height: 1.65 !important;
+    font-weight: 400;
   }
 
   & :is(h1, h2, h3, h4, h5, h6) {
