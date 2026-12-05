@@ -169,4 +169,8 @@ test('style.css preserves key visual invariants and excludes removed regressions
     /\[data-testid="holiday-frost-overlay"\]\{[^}]*bottom:34px!important[^}]*border-radius:14px!important/,
     'Must clip 2.38.0 holiday frost overlay cleanly to the rounded composer input pill'
   );
+  assert.ok(
+    diskCss.includes('--ag-cs-serif-stack:') && diskCss.includes('[data-ag-cs-chat-font="serif"]'),
+    'Must define --ag-cs-serif-stack and [data-ag-cs-chat-font="serif"] response typography'
+  );
 });

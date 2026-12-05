@@ -480,7 +480,7 @@
       if (!html) return '';
       const cfg = getConfig() || {};
       return [
-        ...'style|theme|palette|light-preset|accent|corners|code-font'.split('|').map((s) => ga(html, 'data-ag-cs-' + s) || ''),
+        ...'style|theme|palette|light-preset|accent|corners|chat-font|code-font'.split('|').map((s) => ga(html, 'data-ag-cs-' + s) || ''),
         String(ga(html, 'style') || '').slice(0, 180),
         String(doc?.body?.className || ''),
         cfg.palette || '',

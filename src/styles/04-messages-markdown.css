@@ -859,6 +859,71 @@ html[data-ag-cs-style]:not([data-ag-cs-theme="light"]) :is([data-testid="planner
   }
 }
 
+html[data-ag-cs-style][data-ag-cs-chat-font="serif"] :is([data-testid="planner-response-text"], [data-testid="artifact-view"]) {
+  font-family: var(--ag-cs-serif-stack) !important;
+  font-size: 15px !important;
+  line-height: 1.66 !important;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+
+  & :is(p, li, blockquote, dd, dt, .markdown-alert) {
+    font-family: var(--ag-cs-serif-stack) !important;
+    font-size: 15px !important;
+    line-height: 1.66 !important;
+  }
+
+  & :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--ag-cs-serif-stack) !important;
+    letter-spacing: -.015em;
+  }
+
+  & :is([data-testid="entity-pill"], .inline-pill, [data-testid="resource-link"]) {
+    font-family: var(--font-sans) !important;
+    font-size: 13px !important;
+    line-height: 1.35 !important;
+  }
+
+  & :is(
+    [data-testid="artifact-card"],
+    [data-testid="bubble-artifact-card"],
+    [data-testid="plugin-suggestion-card"],
+    [data-testid="step-plan"],
+    .ag-cs-code-fold-btn,
+    pre > div > .border-b,
+    pre > div > [data-ag-cs-code-sticky="1"],
+    .md-table-host,
+    table,
+    th,
+    td,
+    button,
+    input,
+    select
+  ) {
+    font-family: var(--font-sans) !important;
+  }
+
+  & :is(
+    [data-testid="artifact-card"],
+    [data-testid="bubble-artifact-card"],
+    [data-testid="plugin-suggestion-card"],
+    [data-testid="step-plan"],
+    .md-table-host,
+    pre > div > .border-b,
+    pre > div > [data-ag-cs-code-sticky="1"]
+  ) :not(code):not(pre):not(kbd) {
+    font-family: var(--font-sans) !important;
+  }
+
+  & :is(code, pre, kbd, .code-block, .code-line) {
+    font-family: var(--ag-cs-mono-stack) !important;
+  }
+
+  & :not(pre) > code:not(.ag-cs-inline-diff-code) {
+    font-size: 12.75px !important;
+  }
+}
+
 .ag-cs-thinking-spark {
   display: none !important;
 }

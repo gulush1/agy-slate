@@ -41,6 +41,7 @@
     'palette',
     'accent',
     'corners',
+    'chat-font',
     'code-font',
     'target-fps',
     'lang',

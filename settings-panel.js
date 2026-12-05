@@ -32,6 +32,7 @@
     lightPreset: mkSp(['crystal', 'alabaster']),
     accentTone: mkSp(['follow', 'cobalt', 'iris', 'amber', 'mono']),
     cornerStyle: mkSp(['sharp', 'balanced', 'soft'], 'balanced'),
+    chatFont: mkSp(['sans', 'serif']),
     codeFont: mkSp(['default', 'jetbrains', 'cascadia', 'sfmono']),
     codeLigatures: S_F,
     homeLayout: mkSp(['studio', 'classic', 'off']),
@@ -228,6 +229,7 @@
       RS('lightPreset', [['crystal', U('optLightCrystal', 'Daylight Crystal')], ['alabaster', U('optLightAlabaster', 'Warm Alabaster')]]),
       RS('accentTone', [['follow', U('optToneFollow', 'Follow Model')], ['cobalt', U('optToneCobalt', 'Cobalt')], ['iris', U('optToneIris', 'Iris')], ['amber', U('optToneAmber', 'Amber')], ['mono', U('optToneMono', 'Monochrome')]]),
       RS('cornerStyle', [['sharp', U('optCornerSharp', 'Sharp')], ['balanced', U('optCornerBalanced', 'Balanced')], ['soft', U('optCornerSoft', 'Soft')]]),
+      RS('chatFont', [['sans', U('optChatFontSans', 'Sans')], ['serif', U('optChatFontSerif', 'Serif')]]),
       RS('codeFont', [['default', U('optFontDefault', 'Default')], ['jetbrains', 'JetBrains Mono'], ['cascadia', 'Cascadia Code'], ['sfmono', U('optFontSfmono', 'SF Mono')]]),
       RS('codeLigatures', onOff),
       RS('homeLayout', [['studio', U('optStudio', 'Studio')], ['classic', U('optClassic', 'Classic')], ['off', U('optNativeOff', 'Off')]]),
@@ -247,7 +249,7 @@
       RS('linkTarget', [['builtin', U('optLinkBuiltin', 'Side Pane')], ['external', U('optLinkExternal', 'System Browser')]]),
     ]) defs[r.key] = r;
     const groups = [
-      { id: 'appearance', title: U('grpAppearance', 'Appearance & Layout'), keys: ['palette', 'lightPreset', 'accentTone', 'cornerStyle', 'codeFont', 'codeLigatures', 'homeLayout', 'language'] },
+      { id: 'appearance', title: U('grpAppearance', 'Appearance & Layout'), keys: ['palette', 'lightPreset', 'accentTone', 'cornerStyle', 'chatFont', 'codeFont', 'codeLigatures', 'homeLayout', 'language'] },
       { id: 'workspace', title: U('grpWorkspace', 'Composer, Sidebar & Mascots'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'sidebarRestyle', 'sidebarCompact', 'mascot'] },
       { id: 'modules', title: U('groupModules', 'Utility Modules'), keys: ['telemetryModule', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget'] },
     ];

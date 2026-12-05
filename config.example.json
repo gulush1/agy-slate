@@ -4,6 +4,7 @@
   "lightPreset": "crystal",
   "accentTone": "follow",
   "cornerStyle": "balanced",
+  "chatFont": "sans",
   "codeFont": "default",
   "codeLigatures": false,
   "homeLayout": "studio",

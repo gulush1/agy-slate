@@ -167,6 +167,7 @@
     out.accentTone = pickOf(out.accentTone, 'follow|cobalt|iris|amber|mono', 'follow');
     out.cornerStyle = pickOf(out.cornerStyle, 'sharp|balanced|soft', 'balanced');
     out.scrollBottomMotion = out.scrollBottomMotion === 'instant' ? 'instant' : 'smooth';
+    out.chatFont = pickOf(out.chatFont, 'sans|serif', 'sans');
     out.codeFont = pickOf(out.codeFont, 'default|jetbrains|cascadia|sfmono', 'default');
     out.ambientIntensity = pickOf(String(out.ambientIntensity ?? '0'), '0|35|70|100', '0');
     for (const k of ['omniModule', 'effortMemory']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
@@ -279,7 +280,7 @@
   const routeConfigDirtyFlags = (prevCfg, nextCfg, patch) => {
     dirtyFlags.g = true;
     const any = (s) => s.split('|').some((k) => prevCfg[k] !== nextCfg[k] || O.hasOwn(patch, k));
-    if (any('palette|lightPreset|accentTone|ambientIntensity|cornerStyle|codeFont|codeLigatures')) dirtyFlags.t = true;
+    if (any('palette|lightPreset|accentTone|ambientIntensity|cornerStyle|chatFont|codeFont|codeLigatures')) dirtyFlags.t = true;
     if (any('accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|language')) dirtyFlags.c = true;
     if (any('homeLayout|motionLevel|language')) dirtyFlags.r = true;
     if (any('sidebarRestyle|sidebarCompact|language')) dirtyFlags.s = true;
@@ -362,6 +363,7 @@
   const getEffortMemoryMode = () => onOffMode('effortMemory');
   const getAccentTone = () => pickOf(cfg.accentTone, 'cobalt|iris|amber|mono', 'follow');
   const getCornerStyle = () => pickOf(cfg.cornerStyle, 'sharp|soft', 'balanced');
+  const getChatFont = () => (cfg.chatFont === 'serif' ? 'serif' : 'sans');
   const getCodeFont = () => pickOf(cfg.codeFont, 'jetbrains|cascadia|sfmono', 'default');
   const isCodeLigaturesEnabled = () => cfg.codeLigatures === true || cfg.codeLigatures === 'on';
   const isContextMenuEnabled = () => cfg.contextMenu !== false && cfg.contextMenu !== 'off';
@@ -861,6 +863,7 @@
       motion: getMotionLevel(),
       accent: getAccentTone(),
       corners: getCornerStyle(),
+      'chat-font': getChatFont(),
       'code-font': getCodeFont(),
       ambient: getAmbientCssValue(),
       home: cObj.homeLayout === 'classic' ? 'classic' : cObj.homeLayout === 'off' ? 'off' : 'studio',
@@ -1151,7 +1154,7 @@
         style: '1', theme: dark ? 'dark' : 'light', palette, 'light-preset': lightPreset, motion: motionLv,
         'target-fps': targetFps, telemetry: telemetryMod, 'effort-slider': effortSliderMod,
         accent: getAccentTone(), corners: getCornerStyle(),
-        'scroll-bottom': cfg.scrollBottomMotion === 'instant' ? 'instant' : 'smooth', 'code-font': getCodeFont(),
+        'scroll-bottom': cfg.scrollBottomMotion === 'instant' ? 'instant' : 'smooth', 'chat-font': getChatFont(), 'code-font': getCodeFont(),
         ligatures: isCodeLigaturesEnabled() ? '1' : '0', ambient: getAmbientCssValue(),
         home: cfg.homeLayout === 'classic' ? 'classic' : cfg.homeLayout === 'off' ? 'off' : 'studio',
         composer: cfg.composerRestyle === false ? 'off' : 'on', 'logo-ink': cfg.logoInk === 'foreground' ? 'foreground' : 'accent',
@@ -3486,7 +3489,7 @@
       }
       const html = de();
       if (html) {
-        for (const s of 'style|theme|palette|light-preset|motion|target-fps|telemetry|effort-slider|home|composer|logo-ink|sidebar|sidebar-compact|sidebar-collapsed|has-crab|model-menu|takeover-open|lang|cjk|accent|corners|code-font|ligatures|ambient|win-blur|scroll-bottom|resizing|mascot-drag'.split('|')) ra(html, 'data-ag-cs-' + s);
+        for (const s of 'style|theme|palette|light-preset|motion|target-fps|telemetry|effort-slider|home|composer|logo-ink|sidebar|sidebar-compact|sidebar-collapsed|has-crab|model-menu|takeover-open|lang|cjk|accent|corners|chat-font|code-font|ligatures|ambient|win-blur|scroll-bottom|resizing|mascot-drag'.split('|')) ra(html, 'data-ag-cs-' + s);
         for (const s of '|omni|link-target'.split('|')) ra(html, s ? 'data-ag-prism-' + s : 'data-ag-prism');
         ra(html, 'data-ces-slider-ready');
         ra(html, 'data-ag-lb-open');

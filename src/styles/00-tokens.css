@@ -15,6 +15,7 @@ html[data-ag-cs-style] {
   --ag-cs-r-lg: 10px;
   --ag-cs-r-pill: 999px;
   --font-sans: 'Google Sans Flex', 'Google Sans', 'Google Sans Text', 'Inter', 'Segoe UI Variable', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --ag-cs-serif-stack: 'Lora', 'PT Serif', 'Noto Serif', 'Georgia', ui-serif, serif;
   --ag-cs-mono-stack: var(--editor-font-family, 'Google Sans Code', 'Cascadia Code', Consolas, ui-monospace, monospace);
   --ag-cs-tonal-0: #08090C;
   --ag-cs-tonal-1: #0D0F14;

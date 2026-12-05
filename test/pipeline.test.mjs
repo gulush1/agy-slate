@@ -122,7 +122,7 @@ test('cdp.readWindowsPreferredUiLanguage completes without spawning reg.exe (< 5
 
 test('100% parity between settings-panel.js PRISM_SETTINGS_SCHEMA and cdp.validateConfigEntry + legacy tolerance', () => {
   const schemaEntries = Object.entries(settingsPanel.PRISM_SETTINGS_SCHEMA);
-  assert.equal(schemaEntries.length, 21);
+  assert.equal(schemaEntries.length, 22);
 
   for (const [key, spec] of schemaEntries) {
     assert.equal(
