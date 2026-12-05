@@ -1249,3 +1249,131 @@ html[data-ag-cs-style] {
     }
   }
 }
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+  & svg[viewBox="0 0 24 24"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
+    stroke-width: 1.45 !important;
+  }
+
+  & svg[viewBox="0 0 20 20"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic),
+  & svg[viewBox="0 0 16 16"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
+    stroke-width: 1.3 !important;
+  }
+
+  & svg[viewBox="0 -960 960 960"]:not(.ag-solar-ic):not([aria-expanded] svg) {
+    stroke-width: 0 !important;
+  }
+
+  & :is([data-testid="user-message-bubble"], .agy-user-bubble) {
+    background-color: rgba(255, 255, 255, .05) !important;
+    border: 0 !important;
+    border-radius: 12px !important;
+    padding: 11px 16px !important;
+    box-shadow: none !important;
+    color: rgba(255, 255, 255, .93) !important;
+  }
+
+  & [data-ag-coll-body="thought"][data-ag-coll-open="1"] {
+    border: 1px solid rgba(255, 255, 255, .08) !important;
+    border-radius: 12px !important;
+    background-color: rgba(255, 255, 255, .018) !important;
+    padding: 11px 15px !important;
+    margin: 4px 0 8px 0 !important;
+    color: rgba(255, 255, 255, .57) !important;
+
+    & :is(div, p, li) {
+      color: rgba(255, 255, 255, .57) !important;
+    }
+  }
+
+  & :is([data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]) {
+    & .md-table-host > .md-table-scroll,
+    & table:not(.md-table-el) {
+      background-color: transparent !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+    }
+
+    & thead th {
+      background-color: transparent !important;
+      border-bottom: 1px solid rgba(255, 255, 255, .12) !important;
+      color: rgba(255, 255, 255, .93) !important;
+      padding: 8px 14px 8px 0 !important;
+    }
+
+    & tbody td {
+      padding: 8px 14px 8px 0 !important;
+      color: rgba(255, 255, 255, .88) !important;
+    }
+
+    & tbody tr + tr td {
+      border-top: 1px solid rgba(255, 255, 255, .10) !important;
+    }
+
+    & tbody tr:hover td {
+      background-color: rgba(255, 255, 255, .025) !important;
+    }
+
+    & pre:not([data-ag-cs-rich-pre="1"]),
+    & pre > div:is(.border, .bg-muted) {
+      background-color: #151515 !important;
+      border: 1px solid rgba(255, 255, 255, .075) !important;
+      border-radius: 12px !important;
+      box-shadow: none !important;
+    }
+
+    & pre > div > :is([data-ag-cs-code-sticky="1"], div.border-b) {
+      background-color: #1B1B1B !important;
+      border-bottom: 1px solid rgba(255, 255, 255, .075) !important;
+      border-radius: 11px 11px 0 0 !important;
+    }
+  }
+
+  & :is([data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"], .markdown-body) :not(pre) > code:not(.ag-cs-inline-diff-code) {
+    background-color: rgba(255, 255, 255, .075) !important;
+    border-radius: 4px !important;
+    padding: 1px 4.5px !important;
+    color: rgba(255, 255, 255, .92) !important;
+  }
+
+  & :is([data-testid="planner-response-text"], [data-testid="agent-response"]) {
+    color: rgba(255, 255, 255, .93);
+
+    & :is(p, li) {
+      line-height: 1.58;
+    }
+
+    & :is(h1, h2, h3, h4) {
+      color: rgba(255, 255, 255, .95);
+      font-weight: 600;
+    }
+  }
+
+  & :is(
+    [data-testid="cascade-system-message-toolbar"] button,
+    [data-testid="user-message-actions"] button,
+    [data-testid="revert-button"],
+    [data-testid="autoscroll-viewport"] [data-testid*="feedback"] button,
+    [data-testid="autoscroll-viewport"] button:is(
+      [data-testid*="feedback"],
+      [data-testid*="copy"],
+      [data-testid*="thumb"],
+      [aria-label*="Good" i],
+      [aria-label*="Bad" i],
+      [aria-label*="Thumb" i],
+      [aria-label*="Helpful" i]
+    ),
+    [data-testid="autoscroll-viewport"] button:is([aria-label*="Copy" i], [aria-label*="Копир" i]):not(pre button):not(.ag-md-tbl-copy):not([data-testid="artifact-card"] button):not([data-testid="bubble-artifact-card"] button):not([data-testid="changed-files-card"] button)
+  ) {
+    border-radius: 8px !important;
+    color: rgba(255, 255, 255, .44) !important;
+    transition: background-color 60ms ease, color 60ms ease !important;
+
+    &:hover {
+      background-color: rgba(255, 255, 255, .075) !important;
+      border-color: transparent !important;
+      color: rgba(255, 255, 255, .93) !important;
+    }
+  }
+}

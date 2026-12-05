@@ -792,3 +792,184 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     opacity: .88;
   }
 }
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+  & #ag-cs-settings-sec {
+    & .ag-cs-settings-fold-head {
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, .09);
+      background-color: #1F1F1F;
+      background-image: none;
+      box-shadow: none;
+
+      &:hover {
+        background-color: rgba(255, 255, 255, .035);
+        border-color: rgba(255, 255, 255, .15);
+      }
+    }
+
+    & .ag-cs-settings-ver {
+      background-color: rgba(255, 255, 255, .06);
+      background-image: none;
+      border: 1px solid rgba(255, 255, 255, .08);
+      color: rgba(255, 255, 255, .64);
+    }
+
+    & :is(.ag-cs-settings-card, .divide-y, .ag-cs-cfg-footer, .ag-cs-about-box, .ag-cs-thought-cfg-box) {
+      border-radius: 12px !important;
+      background-color: #1F1F1F !important;
+      background-image: none !important;
+      border: 1px solid rgba(255, 255, 255, .09) !important;
+      box-shadow: none !important;
+    }
+
+    & .divide-y {
+      & > div:hover {
+        background-color: rgba(255, 255, 255, .03) !important;
+      }
+
+      & > .py-2 + .py-2::before,
+      & > .px-4 + .px-4::before,
+      & > [data-ag-cs-row] + [data-ag-cs-row]::before {
+        background-color: rgba(255, 255, 255, .07) !important;
+        background-image: none !important;
+      }
+    }
+
+    & .ag-cs-subtabs {
+      background-color: rgba(255, 255, 255, .05) !important;
+      background-image: none !important;
+      border: 1px solid rgba(255, 255, 255, .08) !important;
+      border-radius: 8px !important;
+      box-shadow: none !important;
+    }
+
+    & .ag-cs-subtab-btn {
+      border-radius: 6px !important;
+      color: rgba(255, 255, 255, .64) !important;
+
+      &:hover {
+        background-color: rgba(255, 255, 255, .075) !important;
+        color: #EDEDED !important;
+      }
+
+      &[aria-selected="true"] {
+        background-color: rgba(255, 255, 255, .14) !important;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
+        color: #EDEDED !important;
+        font-weight: 500 !important;
+      }
+    }
+
+    & [role="group"]:not([data-ui-kind="switch"]) {
+      background-color: rgba(255, 255, 255, .05) !important;
+      background-image: none !important;
+      border: 1px solid rgba(255, 255, 255, .08) !important;
+      border-radius: 8px !important;
+      box-shadow: none !important;
+
+      & > button {
+        border-radius: 6px !important;
+        color: rgba(255, 255, 255, .64) !important;
+
+        &:hover:not([data-pressed]) {
+          background-color: rgba(255, 255, 255, .075) !important;
+          color: #EDEDED !important;
+        }
+      }
+
+      & > button[data-pressed] {
+        background-color: rgba(255, 255, 255, .14) !important;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
+        color: #EDEDED !important;
+        font-weight: 500 !important;
+      }
+    }
+
+    & [role="group"][data-ui-kind="switch"] {
+      background-color: rgba(255, 255, 255, .10);
+      background-image: none;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
+
+      &:focus-within {
+        outline: 2px solid rgba(255, 255, 255, .28);
+        box-shadow: none;
+      }
+
+      &[data-switch-on="1"] {
+        background-color: var(--primary, #D97757);
+        box-shadow: none;
+      }
+
+      & .ag-cs-switch-thumb {
+        background-color: rgba(255, 255, 255, .74);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+      }
+
+      &[data-switch-on="1"] .ag-cs-switch-thumb {
+        background-color: #FFFFFF;
+      }
+    }
+
+    & :is(.ag-cs-preset-btn, .ag-cs-cfg-btn, .ag-cs-thought-btn, .ag-cs-repo-sync-btn, button[data-ag-cs-repo-sync]) {
+      background-color: rgba(255, 255, 255, .05);
+      background-image: none;
+      border: 1px solid rgba(255, 255, 255, .09);
+      box-shadow: none;
+      color: rgba(255, 255, 255, .74);
+
+      &:hover:not(:disabled) {
+        background-color: rgba(255, 255, 255, .09);
+        border-color: rgba(255, 255, 255, .16);
+        color: #EDEDED;
+      }
+    }
+
+    & .ag-cs-preset-btn[data-active="1"],
+    & .ag-cs-thought-btn[data-primary="1"] {
+      background-color: rgba(255, 255, 255, .14);
+      border-color: rgba(255, 255, 255, .18);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+      color: #EDEDED;
+    }
+
+    & .ag-cs-tone-dot {
+      box-shadow: none !important;
+    }
+
+    & :is(.ag-cs-repo-chip, [data-ag-cs-repo-status], .ag-cs-about-box a[href]) {
+      background-color: rgba(255, 255, 255, .05);
+      border: 1px solid rgba(255, 255, 255, .09);
+      box-shadow: none;
+    }
+
+    & .ag-cs-about-box a[href]:hover {
+      background-color: rgba(255, 255, 255, .09);
+      border-color: rgba(255, 255, 255, .16);
+      color: #EDEDED !important;
+    }
+
+    & :is(.ag-cs-license-pre, .ag-cs-about-box pre) {
+      background-color: #151515;
+      border: 1px solid rgba(255, 255, 255, .08);
+    }
+  }
+
+  &:not([data-ag-cs-motion="off"]) #ag-cs-settings-sec {
+    & .ag-cs-settings-fold-head,
+    & .ag-cs-subtab-btn,
+    & [role="group"]:not([data-ui-kind="switch"]) > button,
+    & :is(.ag-cs-preset-btn, .ag-cs-cfg-btn, .ag-cs-thought-btn, .ag-cs-repo-sync-btn, button[data-ag-cs-repo-sync]),
+    & .ag-cs-about-box a[href] {
+      transition: background-color 60ms ease, border-color 60ms ease, color 60ms ease !important;
+    }
+
+    & [role="group"][data-ui-kind="switch"] {
+      transition: background-color 60ms ease, box-shadow 60ms ease !important;
+
+      & .ag-cs-switch-thumb {
+        transition: transform 140ms cubic-bezier(.32, .72, 0, 1), background-color 60ms ease !important;
+      }
+    }
+  }
+}

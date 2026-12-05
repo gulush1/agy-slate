@@ -172,6 +172,27 @@ html[data-ag-cs-style] {
     color: var(--foreground) !important;
     opacity: .9 !important;
   }
+
+  &[data-ag-cs-palette="claude"] .agy-home [data-testid="home-greeting"] .home-greeting-title {
+    font-family: var(--ag-cs-serif-stack) !important;
+    font-weight: 400 !important;
+    letter-spacing: -.02em !important;
+    color: var(--foreground) !important;
+  }
+
+  &[data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) .agy-home [data-testid="home-greeting"] .home-greeting-title {
+    color: rgba(255, 255, 255, .93) !important;
+  }
+
+  &[data-ag-cs-palette="claude"][data-ag-cs-home="classic"] .agy-home [data-testid="home-greeting"] .home-greeting-title {
+    font-size: 32px !important;
+    line-height: 38.4px !important;
+  }
+
+  &[data-ag-cs-palette="claude"][data-ag-cs-home="studio"] .agy-home [data-testid="home-greeting"] .home-greeting-title {
+    font-size: 24px !important;
+    line-height: 30px !important;
+  }
 }
 
 .ag-cs-home-panel-seat {

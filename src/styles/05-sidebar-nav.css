@@ -905,3 +905,119 @@ html[data-ag-cs-style] {
     display: none !important;
   }
 }
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+  & [data-testid="sidebar-split"] > div.flex {
+    background-color: #1F1F1F !important;
+    border-right: 1px solid rgba(255, 255, 255, .10) !important;
+    transition: width 180ms cubic-bezier(.32, .72, 0, 1), min-width 180ms cubic-bezier(.32, .72, 0, 1), max-width 180ms cubic-bezier(.32, .72, 0, 1), flex-basis 180ms cubic-bezier(.32, .72, 0, 1);
+  }
+
+  & [data-testid="conversation-list-sidebar"] div[style*="sticky"] {
+    background-color: #1F1F1F !important;
+  }
+
+  & :is([data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="settings-button"], [data-testid="sidebar-navigation-items"] > button, [data-testid="sidebar-navigation-items"] > a, .ag-cs-sb-more-btn) {
+    border-radius: 8px !important;
+    font-weight: 400 !important;
+    color: rgba(255, 255, 255, .86) !important;
+
+    & svg {
+      stroke-width: 1.35 !important;
+      opacity: .72;
+    }
+
+    &:hover {
+      background-color: rgba(255, 255, 255, .075) !important;
+      color: rgba(255, 255, 255, .95) !important;
+
+      & svg {
+        opacity: .95;
+      }
+    }
+  }
+
+  &:not([data-ag-cs-sidebar-collapsed="1"]) :is([data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="settings-button"], [data-testid="sidebar-navigation-items"] > button, [data-testid="sidebar-navigation-items"] > a, .ag-cs-sb-more-btn) {
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 8px !important;
+    font-size: 13.5px !important;
+  }
+
+  &:not([data-ag-cs-motion="off"]) :is([data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="settings-button"], [data-testid="sidebar-navigation-items"] > button, [data-testid="sidebar-navigation-items"] > a, .ag-cs-sb-more-btn) {
+    transition: background-color 60ms ease, color 60ms ease !important;
+  }
+
+  & :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
+    border-radius: 8px !important;
+    color: rgba(255, 255, 255, .84) !important;
+    --ag-row-solid: #1F1F1F;
+
+    &:hover:not([data-selected="true"]) {
+      --ag-row-solid: #2F2F2F;
+      --row-bg: #2F2F2F !important;
+      background-color: rgba(255, 255, 255, .075) !important;
+      color: rgba(255, 255, 255, .95) !important;
+    }
+
+    &[data-selected="true"] {
+      --ag-row-solid: #3F3F3F;
+      --row-bg: #3F3F3F !important;
+      background-color: rgba(255, 255, 255, .14) !important;
+      color: rgba(255, 255, 255, .95) !important;
+      border-radius: 8px !important;
+    }
+
+    & [data-testid="conversation-kebab"] {
+      border-radius: 6px !important;
+      background-color: rgba(255, 255, 255, .09) !important;
+      background-image: none !important;
+
+      &:hover {
+        background-color: rgba(255, 255, 255, .16) !important;
+      }
+    }
+  }
+
+  &:not([data-ag-cs-sidebar-compact="on"]) :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
+    min-height: 31px !important;
+    padding: 4px 6px 4px 8px !important;
+    font-size: 13.5px !important;
+  }
+
+  &[data-ag-cs-sidebar-compact="on"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
+    min-height: 24px !important;
+    padding-block: 1.5px !important;
+    font-size: 12.5px !important;
+    line-height: 16px !important;
+  }
+
+  & :is([data-testid="section-header"], [data-testid="pinned-section-header"], [data-testid="coordinator-section-header"]) {
+    color: rgba(255, 255, 255, .52) !important;
+    font-size: 12px !important;
+    font-weight: 480 !important;
+
+    & :is(h2, button) {
+      color: rgba(255, 255, 255, .52) !important;
+      font-size: 12px !important;
+      font-weight: 480 !important;
+    }
+
+    & button:hover {
+      color: rgba(255, 255, 255, .93) !important;
+    }
+  }
+
+  & button[data-testid="project-header"] {
+    border-radius: 8px !important;
+    color: rgba(255, 255, 255, .52) !important;
+    font-size: 12px !important;
+    font-weight: 480 !important;
+
+    &:hover {
+      background-color: rgba(255, 255, 255, .075) !important;
+      color: rgba(255, 255, 255, .93) !important;
+      border-radius: 8px !important;
+    }
+  }
+}

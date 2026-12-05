@@ -34,16 +34,18 @@
     offLabel: ['Off', 'Выкл'],
     optAutoCoexist: ['Auto', 'Авто'],
     setPaletteTitle: ['Color Palette', 'Цветовая палитра'],
-    setPaletteDesc: ['Follow host theme or switch to Obsidian / Alabaster Warm.', 'Следовать теме редактора или выбрать Obsidian / Alabaster Warm.'],
+    setPaletteDesc: ['Follow host theme or switch to Obsidian, Alabaster Warm, or Claude.', 'Следовать теме редактора или выбрать Obsidian, Alabaster Warm или Claude.'],
     optHost: ['Follow Host', 'Как в редакторе'],
     optObsidian: ['Obsidian', 'Obsidian'],
     optWarm: ['Alabaster Warm', 'Alabaster Warm'],
+    optClaude: ['Claude', 'Claude'],
     setLightPresetTitle: ['Daylight Light Preset', 'Светлый пресет'],
     setLightPresetDesc: ['Tune surface contrast and tint in light mode.', 'Контрастность и оттенок поверхностей в светлой теме.'],
     optLightCrystal: ['Daylight Crystal', 'Кристалл'],
     optLightAlabaster: ['Warm Alabaster', 'Тёплый алебастр'],
     lightPresetHintDark: ['Active in Light mode — switch host theme to Light to preview', 'Работает в светлой теме — переключите тему редактора на светлую'],
     lightPresetHintWarm: ['Alabaster Warm palette automatically applies warm linen surface', 'Палитра Alabaster Warm автоматически применяет тёплую поверхность'],
+    lightPresetHintClaude: ['Claude palette automatically applies warm linen surface in Light mode', 'Палитра Claude в светлой теме автоматически применяет тёплую поверхность'],
     lightPresetHintHost: ['Following host theme — select Obsidian in Light mode to customize', 'Следует теме редактора — выберите Obsidian в светлой теме для настройки'],
     setAccentToneTitle: ['Accent Tone', 'Акцентный цвет'],
     setAccentToneDesc: ['Adjust accent hue for controls, focus rings, and charts.', 'Оттенок активных элементов, рамок фокуса и графиков.'],
@@ -196,7 +198,7 @@
   }
 
   const RUNTIME_UI_KEYS = Object.freeze([
-    'studioPlaceholder', 'optObsidian', 'optWarm', 'optHost', 'optLightCrystal', 'optLightAlabaster',
+    'studioPlaceholder', 'optObsidian', 'optWarm', 'optClaude', 'optHost', 'optLightCrystal', 'optLightAlabaster',
     'optMotionOff', 'optMotionSubtle', 'optMotionStandard', 'optMotionUltra',
     'tabOverview', 'tabModels', 'kpiSessions', 'kpiCalls', 'kpiTokens', 'kpiDays',
     'kpiStreak', 'kpiLongestStreak', 'kpiPeakHour', 'kpiFavModel', 'dayShortUnit', 'cacheShort',

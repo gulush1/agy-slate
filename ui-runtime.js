@@ -143,7 +143,7 @@
 
   const normalizeConfigShape = (rawCfg) => {
     const out = { ...(rawCfg || {}) };
-    out.palette = pickOf(out.palette === 'claude' ? 'warm' : out.palette, 'host|obsidian|warm', 'host');
+    out.palette = pickOf(out.palette, 'host|obsidian|warm|claude', 'host');
     out.lightPreset = out.lightPreset === 'alabaster' ? 'alabaster' : 'crystal';
     out.motionLevel = pickOf(out.motionLevel, 'off|subtle|standard|ultra', 'standard');
     out.targetFps = pickOf(out.targetFps, '60|120|180|native', '180');
@@ -179,7 +179,6 @@
 
   const expandSettingAliases = (rawPatch) => {
     const patch = { ...(rawPatch || {}) };
-    if (patch.palette === 'claude') patch.palette = 'warm';
     for (const [a, b] of [['language', 'lang'], ['homeLayout', 'homeMode'], ['placeholderStyle', 'promptStyle']]) {
       if (a in patch) patch[b] = patch[a];
       else if (b in patch) patch[a] = patch[b];
@@ -273,7 +272,6 @@
     }
     if ('sidebarCompact|smoothCaret|contextMenu'.split('|').includes(key) && typeof base[key] === 'string') return [key, value ? 'on' : 'off'];
     if (ONOFF_STR_KEYS.includes(key) && typeof value === 'boolean') return [key, value ? 'on' : 'off'];
-    if (key === 'palette' && value === 'claude') return ['palette', 'warm'];
     return [key, value];
   };
 
@@ -352,7 +350,7 @@
     return true;
   };
 
-  const getEffectivePalette = () => pickOf(cfg.palette === 'claude' ? 'warm' : cfg.palette, 'obsidian|warm|host', 'host');
+  const getEffectivePalette = () => pickOf(cfg.palette, 'obsidian|warm|claude|host', 'host');
   const getLightPreset = () => (cfg.lightPreset === 'alabaster' ? 'alabaster' : 'crystal');
   const getMotionLevel = () => pickOf(cfg.motionLevel, 'off|subtle|standard|ultra', 'standard');
   const getTargetFps = () => pickOf(String(cfg.targetFps || ''), '60|120|180|native', '180');
@@ -1512,6 +1510,8 @@
         ? ui.optHost || 'Host'
         : pal === 'warm'
         ? ui.optWarm || 'Alabaster'
+        : pal === 'claude'
+        ? ui.optClaude || 'Claude'
         : ui.optObsidian || 'Obsidian';
     const lp =
       getLightPreset() === 'alabaster'
@@ -1522,13 +1522,7 @@
 
   const resolveSettingRowActiveValue = (key) => normalizeConfigShape(cfg)[key];
 
-  const isSettingButtonMatch = (key, btnValJson, curVal) => {
-    if (JSON.stringify(curVal) === btnValJson) return true;
-    if (key === 'palette' && (curVal === 'warm' || curVal === 'claude')) {
-      return btnValJson === '"warm"' || btnValJson === '"claude"';
-    }
-    return false;
-  };
+  const isSettingButtonMatch = (_key, btnValJson, curVal) => JSON.stringify(curVal) === btnValJson;
 
   let lastSettingsChannelReqAt = 0;
 

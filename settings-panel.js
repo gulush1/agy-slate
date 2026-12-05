@@ -28,7 +28,7 @@
   const S_F = O.freeze(mkSp([true, false], false));
 
   const PRISM_SETTINGS_SCHEMA = O.freeze({
-    palette: mkSp(['host', 'obsidian', 'warm'], 'host', { claude: 'warm' }),
+    palette: mkSp(['host', 'obsidian', 'warm', 'claude'], 'host'),
     lightPreset: mkSp(['crystal', 'alabaster']),
     accentTone: mkSp(['follow', 'cobalt', 'iris', 'amber', 'mono']),
     cornerStyle: mkSp(['sharp', 'balanced', 'soft'], 'balanced'),
@@ -225,7 +225,7 @@
     const R = (key, tk, dk, opts) => ({ key, title: U(tk, key), desc: U(dk), opts });
     const defs = {};
     for (const r of [
-      RS('palette', [['host', U('optHost', 'Follow Host')], ['obsidian', U('optObsidian', 'Obsidian')], ['warm', U('optWarm', 'Alabaster Warm')]]),
+      RS('palette', [['host', U('optHost', 'Follow Host')], ['obsidian', U('optObsidian', 'Obsidian')], ['warm', U('optWarm', 'Alabaster Warm')], ['claude', U('optClaude', 'Claude')]]),
       RS('lightPreset', [['crystal', U('optLightCrystal', 'Daylight Crystal')], ['alabaster', U('optLightAlabaster', 'Warm Alabaster')]]),
       RS('accentTone', [['follow', U('optToneFollow', 'Follow Model')], ['cobalt', U('optToneCobalt', 'Cobalt')], ['iris', U('optToneIris', 'Iris')], ['amber', U('optToneAmber', 'Amber')], ['mono', U('optToneMono', 'Monochrome')]]),
       RS('cornerStyle', [['sharp', U('optCornerSharp', 'Sharp')], ['balanced', U('optCornerBalanced', 'Balanced')], ['soft', U('optCornerSoft', 'Soft')]]),
@@ -304,7 +304,7 @@
     const resolveSummary = (l, u) => {
       if (isFn(formatSettingsSummary)) return formatSettingsSummary(l, u);
       const pal = effVal('palette', l), lp = effVal('lightPreset', l);
-      return `${pal === 'host' ? u.optHost || 'Follow Host' : pal === 'warm' ? u.optWarm || 'Alabaster Warm' : u.optObsidian || 'Obsidian'} · ${lp === 'alabaster' ? u.optLightAlabaster || 'Warm Alabaster' : u.optLightCrystal || 'Daylight Crystal'}`;
+      return `${pal === 'host' ? u.optHost || 'Follow Host' : pal === 'warm' ? u.optWarm || 'Alabaster Warm' : pal === 'claude' ? u.optClaude || 'Claude' : u.optObsidian || 'Obsidian'} · ${lp === 'alabaster' ? u.optLightAlabaster || 'Warm Alabaster' : u.optLightCrystal || 'Daylight Crystal'}`;
     };
 
     const SCHEMA_KEYS = O.keys(PRISM_SETTINGS_SCHEMA);
@@ -347,6 +347,7 @@
         const curPal = effVal('palette', l);
         const lpText = !isLightTheme && u.lightPresetHintDark ? u.lightPresetHintDark
           : isLightTheme && curPal === 'warm' && u.lightPresetHintWarm ? u.lightPresetHintWarm
+          : isLightTheme && curPal === 'claude' && (u.lightPresetHintClaude || u.lightPresetHintWarm) ? (u.lightPresetHintClaude || u.lightPresetHintWarm)
           : isLightTheme && curPal === 'host' && u.lightPresetHintHost ? u.lightPresetHintHost
           : u.setLightPresetDesc || '';
         if (lpDescEl.textContent !== lpText) lpDescEl.textContent = lpText;

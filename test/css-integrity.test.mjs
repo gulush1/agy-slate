@@ -99,9 +99,9 @@ test('lintCssSource rejects BOM, CRLF, unbalanced delimiters, and CSSOM var()+lo
 test('style.css preserves key visual invariants and excludes removed regressions', () => {
   const diskCss = fs.readFileSync(STYLE_CSS_PATH, 'utf8');
 
-  // Light theme & 4 palette modes (host, obsidian, warm, alabaster light preset)
+  // Light theme & 5 palette/preset modes (host, obsidian, warm, claude, alabaster light preset)
   assert.match(diskCss, /\[data-ag-cs-theme="light"\]/);
-  for (const palette of ['host', 'obsidian', 'warm']) {
+  for (const palette of ['host', 'obsidian', 'warm', 'claude']) {
     assert.ok(
       diskCss.includes(`[data-ag-cs-palette="${palette}"]`),
       `Missing palette selector for ${palette}`
@@ -172,5 +172,9 @@ test('style.css preserves key visual invariants and excludes removed regressions
   assert.ok(
     diskCss.includes('--ag-cs-serif-stack:') && diskCss.includes('[data-ag-cs-chat-font="serif"]'),
     'Must define --ag-cs-serif-stack and [data-ag-cs-chat-font="serif"] response typography'
+  );
+  assert.ok(
+    diskCss.includes('.shimmer-text-track'),
+    'Must pause .shimmer-text-track alongside .shimmer-text-mask/.shimmer-text-content to prevent 2.38 sliding shimmer desync'
   );
 });

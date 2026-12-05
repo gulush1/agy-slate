@@ -68,6 +68,7 @@ html[data-ag-cs-style][data-ag-cs-win-blur="1"] {
     [data-testid="status-loading-spinner"] [data-agent-state-dot]:first-child,
     [data-agent-state-dot],
     .shimmer-text-mask,
+    .shimmer-text-track,
     .shimmer-text-content,
     .skeleton-shimmer,
     .ag-cs-smooth-caret,
@@ -92,6 +93,7 @@ html[data-ag-cs-style][data-ag-cs-sidebar="on"][data-ag-cs-win-blur="1"] {
     [data-testid="status-loading-spinner"] [data-agent-state-dot]:first-child,
     [data-agent-state-dot],
     .shimmer-text-mask,
+    .shimmer-text-track,
     .shimmer-text-content,
     .skeleton-shimmer,
     .ag-cs-smooth-caret,
@@ -230,6 +232,18 @@ html[data-ag-cs-style] {
     transition: none !important;
     animation: none !important;
   }
+}
+
+html[data-ag-cs-style]:not(#_) :is(
+  [data-testid="browser-subagent-thinking"],
+  [data-testid="browser-subagent-thinking"] > :not(.shimmer-text-mask):not(.shimmer-text-track):not(.shimmer-text-content)
+) {
+  transition: none !important;
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-motion="off"]) {
+  --ag-ease-out: cubic-bezier(.165, .84, .44, 1);
+  --ag-ease-standard: cubic-bezier(.32, .72, 0, 1);
 }
 
 html[data-ag-cs-style]:not(#_) .no-transitions {

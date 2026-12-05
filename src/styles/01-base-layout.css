@@ -190,3 +190,23 @@ html[data-ag-cs-style] {
     border-radius: var(--ag-cs-r-sm) !important;
   }
 }
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+  --_s8: rgba(255, 255, 255, .20);
+  --_s9: rgba(255, 255, 255, .34);
+
+  & > body:not(.theme-light):not(.light-theme):not(.light) {
+    --_s8: rgba(255, 255, 255, .20);
+    --_s9: rgba(255, 255, 255, .34);
+  }
+
+  & :is([data-testid="sidebar-split"], [data-testid="aux-pane-split"][data-ag-cs-aux-dual="1"]) > div.flex-shrink-0:not([data-sash-handle]) {
+    background-color: rgba(255, 255, 255, .10) !important;
+    opacity: 1 !important;
+  }
+
+  & ::selection {
+    background-color: rgba(37, 125, 224, .30);
+    color: inherit;
+  }
+}

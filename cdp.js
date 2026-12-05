@@ -275,9 +275,7 @@ function reconcileConfigAliases(raw) {
     }
   }
   if (has('palette')) {
-    if (out.palette === 'claude') {
-      out.palette = 'warm';
-    } else if (out.palette === 'alabaster') {
+    if (out.palette === 'alabaster') {
       out.palette = 'host';
       if (!has('lightPreset')) out.lightPreset = 'alabaster';
     }
@@ -6546,7 +6544,7 @@ function resolveCurrentBundleCodeHash() {
 
 // Channel 1 runtime UI keys fallback (primary list is sourced directly from i18n-locales.js RUNTIME_UI_KEYS)
 const CH1_RUNTIME_UI_KEYS = Object.freeze([
-  'studioPlaceholder', 'optObsidian', 'optWarm', 'optHost', 'optLightCrystal', 'optLightAlabaster',
+  'studioPlaceholder', 'optObsidian', 'optWarm', 'optClaude', 'optHost', 'optLightCrystal', 'optLightAlabaster',
   'optMotionOff', 'optMotionSubtle', 'optMotionStandard', 'optMotionUltra',
   'tabOverview', 'tabModels', 'kpiSessions', 'kpiCalls', 'kpiTokens', 'kpiDays',
   'kpiStreak', 'kpiLongestStreak', 'kpiPeakHour', 'kpiFavModel', 'dayShortUnit', 'cacheShort',

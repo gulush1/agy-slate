@@ -147,6 +147,9 @@ test('100% parity between settings-panel.js PRISM_SETTINGS_SCHEMA and cdp.valida
       }
     }
   }
+  assert.equal(settingsPanel.PRISM_SETTINGS_SCHEMA.palette.allowed.includes('claude'), true);
+  assert.equal(settingsPanel.PRISM_SETTINGS_SCHEMA.palette.aliases, undefined);
+  assert.equal(cdp.validateConfigEntry('palette', 'claude'), true);
 
   // Legacy / unknown keys must be safely rejected by validateConfigEntry and tolerated by reconcile/config-refresh
   assert.equal(cdp.validateConfigEntry('unknownLegacyKey', 'anything'), false);
