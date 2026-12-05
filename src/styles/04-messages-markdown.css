@@ -119,7 +119,7 @@ html[data-ag-cs-style] {
   }
 
   & svg[viewBox="0 0 24 24"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
-    stroke-width: 2.35;
+    stroke-width: 2.2;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
@@ -1282,12 +1282,16 @@ html[data-ag-cs-style] {
 
 html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
   & svg[viewBox="0 0 24 24"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
-    stroke-width: 1.45 !important;
+    stroke-width: 2.2 !important;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   & svg[viewBox="0 0 20 20"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic),
   & svg[viewBox="0 0 16 16"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
-    stroke-width: 1.3 !important;
+    stroke-width: 1.9 !important;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   & svg[viewBox="0 -960 960 960"]:not(.ag-solar-ic):not([aria-expanded] svg) {

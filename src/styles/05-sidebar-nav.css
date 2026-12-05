@@ -958,11 +958,18 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       color: rgba(255, 255, 255, .90) !important;
 
       & svg {
-        opacity: .78;
+        opacity: .86;
+      }
+
+      & svg.ag-solar-ic {
+        width: 17px !important;
+        height: 17px !important;
       }
 
       & svg[fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
-        stroke-width: 1.35 !important;
+        stroke-width: 2.2 !important;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
 
       &:hover {
@@ -1098,20 +1105,25 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
 
     & [data-testid="conversation-list-sidebar"] [data-index]:not([data-index="0"]) [data-testid="section-header"] {
       border-top: 0 !important;
-      padding-top: 10px !important;
+      padding-top: 14px !important;
     }
 
     & :is([data-testid="section-header"], [data-testid="pinned-section-header"], [data-testid="coordinator-section-header"]) {
-      color: rgba(255, 255, 255, .52) !important;
+      color: rgba(255, 255, 255, .48) !important;
       font-size: 12px !important;
-      font-weight: 480 !important;
-      min-height: 24px !important;
-      padding-inline: 10px 6px !important;
+      font-weight: 500 !important;
+      min-height: 26px !important;
+      padding-inline: 0 !important;
+
+      & > div {
+        padding: 3px 6px 5px 10px !important;
+      }
 
       & :is(h2, button) {
-        color: rgba(255, 255, 255, .52) !important;
+        color: rgba(255, 255, 255, .48) !important;
         font-size: 12px !important;
-        font-weight: 480 !important;
+        font-weight: 500 !important;
+        letter-spacing: .01em !important;
       }
 
       & button:hover {
@@ -1130,7 +1142,12 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       font-weight: 360 !important;
 
       & svg {
-        opacity: .72;
+        opacity: .80;
+      }
+
+      & :is([data-testid="project-header-icon"], [data-testid="project-header-icon"] svg) {
+        width: 17px !important;
+        height: 17px !important;
       }
 
       &:hover {

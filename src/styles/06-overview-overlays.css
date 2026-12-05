@@ -562,7 +562,12 @@ html[data-ag-cs-style] {
     font-variant-numeric: tabular-nums !important;
 
     & > svg:first-child {
-      opacity: .68;
+      opacity: .78;
+    }
+
+    & > svg.ag-solar-ic:first-child {
+      width: 17px !important;
+      height: 17px !important;
     }
 
     &:hover {

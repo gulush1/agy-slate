@@ -3,7 +3,7 @@ to{opacity:1;transform:translateY(0) scale(1)}
 }
 .ag-prism-lightbox{position:fixed;inset:0;z-index:2147483000;contain:strict;display:flex;flex-direction:column;align-items:center;justify-content:center;background-color:rgba(10,11,15,.86);user-select:none;opacity:0;transition:opacity 140ms cubic-bezier(.2,0,0,1);font-family:var(--font-sans);outline:none;&.is-open{opacity:1}
 & [hidden]{display:none!important}
-& svg[viewBox="0 0 24 24"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic){stroke-width:1.85}
+& svg[viewBox="0 0 24 24"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic){stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 }
 .ag-prism-md-findbar[hidden],.ag-prism-md-typo-pop[hidden],.ag-prism-md-source[hidden],.ag-prism-md-toc[hidden]{display:none!important}
 #ag-prism-img-lightbox{z-index:2147483001}
