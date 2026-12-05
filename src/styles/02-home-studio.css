@@ -61,8 +61,8 @@ html[data-ag-cs-style] {
     }
   }
 
-  & [data-testid="conversation-view"] div.pointer-events-none[class*="bottom-0"],
-  & [data-testid="conversation-view"] > div.pointer-events-none {
+  & [data-testid="conversation-view"] div.pointer-events-none[class*="bottom-0"]:not(:has([data-testid="conversation-navigator"])),
+  & [data-testid="conversation-view"] > div.pointer-events-none:empty {
     background: transparent !important;
     opacity: 0 !important;
   }

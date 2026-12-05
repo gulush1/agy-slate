@@ -177,4 +177,9 @@ test('style.css preserves key visual invariants and excludes removed regressions
     diskCss.includes('.shimmer-text-track'),
     'Must pause .shimmer-text-track alongside .shimmer-text-mask/.shimmer-text-content to prevent 2.38 sliding shimmer desync'
   );
+  assert.equal(
+    diskCss.includes('[data-testid="conversation-view"]>div.pointer-events-none{'),
+    false,
+    'Must not hide non-empty conversation-view pointer-events-none wrappers (hides 2.38 conversation-navigator rail)'
+  );
 });
