@@ -351,9 +351,22 @@ html[data-ag-cs-style] {
     & [data-testid="conversation-list-sidebar"] {
       mask-image: none !important;
       -webkit-mask-image: none !important;
+      scrollbar-width: none !important;
       will-change: scroll-position;
       contain: strict;
       isolation: isolate;
+
+      &::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+    }
+
+    & [data-testid="overlay-scrollbar"][data-ag-sb-scrollbar="1"] {
+      display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
     }
 
     & [data-testid="conversation-list-sidebar"] [data-index] {
@@ -940,19 +953,6 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
   }
 
   &[data-ag-cs-sidebar="on"] {
-    & [data-testid="conversation-list-sidebar"]::-webkit-scrollbar {
-      width: 5px !important;
-    }
-
-    & [data-testid="conversation-list-sidebar"]::-webkit-scrollbar-track {
-      background: transparent !important;
-    }
-
-    & [data-testid="conversation-list-sidebar"]::-webkit-scrollbar-thumb {
-      background-color: rgba(255, 255, 255, .18) !important;
-      border-radius: 999px !important;
-    }
-
     & [data-testid="sidebar-navigation-items"] {
       gap: 2px !important;
       padding-bottom: 10px !important;

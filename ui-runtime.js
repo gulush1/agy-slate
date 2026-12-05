@@ -1774,7 +1774,7 @@
     dgCachedBuckets.clear();
     dgCachedIndent.clear();
     dgCachedProjEnd.clear();
-    qa(D, '[data-ag-date-grp],[data-ag-date-first],[data-ag-date-sep],[data-ag-dg-slot],[data-ag-proj-chat],[data-ag-proj-end],[data-ag-sb-sticky]').forEach((e) => {
+    qa(D, '[data-ag-date-grp],[data-ag-date-first],[data-ag-date-sep],[data-ag-dg-slot],[data-ag-proj-chat],[data-ag-proj-end],[data-ag-sb-sticky],[data-ag-sb-scrollbar]').forEach((e) => {
       ra(e, 'data-ag-date-grp');
       ra(e, 'data-ag-date-first');
       ra(e, 'data-ag-date-sep');
@@ -1783,6 +1783,7 @@
       ra(e, 'data-ag-proj-chat');
       ra(e, 'data-ag-proj-end');
       ra(e, 'data-ag-sb-sticky');
+      ra(e, 'data-ag-sb-scrollbar');
       rp(e, '--ag-dg-off');
       if (e?.style?.translate) e.style.translate = '';
     });
@@ -1884,11 +1885,45 @@
       } catch {}
     }
   };
+  const syncSidebarOverlayScrollbar = (sb) => {
+    if (destroyed || cfg.sidebarRestyle === false) return;
+    const sbEl = sb || qs(D, '[data-testid="conversation-list-sidebar"]');
+    const bars = qa(D.body, ':scope > [data-testid="overlay-scrollbar"][data-orientation="vertical"]');
+    if (!bars.length) return;
+    const sbR = sbEl ? rc(sbEl) : null;
+    const sbValid = !!(sbR && sbR.width >= 20 && sbR.height >= 40);
+    runGuardedMut(() => {
+      for (let i = 0; i < bars.length; i++) {
+        const bar = bars[i];
+        let match = false;
+        if (sbValid && clHas(bar, 'fixed')) {
+          const rawLeft = bar.style?.left;
+          const rawTop = bar.style?.top;
+          let leftVal = rawLeft ? parseFloat(rawLeft) : NaN;
+          let topVal = rawTop ? parseFloat(rawTop) : NaN;
+          if (!Number.isFinite(leftVal)) {
+            if (ga(bar, 'data-ag-sb-scrollbar') === '1') continue;
+            const br = rc(bar);
+            if (br && br.width > 0 && br.height > 0) {
+              leftVal = br.left;
+              topVal = br.top;
+            }
+          }
+          if (Number.isFinite(leftVal) && leftVal >= sbR.right - 36 && leftVal <= sbR.right + 8) {
+            match = !Number.isFinite(topVal) || (topVal >= sbR.top - 24 && topVal <= sbR.bottom);
+          }
+        }
+        if (match) setAttrIfChanged(bar, 'data-ag-sb-scrollbar', '1');
+        else ra(bar, 'data-ag-sb-scrollbar');
+      }
+    });
+  };
   const syncSidebarDateGroups = (force = false) => {
     if (destroyed || cfg.sidebarRestyle === false) return;
     const sb = qs(D, '[data-testid="conversation-list-sidebar"]');
-    if (!sb) { detachDgWrapMo(); dgWrapEl = null; return; }
+    if (!sb) { detachDgWrapMo(); dgWrapEl = null; syncSidebarOverlayScrollbar(null); return; }
     boostSidebarVirtualizer(sb);
+    syncSidebarOverlayScrollbar(sb);
     const firstRow = qs(sb, '[data-testid="conversation-row-sidebar"]');
     if (!firstRow) {
       const stale = qa(D, '[data-ag-date-grp],[data-ag-date-first]');
@@ -2450,8 +2485,24 @@
         for (let i = list.length - 1; i >= 0; i--) {
           const r = list[i];
           const origCss = r.cssText;
-          if (r.cssRules && r.cssRules.length) walk(r);
           const sel = r.selectorText || '';
+          if (sel.includes('peer-open') && origCss.includes('~ *') && r.cssRules && r.cssRules.length === 1) {
+            const inner = r.cssRules[0];
+            const innerSel = inner?.selectorText || '';
+            const innerCss = inner?.style?.cssText || '';
+            const peerMatch = innerSel.match(/^&?:is\((.+?)\s*~\s*\*\)$/);
+            if (peerMatch && innerCss) {
+              const peerPrefix = peerMatch[1].replace(/:where\(([^()]+)\)/g, '$1').trim();
+              const nextCss = `${peerPrefix} ~ ${sel} { ${innerCss} }`;
+              try {
+                parent.deleteRule(i);
+                parent.insertRule(nextCss, i);
+                twHasPatches.push({ parent, i, origCss, replaced: true });
+                continue;
+              } catch {}
+            }
+          }
+          if (r.cssRules && r.cssRules.length) walk(r);
           if (sel.includes('hr + *') || sel.includes('hr+*')) {
             const nextCss = origCss.replace(/\.md-divider-spacing\s+hr\s*\+\s*\*/g, '.md-divider-spacing hr + p');
             if (nextCss !== origCss) {
@@ -3615,6 +3666,13 @@
             for (let j = 0; j < list.length; j++) {
               const node = list[j];
               if (!isElementLike(node) || isOwnPluginNode(node) || isHoverCardNode(node)) continue;
+              if (isAdd && tgt === D.body && tidOf(node) === 'overlay-scrollbar') {
+                syncSidebarOverlayScrollbar();
+                if (!node.style?.left && typeof W.requestAnimationFrame === 'function') {
+                  W.requestAnimationFrame(() => syncSidebarOverlayScrollbar());
+                }
+                continue;
+              }
               if (isAdd && tidOf(node) === 'conversation-row-sidebar' && ga(node, 'data-selected') === 'true') {
                 streamChoreoCtl.stampSidebarRowRunningImmediate?.(node);
               }
