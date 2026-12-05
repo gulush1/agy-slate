@@ -3401,8 +3401,11 @@
     try {
       if (destroyed || !ev) return;
       wakeWinBlur();
+      const k = ev.key;
+      const isCtrlDigit = (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !ev.repeat && k && k.length === 1 && k >= '1' && k <= '9';
+      if (k !== 'Enter' && k !== '[' && !isCtrlDigit) return;
       if (qs(D, '#ag-prism-img-lightbox, #ag-prism-md-modal')) return;
-      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !ev.repeat && /^[1-9]$/.test(ev.key) && !cl(ev.target, '[role="dialog"], .monaco-editor, .xterm')) {
+      if (isCtrlDigit && !cl(ev.target, '[role="dialog"], .monaco-editor, .xterm')) {
         const sb = qs(D, '[data-testid="conversation-list-sidebar"]');
         if (sb) {
           const idx = Number(ev.key) - 1;
@@ -3493,12 +3496,16 @@
 
   const MODIFIER_ONLY_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock']);
 
+  const CARET_NAV_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Backspace', 'Delete', 'Enter']);
+  const LAYOUT_TRANS_PROPS = new Set(['height', 'max-height', 'min-height', 'width', 'padding', 'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'margin', 'margin-top', 'margin-bottom', 'flex-basis', 'grid-template-rows']);
+
   const onDocCaretEvent = (ev) => {
     try {
       const type = ev?.type || '';
       if (type === 'scroll' && ev?.target !== D && !ev?.target?.contains?.(D.activeElement)) return;
       if (type === 'focusin') trackActivePaneFromTarget(ev?.target, true);
-      if ((type === 'keydown' || type === 'keyup') && ev?.key && MODIFIER_ONLY_KEYS.has(ev.key)) return;
+      if (type === 'keyup' && (!ev?.key || !CARET_NAV_KEYS.has(ev.key))) return;
+      if (type === 'keydown' && ev?.key && MODIFIER_ONLY_KEYS.has(ev.key)) return;
       if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup') {
         const ae = D.activeElement;
         if (!ae || (ae.contentEditable !== 'true' && ga(ae, 'contenteditable') !== 'true' && ae.tagName !== 'TEXTAREA' && ae.tagName !== 'INPUT')) return;
@@ -3508,11 +3515,11 @@
           if (st && st !== ae && !ae.contains?.(st) && (st === D || st === de() || st === D.body || tidOf(st) === 'autoscroll-viewport' || !st.contains?.(ae))) return;
         }
       }
-      const isTyping = type === 'input' || type === 'keyup' || type === 'compositionupdate' || type === 'compositionend';
-      const immediate = type === 'focusin' || type === 'mouseup' || type === 'transitionend';
+      const isTyping = type === 'input' || type === 'compositionupdate' || type === 'compositionend';
+      const immediate = type === 'focusin' || type === 'mouseup';
       smoothCaretCtl.queue(isTyping, immediate, type === 'focusin', type === 'scroll');
       if (type === 'input' && cl(ev?.target, S_IB)) {
-        try { msRig?.onUserType?.((cl(ev.target, '[contenteditable="true"]') || ev.target)?.[K_TC] || ''); } catch {}
+        try { msRig?.onUserType?.(typeof ev?.data === 'string' ? ev.data : ''); } catch {}
       }
     } catch {}
   };
@@ -3520,9 +3527,12 @@
   const onDocTransitionEnd = (ev) => {
     try {
       if (cfg.smoothCaret === false) return;
+      const t = ev?.target;
+      if (!t || clHas(t, 'ag-cs-smooth-caret')) return;
+      if (ev?.propertyName && !LAYOUT_TRANS_PROPS.has(ev.propertyName)) return;
       const ae = D.activeElement;
       if (!ae || (ae.contentEditable !== 'true' && ga(ae, 'contenteditable') !== 'true' && ae.tagName !== 'TEXTAREA' && ae.tagName !== 'INPUT')) return;
-      if (cl(ev?.target, S_IB)) smoothCaretCtl.queue(false, true, false);
+      if (cl(t, S_IB)) smoothCaretCtl.queue(false, false, false);
     } catch {}
   };
 

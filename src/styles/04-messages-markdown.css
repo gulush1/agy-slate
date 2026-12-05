@@ -110,7 +110,7 @@ html[data-ag-cs-style] {
     }
   }
 
-  & svg[viewBox="0 -960 960 960"]:not(.ag-solar-ic):not([aria-expanded] svg) {
+  & svg[viewBox="0 -960 960 960"]:not(.ag-solar-ic) {
     stroke: currentColor;
     stroke-width: 46;
     stroke-linejoin: round;
@@ -137,6 +137,16 @@ html[data-ag-cs-style] {
     mask: none !important;
     -webkit-mask: none !important;
     transition-property: transform, opacity, color !important;
+  }
+
+  & :is(
+    [data-testid="worked-for-collapsible"],
+    [data-testid="thinking-collapsible-trigger"],
+    [data-testid="tool-group-collapsible"],
+    [data-testid="progress-updates-collapsible"],
+    [data-testid="subagent-group-collapsible"]
+  ) svg[viewBox="0 -960 960 960"]:not(.ag-solar-ic) {
+    stroke-width: 0 !important;
   }
 
   & :is(
@@ -981,6 +991,8 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
   box-shadow: none;
   pointer-events: none;
   z-index: 12;
+  contain: strict;
+  will-change: transform, opacity;
   opacity: 0;
   visibility: hidden;
   transition: transform 55ms cubic-bezier(.22, 1, .36, 1), opacity 70ms ease;
@@ -989,12 +1001,12 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
 .ag-cs-smooth-caret[data-ag-cs-caret-visible="1"] {
   opacity: 1;
   visibility: visible;
-  will-change: transform, opacity;
   animation: ag-cs-caret-blink 1.05s step-end infinite;
 }
 
 .ag-cs-smooth-caret[data-ag-cs-caret-visible="1"][data-ag-cs-caret-typing="1"] {
   animation: none;
+  transition: none;
   opacity: 1;
 }
 
@@ -1294,7 +1306,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     stroke-linejoin: round;
   }
 
-  & svg[viewBox="0 -960 960 960"]:not(.ag-solar-ic):not([aria-expanded] svg) {
+  & svg[viewBox="0 -960 960 960"]:not(.ag-solar-ic) {
     stroke-width: 0 !important;
   }
 

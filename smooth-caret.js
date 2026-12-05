@@ -323,8 +323,7 @@
         });
         const clientLeft = host.clientLeft || 0;
         const clientTop = host.clientTop || 0;
-        const cleanText = (ed.textContent || '').replace(/\u200b/g, '');
-        const isNowEmpty = cleanText.length === 0 && ed.querySelectorAll('p, div').length <= 1;
+        const isNowEmpty = textSig === 0 && childCnt <= 1 && (ed.textContent || '').replace(/\u200b/g, '').length === 0;
         list.push({
           ed,
           host,
@@ -389,6 +388,7 @@
               caret.style.transition = '';
             }
           } else {
+            if (isTypingEvent) setAttrIfChanged(caret, 'data-ag-cs-caret-typing', '1');
             if (!prev || prev.x !== x || prev.y !== y) {
               caret.style.transform = `translate3d(${x}px, ${y}px, 0)`;
             }

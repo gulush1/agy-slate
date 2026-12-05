@@ -1284,6 +1284,7 @@
       lastInteraction = { type, pair, at: now, tick: tickIdx };
     };
     let pauseTimer = 0;
+    let lastUserTypeAt = 0;
     let idleClipTimer = 0;
     let idleClipCursor = 0;
     let tickTimer = null;
@@ -3350,6 +3351,7 @@
         if (isVramSleepState()) reclaimStageVram();
         return;
       }
+      if (now - lastUserTypeAt < 320 && !stageBusy()) return;
       tickIdx += 1;
       updateBalance();
       ecoTick(now);
@@ -3875,35 +3877,42 @@
       },
       onUserType(text = '') {
         const now = nowMs();
-        markActivity();
-        const workers = workingActors();
-        if (!workers.length) return;
-        const trimmed = String(text || '').replace(/\s+$/, '');
-        if (/[?？]$/.test(trimmed)) {
-          for (const w of workers) startClip(w, 'tilt', 750, { rot: -9, sym: 'q' });
-        } else if (/[!！]$/.test(trimmed)) {
-          for (const w of workers) startClip(w, 'wow', 700, { sym: 'bang' });
-        } else {
-          for (const w of workers) {
-            w.nodY = PX;
-            w.nodUntil = now + 140;
-            w.eyeScan = 0;
-          }
+        lastUserTypeAt = now;
+        lastActivityAt = now;
+        const trimmed = String(text || '').trimEnd();
+        const lastCh = trimmed ? trimmed[trimmed.length - 1] : '';
+        if (lastCh === '?' || lastCh === '？' || lastCh === '!' || lastCh === '！') {
           clearTimeout(pauseTimer);
           pauseTimer = setTimeout(() => {
             if (disposed) return;
-            for (const w of workingActors()) w.eyeScan = tickIdx % 2 ? -1 : 1;
-            renderAllFrames();
-            later(500, () => {
-              for (const w of activeMainActors()) w.eyeScan = 0;
-            });
-          }, 450);
+            markActivity();
+            const workers = workingActors();
+            if (!workers.length) return;
+            if (lastCh === '?' || lastCh === '？') {
+              for (const w of workers) startClip(w, 'tilt', 750, { rot: -9, sym: 'q' });
+            } else {
+              for (const w of workers) startClip(w, 'wow', 700, { sym: 'bang' });
+            }
+            renderAllFrames(nowMs());
+          }, 140);
+          return;
         }
-        if (win && isFn(win.requestAnimationFrame)) {
-          if (!typeRenderRaf) typeRenderRaf = win.requestAnimationFrame(() => { typeRenderRaf = 0; if (!disposed) renderAllFrames(nowMs()); });
-        } else {
-          renderAllFrames(now);
-        }
+        clearTimeout(pauseTimer);
+        pauseTimer = setTimeout(() => {
+          if (disposed) return;
+          markActivity();
+          const workers = workingActors();
+          if (!workers.length) return;
+          for (const w of workers) {
+            w.nodY = PX;
+            w.nodUntil = nowMs() + 180;
+            w.eyeScan = tickIdx % 2 ? -1 : 1;
+          }
+          renderAllFrames(nowMs());
+          later(420, () => {
+            for (const w of activeMainActors()) w.eyeScan = 0;
+          });
+        }, 380);
       },
       setRimLight() {},
       getLayoutSnapshot() {

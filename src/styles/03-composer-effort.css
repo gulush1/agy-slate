@@ -10,6 +10,11 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     transition: none !important;
   }
 
+  & [data-testid="agent-input-box"] [contenteditable="true"],
+  & [data-testid="agent-input-box"] .surface-composer {
+    transition: none !important;
+  }
+
   & [data-testid="conversation-view"] .animate-fade-in,
   & .agy-home.animate-fade-in,
   & .agy-home > .animate-fade-in {
