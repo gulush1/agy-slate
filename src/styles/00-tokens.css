@@ -375,9 +375,9 @@ html[data-ag-cs-style] {
       --secondary: #2A2A2A !important;
       --muted: #222222 !important;
       --foreground: #EDEDED !important;
-      --secondary-foreground: rgba(255, 255, 255, .57) !important;
-      --muted-foreground: rgba(255, 255, 255, .46) !important;
-      --placeholder: rgba(255, 255, 255, .40) !important;
+      --secondary-foreground: #A0A0A0 !important;
+      --muted-foreground: #858585 !important;
+      --placeholder: #6E6E6E !important;
       --primary: #D97757 !important;
       --primary-foreground: #FFF !important;
       --link: #6AABF1 !important;
@@ -402,8 +402,8 @@ html[data-ag-cs-style] {
       --_rb: #D97757;
       --_rr: #D97757;
       --_ro: none;
-      --_nd: rgba(255, 255, 255, .28);
-      --_na: rgba(255, 255, 255, .86);
+      --_nd: #909090;
+      --_na: #EDEDED;
       --_ng: none;
       --_cw: #151515;
       --_cg: #303030;
