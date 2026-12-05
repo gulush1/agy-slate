@@ -2805,7 +2805,7 @@
 
     const ancConv = parentCtx ? parentCtx.inConv : !!(cl(el, '[data-testid="conversation-view"]'));
     const ancComp = parentCtx ? parentCtx.inComp : !!(cl(el, S_IB));
-    const ancSide = parentCtx ? parentCtx.inSide : !!(cl(el, 'aside'));
+    const ancSide = parentCtx ? parentCtx.inSide : !!(cl(el, 'aside, [data-testid="conversation-list-sidebar"], [data-testid="sidebar-split"]'));
     const ancDlg = parentCtx ? parentCtx.inDlg : !!(cl(el, '[role="dialog"]'));
     const ancMdl = parentCtx ? parentCtx.inMdl : !!(cl(el, MODEL_PANEL_SEL));
 
@@ -3602,7 +3602,7 @@
                       skip: false,
                       inConv: !!(cl(tgt, '[data-testid="conversation-view"]')),
                       inComp: !!(cl(tgt, S_IB)),
-                      inSide: !!(cl(tgt, 'aside')),
+                      inSide: !!(cl(tgt, 'aside, [data-testid="conversation-list-sidebar"], [data-testid="sidebar-split"]')),
                       inDlg: !!(cl(tgt, '[role="dialog"]')),
                       inMdl: !!(cl(tgt, MODEL_PANEL_SEL)),
                     };
