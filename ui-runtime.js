@@ -2337,9 +2337,21 @@
           sa(veil, 'data-ag-no-i18n', '');
           sa(veil, 'aria-hidden', 'true');
           const inner = mk('ag-prism-veil-inner', veil);
-          mk('ag-prism-veil-user', inner);
-          const lines = mk('ag-prism-veil-lines', inner);
-          for (const w of ['w85', 'w92', 'w64', 'w48']) mk('ag-prism-veil-line ag-prism-veil-' + w, lines);
+          const mkTurn = (uCls, extraCls, status, preLines, cardLines, postLines) => {
+            const turn = mk('ag-prism-veil-turn' + (extraCls ? ' ' + extraCls : ''), inner);
+            mk('ag-prism-veil-user ' + uCls, turn);
+            const lines = mk('ag-prism-veil-lines', turn);
+            if (status) mk('ag-prism-veil-status', lines);
+            for (const w of preLines) mk('ag-prism-veil-line ag-prism-veil-' + w, lines);
+            if (cardLines) {
+              const card = mk('ag-prism-veil-card', lines);
+              for (const w of cardLines) mk('ag-prism-veil-line ag-prism-veil-' + w, card);
+            }
+            for (const w of postLines) mk('ag-prism-veil-line ag-prism-veil-' + w, lines);
+          };
+          mkTurn('ag-prism-veil-u1', 'ag-prism-veil-turn-top', true, ['w96', 'w86', 'w64'], null, []);
+          mkTurn('ag-prism-veil-u2', '', false, ['w92', 'w76'], ['w76', 'w92', 'w52'], ['w86', 'w52']);
+          mkTurn('ag-prism-veil-u3', '', true, ['w96', 'w92', 'w86', 'w52'], null, []);
         }
         if (veil) {
           if (veil[K_PE] !== targetCv) targetCv.appendChild(veil);
