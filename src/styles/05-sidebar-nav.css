@@ -908,9 +908,18 @@ html[data-ag-cs-style] {
 
 html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
   & [data-testid="sidebar-split"] > div.flex {
+    --sidebar: #1F1F1F !important;
+    --color-sidebar: #1F1F1F !important;
     background-color: #1F1F1F !important;
     border-right: 1px solid rgba(255, 255, 255, .10) !important;
     transition: width 180ms cubic-bezier(.32, .72, 0, 1), min-width 180ms cubic-bezier(.32, .72, 0, 1), max-width 180ms cubic-bezier(.32, .72, 0, 1), flex-basis 180ms cubic-bezier(.32, .72, 0, 1);
+  }
+
+  & [data-testid="sidebar-split"] :is(div, aside).bg-sidebar,
+  & .agy-shell :is(div, aside).bg-sidebar {
+    --sidebar: #1F1F1F !important;
+    --color-sidebar: #1F1F1F !important;
+    background-color: #1F1F1F !important;
   }
 
   & [data-testid="conversation-list-sidebar"] div[style*="sticky"] {
@@ -952,18 +961,19 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     border-radius: 8px !important;
     color: rgba(255, 255, 255, .84) !important;
     --ag-row-solid: #1F1F1F;
+    --row-bg: #1F1F1F !important;
 
     &:hover:not([data-selected="true"]) {
       --ag-row-solid: #2F2F2F;
       --row-bg: #2F2F2F !important;
-      background-color: rgba(255, 255, 255, .075) !important;
+      background-color: #2F2F2F !important;
       color: rgba(255, 255, 255, .95) !important;
     }
 
     &[data-selected="true"] {
-      --ag-row-solid: #3F3F3F;
-      --row-bg: #3F3F3F !important;
-      background-color: rgba(255, 255, 255, .14) !important;
+      --ag-row-solid: #3D3D3D;
+      --row-bg: #3D3D3D !important;
+      background-color: #3D3D3D !important;
       color: rgba(255, 255, 255, .95) !important;
       border-radius: 8px !important;
     }
