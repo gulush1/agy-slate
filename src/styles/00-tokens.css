@@ -355,7 +355,7 @@ html[data-ag-cs-style] {
   &[data-ag-cs-palette="claude"] {
     &:not([data-ag-cs-theme="light"]),
     &[data-ag-cs-theme="dark"],
-    & > body:is(.theme-dark, .dark) {
+    &:not([data-ag-cs-theme="light"]) > body:not(.theme-light):not(.light-theme):not(.light) {
       color-scheme: dark !important;
       --background: #191919 !important;
       --content: #191919 !important;
@@ -425,8 +425,13 @@ html[data-ag-cs-style] {
       --_s8: rgba(255, 255, 255, .20);
       --_s9: rgba(255, 255, 255, .34);
       --_k0: #242424;
+      --_k1: #1A1A1A;
+      --_k2: #2E2E2E;
+      --_kh: #2C2C2C;
       --_kb: rgba(255, 255, 255, .08);
       --_kd: rgba(255, 255, 255, .08);
+      --_ks2: none;
+      --_kw: none;
       --_cx: 0 4px 20px rgba(0, 0, 0, .16), inset 0 0 0 1px rgba(255, 255, 255, .08);
       --cds-dur-fast: 60ms;
       --cds-dur-snap: 120ms;
@@ -609,6 +614,14 @@ html[data-ag-cs-style] {
 
   &:not([data-ag-cs-theme="light"]) > body {
     font-weight: 330;
+
+    & :is(b, strong) {
+      font-weight: 600;
+    }
+  }
+
+  &:not([data-ag-cs-theme="light"]) :is(.monaco-editor, .monaco-diff-editor, .ag-cs-inline-diff-body) {
+    font-weight: 400;
   }
 
   &:is([data-ag-cs-palette="obsidian"], [data-ag-cs-palette="warm"], [data-ag-cs-palette="claude"]) > body:not([data-has-browser-hole="true"]) {
@@ -1013,6 +1026,7 @@ html[data-ag-cs-style] {
     [data-testid="background-task-command"]
   ) {
     font-family: var(--ag-cs-mono-stack) !important;
+    font-weight: 400;
     tab-size: 2;
     font-variant-ligatures: var(--_fvl) !important;
     font-feature-settings: var(--_ffs) !important;

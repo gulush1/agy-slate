@@ -687,7 +687,7 @@ html[data-ag-cs-style] {
     border-radius: var(--ag-cs-r-sm);
   }
 
-  & :is([data-testid="entity-pill"], .inline-pill):not([data-ag-diff-chip-file="1"]) {
+  & :is([data-testid="entity-pill"], .inline-pill):not([data-ag-diff-chip-file="1"]):not([data-ag-diff-chip="1"] *) {
     text-decoration: none !important;
     color: var(--foreground) !important;
     background-color: rgba(255, 255, 255, .045) !important;
@@ -850,6 +850,10 @@ html[data-ag-cs-style] :is([data-testid="planner-response-text"], [data-testid="
 html[data-ag-cs-style]:not([data-ag-cs-theme="light"]) :is([data-testid="user-message-bubble"], .agy-user-bubble) {
   color: color-mix(in srgb, var(--foreground) 88%, #B8B5AD) !important;
   font-weight: 330 !important;
+
+  & :is(b, strong) {
+    font-weight: 600 !important;
+  }
 }
 
 html[data-ag-cs-style]:not([data-ag-cs-theme="light"]) [data-lexical-editor="true"] {
@@ -890,14 +894,14 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
 
-  & :is(p, li, blockquote, dd, dt, .markdown-alert) {
+  & :is(p, li, blockquote, dd, dt, .markdown-alert):not(table *):not([data-testid="step-plan"] *):not([data-testid="artifact-card"] *):not([data-testid="bubble-artifact-card"] *):not([data-testid="plugin-suggestion-card"] *):not([data-testid="artifact-editor-header"] *):not([data-testid="changed-files-card"] *):not(.monaco-editor *):not(.monaco-diff-editor *):not([data-ag-diff-chip="1"] *):not(.ag-cs-inline-diff-box *) {
     font-family: var(--ag-cs-serif-stack) !important;
     font-size: 14.5px !important;
     line-height: 1.65 !important;
     font-weight: 400;
   }
 
-  & :is(h1, h2, h3, h4, h5, h6) {
+  & :is(h1, h2, h3, h4, h5, h6):not(table *):not([data-testid="step-plan"] *):not([data-testid="artifact-card"] *):not([data-testid="bubble-artifact-card"] *):not([data-testid="plugin-suggestion-card"] *):not([data-testid="artifact-editor-header"] *):not([data-testid="changed-files-card"] *):not(.monaco-editor *):not(.monaco-diff-editor *) {
     font-family: var(--ag-cs-serif-stack) !important;
     letter-spacing: -.015em;
   }
@@ -913,6 +917,12 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
     [data-testid="bubble-artifact-card"],
     [data-testid="plugin-suggestion-card"],
     [data-testid="step-plan"],
+    [data-testid="artifact-editor-header"],
+    [data-testid="changed-files-card"],
+    [data-ag-diff-chip="1"],
+    .ag-cs-inline-diff-box,
+    .monaco-editor,
+    .monaco-diff-editor,
     .ag-cs-code-fold-btn,
     pre > div > .border-b,
     pre > div > [data-ag-cs-code-sticky="1"],
@@ -932,10 +942,15 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
     [data-testid="bubble-artifact-card"],
     [data-testid="plugin-suggestion-card"],
     [data-testid="step-plan"],
+    [data-testid="artifact-editor-header"],
+    [data-testid="changed-files-card"],
+    [data-ag-diff-chip="1"],
+    .ag-cs-inline-diff-box,
     .md-table-host,
+    table,
     pre > div > .border-b,
     pre > div > [data-ag-cs-code-sticky="1"]
-  ) :not(code):not(pre):not(kbd) {
+  ) :not(code):not(pre):not(kbd):not(.ag-cs-inline-diff-body):not(.ag-cs-inline-diff-body *):not([data-testid="diff-line-count"]):not([data-testid="diff-line-count"] *) {
     font-family: var(--font-sans) !important;
   }
 

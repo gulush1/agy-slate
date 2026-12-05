@@ -776,7 +776,7 @@
       const rawPalette = getAttr('data-ag-cs-palette', 'obsidian');
       return {
         theme: getAttr('data-ag-cs-theme', 'dark') === 'light' ? 'light' : 'dark',
-        palette: rawPalette === 'claude' ? 'warm' : rawPalette,
+        palette: rawPalette,
         lightPreset: getAttr('data-ag-cs-light-preset', 'crystal'),
         accent: getAttr('data-ag-cs-accent', 'follow'),
         corners: getAttr('data-ag-cs-corners', 'balanced'),

@@ -183,3 +183,161 @@ test('style.css preserves key visual invariants and excludes removed regressions
     'Must not hide non-empty conversation-view pointer-events-none wrappers (hides 2.38 conversation-navigator rail)'
   );
 });
+
+function extractCssBlock(css, marker) {
+  const m = marker instanceof RegExp ? css.match(marker) : null;
+  const idx = m ? m.index : css.indexOf(marker);
+  assert.ok(idx >= 0, `Missing CSS block: ${marker}`);
+  const openIdx = css.indexOf('{', idx);
+  assert.ok(openIdx >= 0, `Missing opening brace for: ${marker}`);
+  let depth = 0;
+  let quote = '';
+  for (let i = openIdx; i < css.length; i++) {
+    const ch = css[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      if (end < 0) break;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return css.slice(openIdx, i + 1);
+    }
+  }
+  assert.fail(`Unclosed CSS block: ${marker}`);
+}
+
+test('bridge, omni-viewer, light-theme, token weight, and claude toggle regressions stay fixed', () => {
+  // 1) pulse-vial-bridge.js ROOT_ATTRS alignment and claude palette support
+  const bridgeSrc = fs.readFileSync(path.join(ROOT_DIR, 'pulse-vial-bridge.js'), 'utf8');
+  const rootAttrsMatch = bridgeSrc.match(/const ROOT_ATTRS = \[([\s\S]*?)\]\.map/);
+  assert.ok(rootAttrsMatch, 'Missing ROOT_ATTRS in pulse-vial-bridge.js');
+  const rootAttrs = Array.from(rootAttrsMatch[1].matchAll(/'([^']+)'/g), (m) => m[1]);
+  const destructMatch = bridgeSrc.match(/const \[([^\]]+)\]\s*=\s*ROOT_ATTRS\s*;/);
+  assert.ok(destructMatch, 'Missing ROOT_ATTRS destructuring in pulse-vial-bridge.js');
+  const destructSlots = destructMatch[1].split(',').map((s) => s.trim());
+  assert.equal(destructSlots[rootAttrs.indexOf('lang')], 'R_LANG', 'R_LANG must align with lang in ROOT_ATTRS');
+  assert.equal(destructSlots[rootAttrs.indexOf('theme')], 'R_THEME', 'R_THEME must align with theme in ROOT_ATTRS');
+  assert.match(
+    bridgeSrc,
+    /const getPalette\s*=\s*\(\)\s*=>\s*gE\(R_PALETTE,\s*\[[^\]]*'claude'[^\]]*\]/,
+    'pulse-vial-bridge.js getPalette() must include claude'
+  );
+  assert.ok(
+    bridgeSrc.includes('[data-pv-pal="claude"]'),
+    'pulse-vial-bridge.js SHADOW_CSS must define [data-pv-pal="claude"]'
+  );
+
+  // 2) omni-viewer preserves claude without remapping to warm
+  const omniClientSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'omni-viewer', 'omni-client.js'), 'utf8');
+  const vsMatch = omniClientSrc.match(/function readVisualState\(\)\s*\{[\s\S]*?\breturn\s*\{[\s\S]*?\};/);
+  assert.ok(vsMatch, 'Missing readVisualState() in vendor/omni-viewer/omni-client.js');
+  assert.equal(
+    /rawPalette\s*===\s*'claude'\s*\?\s*'warm'/.test(vsMatch[0]),
+    false,
+    'omni-client.js readVisualState() must not remap claude to warm'
+  );
+  assert.match(vsMatch[0], /\bpalette:\s*rawPalette\b/, 'omni-client.js readVisualState() must return rawPalette');
+
+  const omniServerSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'omni-viewer', 'omni-server.mjs'), 'utf8');
+  assert.match(
+    omniServerSrc,
+    /const palette\s*=[^\n]*'claude'/,
+    'vendor/omni-viewer/omni-server.mjs must allow claude palette'
+  );
+
+  // 3) 10-light-theme.css scopes .rounded-full switches and diff-chip entity pills
+  const lightThemeCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '10-light-theme.css'), 'utf8');
+  assert.match(
+    lightThemeCss,
+    /&\s+\[data-testid="model-selector-panel"\]\s+:is\(\.agy-overlay-item,\s*\[role="menuitem"\]\)[^\n{]*\.rounded-full:not\(\[role="switch"\]\)/,
+    '10-light-theme.css must scope .rounded-full to [data-testid="model-selector-panel"] with :not([role="switch"])'
+  );
+  assert.match(
+    lightThemeCss,
+    /:is\(\[data-testid="entity-pill"\],\s*\.inline-pill\):not\(\[data-ag-diff-chip-file="1"\]\)/,
+    '10-light-theme.css must exclude [data-ag-diff-chip-file="1"] from entity-pill'
+  );
+
+  // 4) 00-tokens.css restores bold 600, mono/Monaco 400 weight, and claude --_kh token
+  const tokensCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '00-tokens.css'), 'utf8');
+  const darkBodyBlock = extractCssBlock(tokensCss, /&:not\(\[data-ag-cs-theme="light"\]\)\s*>\s*body\s*\{/);
+  assert.match(
+    darkBodyBlock,
+    /&\s*:is\(b,\s*strong\)\s*\{\s*font-weight:\s*600;\s*\}/,
+    '00-tokens.css must define :is(b, strong) { font-weight: 600; } under dark body'
+  );
+  assert.match(
+    tokensCss,
+    /&:not\(\[data-ag-cs-theme="light"\]\)\s+:is\([^)]*\.monaco-editor[^)]*\.monaco-diff-editor[^)]*\)\s*\{[^}]*font-weight:\s*400;/,
+    '00-tokens.css must set font-weight: 400 on Monaco editor surfaces'
+  );
+  const monoRuleMatch = tokensCss.match(/\.monaco-editor\s+\.view-lines[\s\S]*?\{([^}]*)\}/);
+  assert.ok(monoRuleMatch, 'Missing mono font rule in 00-tokens.css');
+  assert.match(monoRuleMatch[1], /font-weight:\s*400;/, '00-tokens.css must set font-weight: 400 on mono code rule');
+  assert.equal(
+    /font-weight:\s*400\s*!important/.test(monoRuleMatch[1]),
+    false,
+    '00-tokens.css mono font-weight: 400 must not use !important'
+  );
+  const claudeTokensBlock = extractCssBlock(tokensCss, /&\[data-ag-cs-palette="claude"\]\s*\{/);
+  assert.match(claudeTokensBlock, /--_kh:\s*#[0-9a-fA-F]+;/, '00-tokens.css claude block must define --_kh');
+
+  // 5) Claude overlay lock exclusion and composer/sidebar restyle toggle gates
+  const overlaysCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '06-overview-overlays.css'), 'utf8');
+  const claudeOverlays = extractCssBlock(
+    overlaysCss,
+    'html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"])'
+  );
+  assert.match(
+    claudeOverlays,
+    /&:not\(\[data-ag-cs-motion="off"\]\)\s*:is\(\.agy-overlay[^\n{]*:not\(\[data-ag-cs-model-overlay="1"\]\)/,
+    '06-overview-overlays.css must exclude [data-ag-cs-model-overlay="1"] in Claude overlay motion block'
+  );
+  assert.match(
+    claudeOverlays,
+    /&\s*:is\(\.agy-overlay[^\n{]*:not\(\[data-ag-cs-model-overlay="1"\]\)[^\n{]*\)\s*\{\s*padding:/,
+    '06-overview-overlays.css must exclude [data-ag-cs-model-overlay="1"] in Claude overlay padding block'
+  );
+
+  const composerCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '03-composer-effort.css'), 'utf8');
+  const claudeComposer = extractCssBlock(
+    composerCss,
+    'html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"])'
+  );
+  const claudeComposerGated = extractCssBlock(claudeComposer, '&[data-ag-cs-composer="on"]');
+  assert.ok(claudeComposerGated.includes('.surface-composer-card'));
+  assert.ok(claudeComposerGated.includes('[data-testid="send-button"]::after'));
+  assert.ok(claudeComposer.includes('.agy-scroll-bottom') && !claudeComposerGated.includes('.agy-scroll-bottom'));
+
+  const sidebarCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '05-sidebar-nav.css'), 'utf8');
+  const claudeSidebar = extractCssBlock(
+    sidebarCss,
+    'html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"])'
+  );
+  const claudeSidebarGated = extractCssBlock(claudeSidebar, '&[data-ag-cs-sidebar="on"]');
+  assert.ok(
+    claudeSidebar.includes('[data-testid="sidebar-split"] > div.flex') &&
+      !claudeSidebarGated.includes('[data-testid="sidebar-split"] > div.flex'),
+    '05-sidebar-nav.css must keep #1F1F1F sidebar surface rule outside [data-ag-cs-sidebar="on"]'
+  );
+  assert.ok(claudeSidebarGated.includes('[data-testid="new-conversation-button"]'));
+  assert.ok(claudeSidebarGated.includes('[data-testid="conversation-row-sidebar"]'));
+  assert.ok(claudeSidebarGated.includes('[data-testid="section-header"]'));
+  assert.ok(claudeSidebarGated.includes('button[data-testid="project-header"]'));
+  assert.ok(claudeSidebarGated.includes('svg[fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic)'));
+});

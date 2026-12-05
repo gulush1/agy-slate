@@ -47,7 +47,7 @@
     'lang',
     'theme',
   ].map((x) => K_PREFIX + x);
-  const [R_MOTION, R_LIGHT_PRESET, R_TELEMETRY, R_PALETTE, R_ACCENT, R_CORNERS, , , R_LANG, R_THEME] = ROOT_ATTRS;
+  const [R_MOTION, R_LIGHT_PRESET, R_TELEMETRY, R_PALETTE, R_ACCENT, R_CORNERS, , , , R_LANG, R_THEME] = ROOT_ATTRS;
 
   const PACE_RANKS = ['low', 'tight', 'ok', 'idle'];
   const QUOTA_SLOTS = ['five', 'week'];
@@ -85,6 +85,7 @@
     ':host([data-pv-light="1"]){--scm:light;--bf:none;--pg:#f4f7fb;--bg:#ffffff;--cd:#FFFFFF;--ce:#f6f9fc;--c:#FFFFFF;--b:rgba(15,23,42,.135);--sp:#fff;--s:0 2px 6px rgba(15,23,42,.07),0 14px 34px -6px rgba(30,58,138,.14),0 0 0 1px rgba(15,23,42,.06);--sh:rgba(15,23,42,.14);--f:#0f172a;--t:rgba(15,23,42,.085);--d:rgba(15,23,42,.1);--ch:#1e293b;--mu:#475569;--lb:#334155;--hv:rgba(37,99,235,.08);--ct:#f4f7fb;--ac:#2563eb;--em:#0284c7;--g0:#1d4ed8;--ok:#059669;--wn:#ea580c;--er:#dc2626;--mn:#FFFFFF;--sl:rgba(37,99,235,.12);--rt:rgba(30,41,59,.22)}',
     ':host([data-pv-light="1"][data-pv-preset="alabaster"]){--pg:#f5f2eb;--bg:#faf8f3;--cd:#FFFFFF;--ce:#f6f3ec;--c:#FFFFFF;--b:rgba(42,32,20,.14);--s:0 2px 6px rgba(42,32,20,.07),0 14px 32px -6px rgba(68,52,32,.14),0 0 0 1px rgba(42,32,20,.06);--sh:rgba(42,32,20,.14);--f:#1c1917;--t:rgba(42,32,20,.085);--d:rgba(42,32,20,.1);--ch:#292524;--mu:#57534e;--lb:#44403c;--ct:#f6f4ee;--rt:rgba(42,32,20,.22)}',
     ':host(:not([data-pv-light="1"])[data-pv-pal="warm"]){--pg:#110f0d;--bg:#161412;--cd:#1c1916;--ce:#211d19;--c:linear-gradient(160deg,#1c1916f5,#12100efa);--b:#f5efe616;--d:#f5efe610;--f:#f2ede4;--ch:#e5ddd0db;--mu:#a89f91b8;--lb:#cbbba8;--mn:#171412f8}',
+    ':host(:not([data-pv-light="1"])[data-pv-pal="claude"]){--bf:none;--pg:#191919;--bg:#1F1F1F;--cd:#262626;--ce:#262626;--c:#303030;--b:#ffffff14;--sp:transparent;--d:#ffffff14;--f:#EDEDED;--ch:#edededdb;--mu:#a0a0a0;--lb:#d4d4d4;--mn:#303030}',
     ':host([data-pv-corners="sharp"]){--cr:6px;--dr:9px}',
     ':host([data-pv-corners="soft"]){--cr:14px;--dr:18px}',
     ':host([data-layout="blocked"]){position:fixed!important;left:-9999px!important;top:-9999px!important;width:0!important;height:0!important;min-width:0!important;max-width:0!important;margin:0!important;padding:0!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important}',
@@ -467,8 +468,8 @@
       safe(() => W.matchMedia?.('(prefers-reduced-motion:reduce)')?.matches)
         ? 'off'
         : gE(R_MOTION, ['off', 'subtle', 'standard'], 'ultra');
-    const getPalette = () => gE(R_PALETTE, ['warm'], 'obsidian');
-    const getLightPreset = () => (!st.d && getPalette() === 'warm' ? 'alabaster' : gE(R_LIGHT_PRESET, ['alabaster'], 'crystal'));
+    const getPalette = () => gE(R_PALETTE, ['warm', 'claude'], 'obsidian');
+    const getLightPreset = () => (!st.d && (getPalette() === 'warm' || getPalette() === 'claude') ? 'alabaster' : gE(R_LIGHT_PRESET, ['alabaster'], 'crystal'));
     const getAccentTone = () => gE(R_ACCENT, ['cobalt', 'iris', 'amber', 'mono'], 'follow');
     const getCorners = () => gE(R_CORNERS, ['sharp', 'soft'], 'balanced');
     const isTelemetryOff = () => gD(R_TELEMETRY) === 'off';
@@ -801,7 +802,7 @@
       const w = cr ? 1 : 0;
 
       syncHostAttrs();
-      const toneKey = { mono: 'm', iris: 'i', amber: 'a' }[acT] || (pal === 'warm' && acT === 'follow' ? 'a' : 'd');
+      const toneKey = { mono: 'm', iris: 'i', amber: 'a' }[acT] || ((pal === 'warm' || pal === 'claude') && acT === 'follow' ? 'a' : 'd');
       const baseColors = PALETTES[isDark ? toneKey : toneKey.toUpperCase()];
       const critColors = cr ? PALETTES[isDark ? 'c' : 'C'] : baseColors;
       [baseColors[0], baseColors[1], baseColors[2], baseColors[1] + (isDark ? '29' : '1f'), critColors[1], `${clp(f * 100, 0, 100).toFixed(1)}%`].map(

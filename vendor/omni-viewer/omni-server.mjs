@@ -1090,7 +1090,7 @@ export class OmniServer {
 
         const theme = u.searchParams.get('theme') === 'light' ? 'light' : 'dark';
         const rawPal = u.searchParams.get('palette') || 'obsidian';
-        const palette = rawPal === 'warm' || rawPal === 'host' ? rawPal : 'obsidian';
+        const palette = ['warm', 'claude', 'host'].includes(rawPal) ? rawPal : 'obsidian';
         const lightPreset = u.searchParams.get('lightPreset') === 'alabaster' ? 'alabaster' : 'crystal';
         const rawAccent = u.searchParams.get('accent') || 'follow';
         const accent = ['follow', 'cobalt', 'iris', 'amber', 'mono'].includes(rawAccent) ? rawAccent : 'follow';
