@@ -687,7 +687,7 @@ html[data-ag-cs-style] {
     border-radius: var(--ag-cs-r-sm);
   }
 
-  & :is([data-testid="entity-pill"], .inline-pill) {
+  & :is([data-testid="entity-pill"], .inline-pill):not([data-ag-diff-chip-file="1"]) {
     text-decoration: none !important;
     color: var(--foreground) !important;
     background-color: rgba(255, 255, 255, .045) !important;
@@ -701,6 +701,17 @@ html[data-ag-cs-style] {
       background-color: rgba(255, 255, 255, .08) !important;
       border-color: rgba(255, 255, 255, .13) !important;
     }
+  }
+
+  & [data-ag-diff-chip="1"] :is([data-testid="entity-pill"], .inline-pill),
+  & [data-ag-diff-chip="1"] :is([data-testid="entity-pill"], .inline-pill):hover,
+  & [data-ag-diff-chip-file="1"],
+  & [data-ag-diff-chip-file="1"]:hover {
+    background-color: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
   & :is([data-testid="attached-context-pill"], [data-testid="input-attachment"], [data-testid="user-message-document-chip"]) {
