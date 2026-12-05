@@ -97,7 +97,7 @@ html[data-ag-cs-style] {
     background-color: var(--_s8) !important;
     min-height: 28px;
     border-radius: 999px !important;
-    transition: background-color 140ms ease, width 140ms ease, opacity 140ms ease !important;
+    transition: background-color 140ms ease, opacity 140ms ease !important;
   }
 
   & :is(

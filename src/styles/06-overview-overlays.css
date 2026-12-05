@@ -7,7 +7,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-popover-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
     transition: none !important;
@@ -638,14 +637,13 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-menu-bg, rgba(14, 16, 22, .94)) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
   }
 
   & :is(
     [data-testid="model-selector-header"],
-    .agy-overlay:not(:has([data-testid="model-quota-panel"])) [role="group"]:not([data-testid="model-selector-plan-locked-group"]) > div[role="presentation"]:not([data-testid="model-selector-plan-locked-header"]),
+    .agy-overlay:not([data-ag-quota-overlay="1"]) [role="group"]:not([data-testid="model-selector-plan-locked-group"]) > div[role="presentation"]:not([data-testid="model-selector-plan-locked-header"]),
     [data-testid="permissions-menu"] [data-testid="permissions-project-options"] > div:first-child,
     [data-ag-cs-model-submenu="1"] > div > div:first-child:not([role="menuitem"]):not([role="menuitemradio"]):not([role="option"]),
     [data-ag-cs-model-submenu="1"] .text-muted-foreground.font-medium
@@ -664,7 +662,7 @@ html[data-ag-cs-style] {
     }
   }
 
-  & .agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]):not([data-ag-cs-model-overlay="1"]):not([data-testid="permissions-menu"]):not(:has([data-testid="model-quota-panel"])) {
+  & .agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]):not([data-ag-cs-model-overlay="1"]):not([data-testid="permissions-menu"]):not([data-ag-quota-overlay="1"]) {
     & :is(.agy-overlay-item, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], button:not(.ces-knob):not([data-testid^="permissions-"])):not(.ag-cs-ctx-item):not(.ag-cs-diff-ctx-item):not([data-ces-orch-row="1"]):not([data-testid="model-selector-plan-footer"]):not([data-testid="model-quota-plan-footer"]) {
       font-size: 13px !important;
       line-height: 18px !important;
@@ -752,7 +750,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-popover-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
 
@@ -872,8 +869,7 @@ html[data-ag-cs-style] {
       display: none !important;
     }
 
-    & > [role="separator"]:has(+ div > [data-testid="model-selector-view-usage"]:only-child),
-    & > div:not(:first-child):not(.ces-ag-section):not([data-testid="orchestrator-effort-bar"]):not(:has([data-testid="model-selector-plan-footer"])):not(:has(a)) {
+    & > [data-ag-ms-hide="1"] {
       display: none !important;
     }
 
@@ -1022,7 +1018,6 @@ html[data-ag-cs-style] {
     max-width: calc(100vw - 16px) !important;
     border-radius: 12px !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     background-color: var(--ag-cs-menu-bg, #303030) !important;
     background-image: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
@@ -1046,15 +1041,15 @@ html[data-ag-cs-style] {
     z-index: 65 !important;
   }
 
-  & div[role="presentation"]:has([data-testid="model-quota-panel"]) {
+  & div[role="presentation"][data-ag-quota-pos="1"] {
     z-index: 6010 !important;
   }
 
-  & .agy-overlay:has([data-testid="model-quota-panel"]) {
+  & .agy-overlay[data-ag-quota-overlay="1"] {
     z-index: 65 !important;
   }
 
-  &[data-ag-cs-style] .agy-overlay:has([data-testid="model-quota-panel"]) {
+  &[data-ag-cs-style] .agy-overlay[data-ag-quota-overlay="1"] {
     width: 316px !important;
     min-width: min(316px, calc(100vw - 16px)) !important;
     max-width: calc(100vw - 16px) !important;

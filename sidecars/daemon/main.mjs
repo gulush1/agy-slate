@@ -1800,10 +1800,14 @@ export class PrismDaemon {
     this.injectExpr = '';
     this.codeHash = '';
     this.omniExpr = '';
+    this.omniHash = '';
+    this._omniHashSource = '';
     this.inlineDiffExpr = '';
     this.inlineDiffCodeHash = '';
     this._inlineDiffHashSource = '';
     this.settingsExpr = '';
+    this.mdReaderExpr = '';
+    this.mdReaderHash = '';
     this.mascotExpr = '';
     this.mascotCodeHash = '';
     this._mascotHashSource = '';
@@ -1820,6 +1824,7 @@ export class PrismDaemon {
     this._lazyLsClient = null;
     this._backendSummariesCache = null;
     this._backendSummariesAt = 0;
+    this._localAppConvCache = null;
     this._usageCachePathOpt = usageCachePath;
     this._usageCacheFile = resolveUsageCachePath(usageCachePath);
     this._usageDiskCache = null;
@@ -1845,6 +1850,8 @@ export class PrismDaemon {
     this._promptInFlight = false;
     this._lastShortcutCheckAt = 0;
     this._lastObservedHostPid = 0;
+    this._lastNoCdpDetectAt = 0;
+    this._noCdpPromptedPid = 0;
     this._lastActiveCdpPort = null;
     this._prevAttachedCount = 0;
     this._disconnectedAllSessions = false;
@@ -1981,6 +1988,10 @@ export class PrismDaemon {
     return deferCacheWrite ? { cachePath, deferCacheWrite: true } : { cachePath };
   }
 
+  _getBundleCacheOpts(deferCacheWrite = true) {
+    return this._getChannelCacheOpts(deferCacheWrite);
+  }
+
   rebuildBundle({ forceReloadCdp = false, deferDiskCacheWrite = false } = {}) {
     const cdpPath = path.join(this.rootDir, 'cdp.js');
     const nextSig = this._readCdpFileSig();
@@ -2017,15 +2028,23 @@ export class PrismDaemon {
       this._isOmniEnabled(cfg);
     if (shouldBuildOmni) {
       const meta = this.omniServer && this.omniServer.running ? this.omniServer.getServerInfo() : null;
-      this.omniExpr = cacheOpts
-        ? this.cdp.buildOmniClientExpression(meta, null, cacheOpts)
-        : this.cdp.buildOmniClientExpression(meta);
+      this._setOmniExpr(
+        cacheOpts
+          ? this.cdp.buildOmniClientExpression(meta, null, cacheOpts)
+          : this.cdp.buildOmniClientExpression(meta)
+      );
     } else {
-      this.omniExpr = '';
+      this._setOmniExpr('');
     }
 
     this._buildInlineDiffExprForConfig(cfg, cacheOpts);
     this.settingsExpr = '';
+    const hadMdReader = Boolean(this.mdReaderExpr);
+    this.mdReaderExpr = '';
+    this.mdReaderHash = '';
+    if (hadMdReader) {
+      this._ensureMdReaderExpr(cacheOpts);
+    }
     this._buildMascotExprForConfig(cfg, cacheOpts);
     this.homeStudioExpr = '';
     this.homeStudioCodeHash = '';
@@ -2085,6 +2104,28 @@ export class PrismDaemon {
     }
   }
 
+  _setOmniExpr(expr) {
+    const next = typeof expr === 'string' ? expr : '';
+    this.omniExpr = next;
+    this._omniHashSource = next;
+    this.omniHash = next ? crypto.createHash('sha256').update(next).digest('hex').slice(0, 16) : '';
+    return next;
+  }
+
+  _getOmniExprHash(expr = this.omniExpr) {
+    const str = typeof expr === 'string' ? expr : '';
+    if (!str) return '';
+    if (str === this._omniHashSource && this.omniHash) {
+      return this.omniHash;
+    }
+    const hash = crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
+    if (str === this.omniExpr) {
+      this._omniHashSource = str;
+      this.omniHash = hash;
+    }
+    return hash;
+  }
+
   _buildOmniCleanupExpression() {
     return "(() => { try { if (document.documentElement) document.documentElement.setAttribute('data-ag-prism-omni', 'off'); window.__agPrismOmni?.destroy?.(); delete window.__agPrismOmni; delete window.__agPrismOmniServerMeta; } catch {} return { ok: true, status: 'off' }; })()";
   }
@@ -2101,9 +2142,11 @@ export class PrismDaemon {
       this.omniServer = srv;
       if (typeof this.cdp.buildOmniClientExpression === 'function') {
         const opts = this._getChannelCacheOpts(true);
-        this.omniExpr = opts
-          ? this.cdp.buildOmniClientExpression(srv.getServerInfo(), null, opts)
-          : this.cdp.buildOmniClientExpression(srv.getServerInfo());
+        this._setOmniExpr(
+          opts
+            ? this.cdp.buildOmniClientExpression(srv.getServerInfo(), null, opts)
+            : this.cdp.buildOmniClientExpression(srv.getServerInfo())
+        );
         if (opts && this.running) {
           this._scheduleBundleCacheFlush();
         }
@@ -2256,6 +2299,81 @@ export class PrismDaemon {
       return false;
     } finally {
       entry._settingsChannelInFlight = false;
+    }
+  }
+
+  // ── Channel 13: Markdown Reader & Image Lightbox (on-demand) ───────────────
+  _ensureMdReaderExpr(cacheOpts = undefined) {
+    if (this.mdReaderExpr) return this.mdReaderExpr;
+    if (typeof this.cdp?.buildMdReaderChannelExpression !== 'function') {
+      this.mdReaderExpr = '';
+      this.mdReaderHash = '';
+      return '';
+    }
+    const opts = cacheOpts !== undefined ? cacheOpts : this._getBundleCacheOpts();
+    const expr = this.cdp.buildMdReaderChannelExpression(null, opts);
+    if (cacheOpts === undefined && opts && this.running) {
+      this._scheduleBundleCacheFlush();
+    }
+    const next = typeof expr === 'string' ? expr : '';
+    this.mdReaderExpr = next;
+    this.mdReaderHash = next ? this._resolveExprHash(next) : '';
+    return this.mdReaderExpr;
+  }
+
+  _getMdReaderCleanupExpression() {
+    return (
+      this.cdp?.MD_READER_REMOVE_EXPRESSION ||
+      "(() => { try { (window.__agPrism || window.__agClaudeStyle)?.detachMdReader?.(); } catch {} try { document.getElementById?.('ag-prism-md-reader-css')?.remove?.(); } catch {} try { document.getElementById?.('ag-prism-img-lightbox')?.remove?.(); } catch {} try { document.getElementById?.('ag-prism-md-modal')?.remove?.(); } catch {} try { document.documentElement?.removeAttribute?.('data-ag-lb-open'); } catch {} try { delete window.__agPrismMdReader; delete globalThis.__agPrismMdReader; delete window.__agPrismMdReaderHash; } catch {} return { ok: true, status: 'off' }; })()"
+    );
+  }
+
+  _resetMdReaderEntryState(entry) {
+    if (!entry) return;
+    entry.mdReaderHash = '';
+    entry.mdReaderInFlight = false;
+  }
+
+  async _deliverMdReaderChannelToEntry(entry, executionContextId = null) {
+    if (!entry || entry.session.closed) return false;
+    if (entry.mdReaderInFlight) return false;
+    const expr = this._ensureMdReaderExpr();
+    if (!expr) return false;
+    const hash = this.mdReaderHash || this._resolveExprHash(expr);
+    if (hash && !this.mdReaderHash) {
+      this.mdReaderHash = hash;
+    }
+    const resolvedCtxId =
+      typeof executionContextId === 'number' && executionContextId > 0
+        ? executionContextId
+        : this._findCurrentMainDefaultContextId(entry);
+    entry.mdReaderInFlight = true;
+    try {
+      if (hash && entry.mdReaderHash === hash) {
+        const probeParams = {
+          expression: `(() => { const ok = Boolean((globalThis.__agPrismMdReader || window.__agPrismMdReader) && window.__agPrismMdReaderHash === ${serializeJsonForEval(hash)} && document.getElementById('ag-prism-md-reader-css')); if (ok) { try { (window.__agPrism || window.__agClaudeStyle)?.hydrateMdReader?.(); } catch {} } return ok; })()`,
+          returnByValue: true,
+        };
+        if (typeof resolvedCtxId === 'number' && resolvedCtxId > 0) {
+          probeParams.contextId = resolvedCtxId;
+        }
+        const probeRes = await entry.session.send('Runtime.evaluate', probeParams, 2000).catch(() => null);
+        if (probeRes?.result?.value === true) {
+          return true;
+        }
+      }
+      const evalParams = { expression: expr, returnByValue: true };
+      if (typeof resolvedCtxId === 'number' && resolvedCtxId > 0) {
+        evalParams.contextId = resolvedCtxId;
+      }
+      const res = await entry.session.send('Runtime.evaluate', evalParams, 5000).catch(() => null);
+      if (res && res.result && res.result.value && res.result.value.ok) {
+        entry.mdReaderHash = res.result.value.codeHash || hash;
+        return true;
+      }
+      return false;
+    } finally {
+      entry.mdReaderInFlight = false;
     }
   }
 
@@ -2650,7 +2768,7 @@ export class PrismDaemon {
   }
 
   _releaseIdleTelemetry(force = false) {
-    if (!this._lazyStore && !this._lazyUsage && !this._lazyLsClient && !this._backendSummariesCache) {
+    if (!this._lazyStore && !this._lazyUsage && !this._lazyLsClient && !this._backendSummariesCache && !this._localAppConvCache) {
       return false;
     }
     if ((this._telemetryInFlight || 0) > 0) {
@@ -2676,6 +2794,7 @@ export class PrismDaemon {
     this._lazyLsClient = null;
     this._backendSummariesCache = null;
     this._backendSummariesAt = 0;
+    this._localAppConvCache = null;
     this._flushUsageDiskCache();
     this._usageDiskCache = null;
     for (const svc of targets) {
@@ -2979,9 +3098,10 @@ export class PrismDaemon {
     let scopeKey = resolveUsageScopeKey({ explicitScopeKey: ctx?.scopeKey, entry });
     const makeBucketKey = (sc) => (entry?.pageId ? `${sc}::${entry.pageId}` : sc);
     const initialBucketKey = makeBucketKey(scopeKey);
+    const ttlMs = typeof ctx?.ttlMs === 'number' && ctx.ttlMs > 0 ? ctx.ttlMs : 15000;
     if (!force && this._backendSummariesCache instanceof Map) {
       const hit = this._backendSummariesCache.get(initialBucketKey);
-      if (hit && now - hit.at < 15000) {
+      if (hit && now - hit.at <= ttlMs) {
         return hit.pack;
       }
     }
@@ -3122,7 +3242,13 @@ export class PrismDaemon {
         if (allowLocalDiskScan) {
           try {
             const diskCache = this._getUsageDiskCacheScope(scopeKey, false);
-            const localRes = await this._discoverLocalAppConversations();
+            let localRes;
+            if (!force && this._localAppConvCache && Date.now() - this._localAppConvCache.at <= 4000) {
+              localRes = this._localAppConvCache.res;
+            } else {
+              localRes = await this._discoverLocalAppConversations();
+              this._localAppConvCache = { res: localRes, at: Date.now() };
+            }
             const coldCandidates = [];
             for (const localEntry of localRes?.conversations || []) {
               const lid = String(localEntry?.id || '').toLowerCase();
@@ -3546,11 +3672,12 @@ export class PrismDaemon {
           ? this._createScopedRendererClient(entry, scopeKey, { strictEntry: !entryScopeVerified })
           : await this.ensureLsClient();
 
+      const summaryTtlMs = action === 'list-summaries' ? 4000 : 15000;
       const backendPack = await this._fetchBackendTrajectorySummaries(
         client,
         usageCore,
-        action === 'list-summaries',
-        { entry, scopeKey }
+        opts?.refresh === true,
+        { entry, scopeKey, ttlMs: summaryTtlMs }
       );
       const resolvedScope = normalizeUsageScopeKey(backendPack?.scopeKey || '') || scopeKey;
       if (resolvedScope !== scopeKey) {
@@ -4039,7 +4166,7 @@ export class PrismDaemon {
         } else if (this.omniServer) {
           const oldSrv = this.omniServer;
           this.omniServer = null;
-          this.omniExpr = '';
+          this._setOmniExpr('');
           await oldSrv.stop?.().catch?.(() => {});
           if (this._configSeq !== snapSeq) {
             restoreAllAcks();
@@ -4051,6 +4178,7 @@ export class PrismDaemon {
         this.rebuildBundle({ deferDiskCacheWrite: true });
         const injectSnap = this.injectExpr;
         const omniSnap = this.omniExpr;
+        const omniSnapHash = omniSnap ? this._getOmniExprHash(omniSnap) : '';
         let inlineDiffSnap = this.inlineDiffExpr;
         let mascotSnap = this.mascotExpr;
         let homeStudioSnap = this.homeStudioExpr;
@@ -4123,8 +4251,8 @@ export class PrismDaemon {
               }
               if (abortIfStale()) return;
 
-              const hadOmni = Boolean(entry.omniScriptId || entry.lastOmniExpr);
-              const omniChanged = Boolean(omniEnabled && omniSnap && (entry.lastOmniExpr !== omniSnap || !entry.omniScriptId));
+              const hadOmni = Boolean(entry.omniScriptId || entry.lastOmniExprHash);
+              const omniChanged = Boolean(omniEnabled && omniSnap && (entry.lastOmniExprHash !== omniSnapHash || !entry.omniScriptId));
               if (omniEnabled && omniSnap) {
                 if (!skippedStale && !entry.session.closed && (!refreshedFast || omniChanged)) {
                   await entry.session.send('Runtime.addBinding', { name: omniBindingName }).catch(() => {});
@@ -4225,7 +4353,7 @@ export class PrismDaemon {
                     .catch(() => {});
                   entry.omniScriptId = null;
                 }
-                entry.lastOmniExpr = '';
+                entry.lastOmniExprHash = '';
               } else if (omniChanged && !entry.session.closed) {
                 if (entry.omniScriptId) {
                   await entry.session
@@ -4238,7 +4366,7 @@ export class PrismDaemon {
                   .catch(() => null);
                 if (omniAdd && omniAdd.identifier) {
                   entry.omniScriptId = omniAdd.identifier;
-                  entry.lastOmniExpr = omniSnap;
+                  entry.lastOmniExprHash = omniSnapHash;
                 }
               }
 
@@ -4399,11 +4527,13 @@ export class PrismDaemon {
         const chOpts = this._getChannelCacheOpts(true);
         let usedChCache = false;
         if (!omniEnabledInit) {
-          this.omniExpr = '';
+          this._setOmniExpr('');
         } else if (this.omniServer && !this.omniExpr && typeof this.cdp.buildOmniClientExpression === 'function') {
-          this.omniExpr = chOpts
-            ? this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo(), null, chOpts)
-            : this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo());
+          this._setOmniExpr(
+            chOpts
+              ? this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo(), null, chOpts)
+              : this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo())
+          );
           if (chOpts) usedChCache = true;
         }
         if (!this.inlineDiffExpr && this._isInlineDiffEnabled(curCfg) && typeof this.cdp.buildInlineDiffInjectExpression === 'function') {
@@ -4444,6 +4574,7 @@ export class PrismDaemon {
             .catch(() => {});
           entry.omniScriptId = null;
         }
+        entry.lastOmniExprHash = '';
         if (entry.inlineDiffScriptId) {
           await entry.session
             .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId })
@@ -4457,12 +4588,13 @@ export class PrismDaemon {
         entry.lastInlineDiffScriptHash = '';
         await this._resetMascotEntryState(entry);
         await this._resetHomeStudioEntryState(entry);
+        this._resetMdReaderEntryState(entry);
         return mainRes;
       }
 
       const cfgNow = getCurrentCfg();
       const omniBindingName = this.cdp?.OMNI_BINDING || OMNI_BINDING;
-      const hadOmniBefore = Boolean(entry.omniScriptId || entry.lastOmniExpr);
+      const hadOmniBefore = Boolean(entry.omniScriptId || entry.lastOmniExprHash);
       if (entry.omniScriptId) {
         await entry.session
           .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId })
@@ -4477,14 +4609,14 @@ export class PrismDaemon {
           .catch(() => null);
         if (omniAdd && omniAdd.identifier) {
           entry.omniScriptId = omniAdd.identifier;
-          entry.lastOmniExpr = this.omniExpr;
+          entry.lastOmniExprHash = this._getOmniExprHash(this.omniExpr);
         }
         await entry.session.evaluate(this.omniExpr).catch(() => null);
       } else {
         if (hadOmniBefore) {
           await entry.session.evaluate(this._buildOmniCleanupExpression()).catch(() => null);
         }
-        entry.lastOmniExpr = '';
+        entry.lastOmniExprHash = '';
       }
 
       const hadInlineDiffBefore = Boolean(entry.inlineDiffScriptId || entry.inlineDiffMounted);
@@ -4542,6 +4674,10 @@ export class PrismDaemon {
         });
       }
       entry.settingsChannelDelivered = false;
+      if (entry.mdReaderHash) {
+        entry.mdReaderHash = '';
+        await this._deliverMdReaderChannelToEntry(entry);
+      }
 
       entry.lastVerifyAt = Date.now();
       entry.healthyStreak = 1;
@@ -4574,6 +4710,10 @@ export class PrismDaemon {
         }
         if (parsed.action === 'request-home-studio-panel' || parsed.action === 'request-home-studio') {
           await this._deliverHomeStudioChannelToEntry(entry, executionContextId);
+          return;
+        }
+        if (parsed.action === 'request-md-reader') {
+          await this._deliverMdReaderChannelToEntry(entry, executionContextId);
           return;
         }
         const updated =
@@ -4658,6 +4798,7 @@ export class PrismDaemon {
         result = await this.fetchUsageRollupBatch(parsed.items, {
           action: parsed.action || 'fetch-batch',
           includeSummaries: Boolean(parsed.includeSummaries),
+          refresh: parsed?.refresh === true,
           entry,
           ...(reqScopeKey ? { scopeKey: reqScopeKey } : {}),
         });
@@ -4809,7 +4950,7 @@ export class PrismDaemon {
       session,
       scriptId: null,
       omniScriptId: null,
-      lastOmniExpr: '',
+      lastOmniExprHash: '',
       inlineDiffScriptId: null,
       inlineDiffBindingAdded: false,
       inlineDiffMounted: false,
@@ -4818,6 +4959,8 @@ export class PrismDaemon {
       lastInlineDiffScriptHash: '',
       settingsChannelDelivered: false,
       _settingsChannelInFlight: false,
+      mdReaderHash: '',
+      mdReaderInFlight: false,
       mascotScriptId: null,
       mascotMounted: false,
       lastMascotSig: '',
@@ -4917,6 +5060,7 @@ export class PrismDaemon {
         revokeHostVerification();
         entry.pendingAckEpoch = 0;
         entry.settingsChannelDelivered = false;
+        entry.mdReaderHash = '';
       });
       session.on('Page.frameNavigated', (params) => {
         const frame = params?.frame;
@@ -4926,6 +5070,7 @@ export class PrismDaemon {
           revokeHostVerification();
           entry.pendingAckEpoch = 0;
           entry.settingsChannelDelivered = false;
+          entry.mdReaderHash = '';
           entry.verifyDirty = true;
           entry.healthyStreak = 0;
           if (typeof frame.url === 'string' && frame.url) {
@@ -5004,6 +5149,7 @@ export class PrismDaemon {
         entry.lastInlineDiffScriptHash = '';
         await this._resetMascotEntryState(entry, session);
         await this._resetHomeStudioEntryState(entry, session);
+        this._resetMdReaderEntryState(entry);
       } catch {}
       session.close();
       this.sessions.delete(wsUrl);
@@ -5127,18 +5273,26 @@ export class PrismDaemon {
           hasInlineDiff: Boolean(window.__agPrismInlineDiff && !window.__agPrismInlineDiff.getDebugState?.()?.destroyed),
           hasMascot: Boolean(window.__agDualMascotRig || globalThis.__agDualMascotRig),
           mascotCodeHash: String((window.__agDualMascotRig || globalThis.__agDualMascotRig)?.__prismCodeHash || ''),
-          hasHomeStudio: Boolean(window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel),
+          hasHomeStudio: Boolean(
+            (window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel) &&
+              document.getElementById('ag-prism-home-studio-css')
+          ),
           homeStudioCodeHash: String((window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel)?.__prismCodeHash || ''),
           needsHomeStudioChannel: Boolean(
             (st?.cfg?.homeLayout ?? st?.cfg?.homeMode ?? 'studio') === 'studio' &&
               st?.cfg?.homeStudio !== 'off' &&
               st?.cfg?.homeStudio !== false &&
               document.querySelector('.agy-home') &&
-              !(window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel)
+              !(
+                (window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel) &&
+                document.getElementById('ag-prism-home-studio-css')
+              )
           ),
           needsSettingsChannel: Boolean(
             (document.querySelector('[role="dialog"]') || document.getElementById('ag-cs-settings-sec')) &&
-              (!window.__agPrismSettingsPanel || !(window.__agCsLocales && window.__agCsLocales.__isFullLocales))
+              (!window.__agPrismSettingsPanel ||
+                !(window.__agCsLocales && window.__agCsLocales.__isFullLocales) ||
+                !document.querySelector('#ag-prism-settings-v101-css:not([data-ag-fallback])'))
           ),
           codeHash: (api && api.codeHash) || '',
           hasLegacyCss: Boolean(document.getElementById('ag-claude-style-css')),
@@ -5165,7 +5319,7 @@ export class PrismDaemon {
           !probe.hasOmniServerMeta ||
           (hasClientOnDisk && !probe.hasOmni));
       const needsOmniCleanup =
-        !omniEnabled && Boolean(probe.hasOmni || entry.omniScriptId || entry.lastOmniExpr);
+        !omniEnabled && Boolean(probe.hasOmni || entry.omniScriptId || entry.lastOmniExprHash);
 
       const needsInlineDiffHeal =
         inlineDiffAvailable &&
@@ -5250,6 +5404,7 @@ export class PrismDaemon {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId }).catch(() => {});
             entry.omniScriptId = null;
           }
+          entry.lastOmniExprHash = '';
           if (entry.inlineDiffScriptId) {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.inlineDiffScriptId }).catch(() => {});
             entry.inlineDiffScriptId = null;
@@ -5261,6 +5416,7 @@ export class PrismDaemon {
           entry.lastInlineDiffScriptHash = '';
           await this._resetMascotEntryState(entry);
           await this._resetHomeStudioEntryState(entry);
+          this._resetMdReaderEntryState(entry);
           this._markTargetIgnored({ id: entry.pageId, webSocketDebuggerUrl: entry.wsUrl }, probe.href || entry.url);
           entry.session.close();
           this.sessions.delete(entry.wsUrl);
@@ -5271,9 +5427,11 @@ export class PrismDaemon {
         if (omniEnabled) {
           if (!this.omniExpr && this.omniServer && typeof this.cdp.buildOmniClientExpression === 'function') {
             const chOpts = this._getChannelCacheOpts(true);
-            this.omniExpr = chOpts
-              ? this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo(), null, chOpts)
-              : this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo());
+            this._setOmniExpr(
+              chOpts
+                ? this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo(), null, chOpts)
+                : this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo())
+            );
             if (chOpts && this.running) this._scheduleBundleCacheFlush();
           }
           if (this.omniExpr) {
@@ -5283,7 +5441,7 @@ export class PrismDaemon {
                 .catch(() => null);
               if (omniAdd && omniAdd.identifier) {
                 entry.omniScriptId = omniAdd.identifier;
-                entry.lastOmniExpr = this.omniExpr;
+                entry.lastOmniExprHash = this._getOmniExprHash(this.omniExpr);
               }
             }
             await entry.session.evaluate(this.omniExpr, false, 3500).catch(() => {});
@@ -5293,7 +5451,7 @@ export class PrismDaemon {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId }).catch(() => {});
             entry.omniScriptId = null;
           }
-          entry.lastOmniExpr = '';
+          entry.lastOmniExprHash = '';
           await entry.session.evaluate(this._buildOmniCleanupExpression(), false, 3500).catch(() => {});
         }
 
@@ -5354,9 +5512,11 @@ export class PrismDaemon {
           await entry.session.send('Runtime.addBinding', { name: omniBindingName }, 2600).catch(() => {});
           if (!this.omniExpr && this.omniServer && typeof this.cdp.buildOmniClientExpression === 'function') {
             const chOpts = this._getChannelCacheOpts(true);
-            this.omniExpr = chOpts
-              ? this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo(), null, chOpts)
-              : this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo());
+            this._setOmniExpr(
+              chOpts
+                ? this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo(), null, chOpts)
+                : this.cdp.buildOmniClientExpression(this.omniServer.getServerInfo())
+            );
             if (chOpts && this.running) this._scheduleBundleCacheFlush();
           }
           if (this.omniExpr) {
@@ -5366,7 +5526,7 @@ export class PrismDaemon {
                 .catch(() => null);
               if (omniAdd && omniAdd.identifier) {
                 entry.omniScriptId = omniAdd.identifier;
-                entry.lastOmniExpr = this.omniExpr;
+                entry.lastOmniExprHash = this._getOmniExprHash(this.omniExpr);
               }
             }
             await entry.session.evaluate(this.omniExpr, false, 3500).catch(() => {});
@@ -5377,7 +5537,7 @@ export class PrismDaemon {
             await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.omniScriptId }).catch(() => {});
             entry.omniScriptId = null;
           }
-          entry.lastOmniExpr = '';
+          entry.lastOmniExprHash = '';
           await entry.session.evaluate(this._buildOmniCleanupExpression(), false, 3500).catch(() => {});
         }
 
@@ -5596,7 +5756,12 @@ export class PrismDaemon {
           entry.lastInlineDiffScriptHash = '';
           await this._resetMascotEntryState(entry);
           await this._resetHomeStudioEntryState(entry);
+          const hadMdReader = Boolean(entry.mdReaderHash);
+          this._resetMdReaderEntryState(entry);
           if (cleanPageDom && !entry.session.closed) {
+            if (hadMdReader) {
+              await entry.session.evaluate(this._getMdReaderCleanupExpression()).catch(() => {});
+            }
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
         } catch {}
@@ -5731,11 +5896,22 @@ export class PrismDaemon {
         : null;
     if (!detectFn) return;
 
+    const minDetectIntervalMs = this._noCdpPromptedPid > 0 ? 60000 : 10000;
+    if (this._lastNoCdpDetectAt > 0 && now - this._lastNoCdpDetectAt < minDetectIntervalMs) {
+      return;
+    }
+    this._lastNoCdpDetectAt = now;
+
     const host = await detectFn();
     if (!this.running) return;
     if (!host || !host.pid) {
       this._noPortSinceMs = Date.now();
+      this._noCdpPromptedPid = 0;
       return;
+    }
+
+    if (this._noCdpPromptedPid > 0 && host.pid !== this._noCdpPromptedPid) {
+      this._noCdpPromptedPid = 0;
     }
 
     if (host.pid !== this._lastObservedHostPid) {
@@ -5759,11 +5935,13 @@ export class PrismDaemon {
         ? this.cdp.hasRelaunchBeenPromptedForHost(this.rootDir, host.pid, host.startMs, extraDirs)
         : false;
     if (alreadyPrompted) {
+      this._noCdpPromptedPid = host.pid;
       return;
     }
 
     this._promptInFlight = true;
     try {
+      this._noCdpPromptedPid = host.pid;
       if (typeof this.cdp.recordRelaunchPromptState === 'function') {
         this.cdp.recordRelaunchPromptState(this.rootDir, host.pid, host.startMs, 'prompted', extraDirs);
       }
@@ -5776,6 +5954,7 @@ export class PrismDaemon {
           ? (o) => this.cdp.promptUserForHostRelaunch(o)
           : async () => false;
       const confirmed = await promptFn({ lang, host });
+      this._lastNoCdpDetectAt = Date.now();
       if (!this.running) return;
       if (!confirmed) {
         if (typeof this.cdp.recordRelaunchPromptState === 'function') {
@@ -5787,6 +5966,8 @@ export class PrismDaemon {
       const portNow = discoverActivePort(this.overridePort, this.portFile);
       if (portNow) {
         this._noPortSinceMs = 0;
+        this._lastNoCdpDetectAt = 0;
+        this._noCdpPromptedPid = 0;
         return;
       }
       if (typeof this.cdp.recordRelaunchPromptState === 'function') {
@@ -5827,6 +6008,8 @@ export class PrismDaemon {
 
       if (!this.enabledCheck()) {
         this._noPortSinceMs = 0;
+        this._lastNoCdpDetectAt = 0;
+        this._noCdpPromptedPid = 0;
         this._hasActiveCdpPort = false;
         if (this.sessions.size > 0 || this.browserSession) {
           await this.detachAll(true);
@@ -5858,6 +6041,8 @@ export class PrismDaemon {
 
       if (canSkipListPoll) {
         this._noPortSinceMs = 0;
+        this._lastNoCdpDetectAt = 0;
+        this._noCdpPromptedPid = 0;
         this._hasActiveCdpPort = true;
         this._maybeSyncShortcuts(false, { hasActivePort: true });
 
@@ -5914,6 +6099,8 @@ export class PrismDaemon {
       }
 
       this._noPortSinceMs = 0;
+      this._lastNoCdpDetectAt = 0;
+      this._noCdpPromptedPid = 0;
       this._hasActiveCdpPort = true;
       const prevActivePort = this._lastActiveCdpPort;
       const portChanged = prevActivePort !== null && prevActivePort !== port;
@@ -5965,6 +6152,10 @@ export class PrismDaemon {
             entry.lastInlineDiffScriptHash = '';
             await this._resetMascotEntryState(entry);
             await this._resetHomeStudioEntryState(entry);
+            if (entry.mdReaderHash) {
+              await entry.session.evaluate(this._getMdReaderCleanupExpression()).catch(() => {});
+            }
+            this._resetMdReaderEntryState(entry);
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
           entry.session.close();
@@ -6325,7 +6516,11 @@ export class PrismDaemon {
     this._lazyLsClient = null;
     this._backendSummariesCache = null;
     this._backendSummariesAt = 0;
+    this._localAppConvCache = null;
     this._usageDiskCache = null;
+    this.mdReaderExpr = '';
+    this.mdReaderHash = '';
+    this._setOmniExpr('');
     if (this.omniServer) {
       const srv = this.omniServer;
       this.omniServer = null;

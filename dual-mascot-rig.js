@@ -1268,6 +1268,7 @@
     const DOZE_AFTER_MS = 45000;
     const DOZE_AFTER_NIGHT_MS = 30000;
     let dozing = false;
+    let dozeSettled = false;
     let lastActivityAt = nowMs();
     let lastHandoffAt = 0;
     let duetUntil = 0;
@@ -3353,6 +3354,7 @@
       updateBalance();
       ecoTick(now);
       renderAllFrames(now);
+      if (dozing && !stageBusy() && !hasDozeTransition(now)) dozeSettled = true;
       syncHeartbeat(now);
     };
 
@@ -3367,6 +3369,8 @@
         (isWindowBlurred() && (dozing || !inTrans())) ||
         (reducedMotion && !inTrans())
       ) {
+        targetMs = 0;
+      } else if (dozing && dozeSettled && !stageBusy() && !hasDozeTransition(now)) {
         targetMs = 0;
       } else if (dozing && !stageBusy() && !hasDozeTransition(now)) {
         targetMs = DOZE_TICK;
@@ -3393,6 +3397,7 @@
     function wakeUp() {
       if (!dozing) return;
       dozing = false;
+      dozeSettled = false;
       lastActivityAt = nowMs();
       syncHeartbeat();
       const mains = activeMainActors();
@@ -3417,6 +3422,7 @@
     function startDoze(skipYawn) {
       if (dozing) return;
       dozing = true;
+      dozeSettled = false;
       for (const a of activeMainActors()) {
         if (a.overridePose && a.overridePose !== 'dangle') a.overrideUntil = 0;
         a.eyeScan = 0;
@@ -3712,8 +3718,8 @@
       hostEl.addEventListener('pointerenter', onApproach, { passive: true });
       hostEl.addEventListener('pointermove', onApproach, { passive: true });
       cleanups.push(() => {
-        hostEl.removeEventListener('pointerenter', onApproach);
-        hostEl.removeEventListener('pointermove', onApproach);
+        hostEl.removeEventListener?.('pointerenter', onApproach);
+        hostEl.removeEventListener?.('pointermove', onApproach);
       });
     }
     const onVisibilityChange = () => {
@@ -3828,7 +3834,7 @@
           resetHomePositions(true);
         }
         if (yieldMode !== prev[5] || leapOffsetY !== prev[6]) syncPeekInteractivity();
-        if (reducedMotion !== prev[8] || streaming !== prev[2]) syncHeartbeat();
+        if (reducedMotion !== prev[8] || streaming !== prev[2] || hasError !== prev[4] || yieldMode !== prev[5]) syncHeartbeat();
         renderAllFrames();
       },
       setRoster(spec) {

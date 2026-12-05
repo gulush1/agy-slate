@@ -10,6 +10,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const SRC_STYLES_DIR = path.join(ROOT_DIR, 'src', 'styles');
 const STYLE_CSS_PATH = path.join(ROOT_DIR, 'style.css');
+const SETTINGS_CSS_PATH = path.join(ROOT_DIR, 'lib', 'settings-panel.css');
+const MD_READER_CSS_PATH = path.join(ROOT_DIR, 'lib', 'md-reader.css');
+const HOME_STUDIO_CSS_PATH = path.join(ROOT_DIR, 'lib', 'home-studio.css');
+const DEFERRED_CSS_TARGETS = [
+  ['lib/settings-panel.css', SETTINGS_CSS_PATH],
+  ['lib/md-reader.css', MD_READER_CSS_PATH],
+  ['lib/home-studio.css', HOME_STUDIO_CSS_PATH],
+];
 
 const { buildCss, lintCssSource, minifyCssCompact } = require('../tools/build-css.cjs');
 
@@ -26,13 +34,14 @@ const EXPECTED_STYLE_MODULES = [
   '09-host-surfaces.css',
   '10-light-theme.css',
   '11-md-reader.css',
+  '12-home-studio-panel.css',
 ];
 
 function hasUtf8Bom(buf) {
   return buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
 }
 
-test('all 12 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
+test('all 13 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
   const actual = fs
     .readdirSync(SRC_STYLES_DIR)
     .filter((name) => name.endsWith('.css'))
@@ -50,7 +59,7 @@ test('all 12 src/styles/*.css modules exist, have LF-only encoding without BOM, 
   }
 });
 
-test('style.css on disk matches freshly compiled output byte-for-byte and passes lintCssSource', () => {
+test('style.css and deferred lib/*.css on disk match freshly compiled output byte-for-byte and pass lintCssSource', () => {
   const rawDisk = fs.readFileSync(STYLE_CSS_PATH);
   assert.equal(hasUtf8Bom(rawDisk), false, 'style.css must not contain a UTF-8 BOM');
   const diskCss = rawDisk.toString('utf8');
@@ -58,11 +67,25 @@ test('style.css on disk matches freshly compiled output byte-for-byte and passes
 
   const compiled = buildCss({ write: false });
   assert.equal(compiled.ok, true);
-  assert.equal(compiled.files.length, 12);
-  assert.equal(diskCss, compiled.css, 'style.css on disk is out of sync with src/styles/*.css');
+  assert.equal(compiled.files.length, 13);
+  assert.equal(compiled.coreFiles.length, 10);
+  assert.equal(diskCss, compiled.css, 'style.css on disk is out of sync with core src/styles/*.css');
 
   const lintRes = lintCssSource(diskCss, 'style.css');
   assert.ok(lintRes.blocksChecked > 100);
+  assert.equal(/:has\s*\(/i.test(diskCss), false, 'style.css must never contain :has() selectors');
+
+  for (const [relPath, fullPath] of DEFERRED_CSS_TARGETS) {
+    const rawDef = fs.readFileSync(fullPath);
+    assert.equal(hasUtf8Bom(rawDef), false, `${relPath} must not contain a UTF-8 BOM`);
+    const defCss = rawDef.toString('utf8');
+    assert.equal(defCss.includes('\r'), false, `${relPath} must use LF-only line endings`);
+    assert.ok(compiled.deferred?.[relPath], `Missing compiled.deferred entry for ${relPath}`);
+    assert.equal(defCss, compiled.deferred[relPath].css, `${relPath} on disk is out of sync with src/styles`);
+    const defLint = lintCssSource(defCss, relPath);
+    assert.ok(defLint.blocksChecked > 0, `${relPath} should contain at least one CSS block`);
+    assert.equal(/:has\s*\(/i.test(defCss), false, `${relPath} must never contain :has() selectors`);
+  }
 });
 
 test('minifyCssCompact produces valid compact LF-only CSS', () => {
@@ -94,6 +117,7 @@ test('lintCssSource rejects BOM, CRLF, unbalanced delimiters, and CSSOM var()+lo
     () => lintCssSource('.trap{border:1px solid var(--bd);border-color:#fff}', 'trap-bd.css'),
     /CSSOM flattener trap/i
   );
+  assert.throws(() => lintCssSource('.a:has(.b){color:red}', 'has.css'), /:has/i);
 });
 
 test('style.css preserves key visual invariants and excludes removed regressions', () => {
@@ -121,7 +145,34 @@ test('style.css preserves key visual invariants and excludes removed regressions
     diskCss,
     /\[data-testid="revert-button"\][^}]*align-items:center!important;justify-content:center!important/
   );
-  assert.ok(diskCss.includes('#ag-cs-settings-sec'), 'Missing #ag-cs-settings-sec rules');
+  const settingsCss = fs.readFileSync(SETTINGS_CSS_PATH, 'utf8');
+  const mdReaderCss = fs.readFileSync(MD_READER_CSS_PATH, 'utf8');
+  const homeStudioCss = fs.readFileSync(HOME_STUDIO_CSS_PATH, 'utf8');
+  assert.ok(settingsCss.includes('#ag-cs-settings-sec'), 'Missing #ag-cs-settings-sec rules in lib/settings-panel.css');
+  assert.ok(settingsCss.includes('.ag-cs-settings-topdeck'), 'Missing .ag-cs-settings-topdeck rules in lib/settings-panel.css');
+  assert.ok(mdReaderCss.includes('.ag-prism-md-shell'), 'Missing .ag-prism-md-shell rules in lib/md-reader.css');
+  assert.ok(mdReaderCss.includes('#ag-prism-img-lightbox'), 'Missing #ag-prism-img-lightbox rules in lib/md-reader.css');
+  for (const requiredHomeSel of [
+    '.ag-cs-home-panel',
+    '.ag-cs-home-panel-seat',
+    '.ag-cs-home-panel-head',
+    '.ag-cs-quota-wrap',
+    '@keyframes ag-cs-pulse',
+  ]) {
+    assert.ok(homeStudioCss.includes(requiredHomeSel), `Missing ${requiredHomeSel} rules in lib/home-studio.css`);
+  }
+  for (const excludedSel of [
+    '.ag-cs-settings-topdeck',
+    '.ag-prism-md-shell',
+    '#ag-prism-img-lightbox',
+    '#ag-prism-md-modal',
+    '.ag-cs-home-panel-seat',
+    '.ag-cs-home-panel-head',
+    '.ag-cs-quota-wrap',
+    '@keyframes ag-cs-pulse',
+  ]) {
+    assert.equal(diskCss.includes(excludedSel), false, `Core style.css must not include deferred selector ${excludedSel}`);
+  }
 
   // Removed glide-pill animations must stay absent
   assert.equal(diskCss.includes('glide-pill'), false, 'glide-pill must not be reintroduced');
@@ -182,6 +233,7 @@ test('style.css preserves key visual invariants and excludes removed regressions
     false,
     'Must not hide non-empty conversation-view pointer-events-none wrappers (hides 2.38 conversation-navigator rail)'
   );
+  assert.equal(/:has\s*\(/i.test(diskCss), false, 'style.css must never contain :has() selectors');
 });
 
 function extractCssBlock(css, marker) {

@@ -441,6 +441,29 @@
     return null;
   }
 
+  /** Return true when element is one of Prism's own overlay, modal, or icon nodes. */
+  function isOwnPrismSkipNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const id = el.id;
+    if (id === 'ag-prism-md-modal' || id === 'ag-prism-img-lightbox') return true;
+    if (el.hasAttribute?.('data-ag-owned')) return true;
+    const cl = el.classList;
+    if (cl && typeof cl.contains === 'function') {
+      return (
+        cl.contains('ag-solar-ic') ||
+        cl.contains('ag-cs-dual-stage') ||
+        cl.contains('ag-cs-smooth-caret')
+      );
+    }
+    const cls = typeof el.className === 'string' ? el.className : '';
+    return Boolean(
+      cls &&
+        (cls.indexOf('ag-solar-ic') !== -1 ||
+          cls.indexOf('ag-cs-dual-stage') !== -1 ||
+          cls.indexOf('ag-cs-smooth-caret') !== -1)
+    );
+  }
+
   function isMermaidContainer(el) {
     if (!el || el.nodeType !== 1) return false;
     const tid = String(el.getAttribute?.('data-testid') || '').toLowerCase();
@@ -2748,8 +2771,11 @@
 
     function isIgnoredMutationTarget(node) {
       let cur = node && node.nodeType === 1 ? node : node?.parentElement;
+      if (!cur) return false;
+      if (isOwnPrismSkipNode(cur)) return true;
       let sawExplicitScan = false;
       for (let d = 0; cur && d < 24; d++, cur = cur.parentElement) {
+        if (d > 0 && isOwnPrismSkipNode(cur)) return true;
         const scanAttr = cur.getAttribute?.('data-omni-scan');
         if (scanAttr !== null && scanAttr !== undefined && scanAttr !== 'false' && scanAttr !== '0') {
           sawExplicitScan = true;
@@ -2996,6 +3022,7 @@
 
       if (typeof W.MutationObserver === 'function') {
         domObserver = new W.MutationObserver((mutations) => {
+          if (destroyed || !enabled || D.hidden) return;
           for (let i = 0; i < mutations.length; i++) {
             const m = mutations[i];
             if (isIgnoredMutationTarget(m.target)) continue;

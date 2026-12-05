@@ -1760,6 +1760,15 @@
       else if (ha(root, 'data-ag-lb-open')) ra(root, 'data-ag-lb-open');
     };
 
+    const syncLbHasStripAttr = (targetWrap, targetStrip) => {
+      if (!targetWrap) return;
+      if (targetStrip && !targetStrip.hidden && (targetStrip.childElementCount ?? targetStrip.children?.length ?? 0) > 0) {
+        sa(targetWrap, 'data-has-strip', '1');
+      } else if (ha(targetWrap, 'data-has-strip')) {
+        ra(targetWrap, 'data-has-strip');
+      }
+    };
+
     // ── Upgraded Image Lightbox (`openLightbox` / `closeLightbox`) ───────────
     const applyLbTransform = () => {
       if (!lbEl) return;
@@ -1813,6 +1822,7 @@
     const syncLbStripActive = () => {
       if (!lbEl) return;
       const strip = lbEl.__refs?.strip;
+      syncLbHasStripAttr(lbEl, strip);
       if (!strip) return;
       const thumbs = AF(qa(strip, '.ag-prism-lb-thumb'));
       thumbs.forEach((btn, idx) => {
@@ -2012,6 +2022,7 @@
 
       wrap.appendChild(captionEl);
       if (stripEl) wrap.appendChild(stripEl);
+      syncLbHasStripAttr(wrap, stripEl);
 
       wrap.__refs = {
         img,

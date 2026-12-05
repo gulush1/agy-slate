@@ -26,9 +26,13 @@ const DELETED_MODULES = [
   'home-ripple-host',
 ];
 
-test('lib/manifest.cjs lists 13 live Ch1 modules, zero deleted modules, and all files exist on disk', () => {
-  assert.equal(manifest.CH1_RUNTIME_PARTS.length, 13);
-  assert.equal(manifest.LIVE_CHANNELS.length, 6);
+test('lib/manifest.cjs lists 12 live Ch1 modules, 5 deferred modules, 7 live channels, zero deleted modules, and all files exist on disk', () => {
+  assert.equal(manifest.CH1_RUNTIME_PARTS.length, 12);
+  assert.equal(manifest.DEFERRED_ROOT_MODULES.length, 5);
+  assert.equal(manifest.LIVE_CHANNELS.length, 7);
+  assert.equal(manifest.CH1_RUNTIME_PARTS.includes('md-reader.js'), false);
+  assert.equal(manifest.DEFERRED_ROOT_MODULES.includes('md-reader.js'), true);
+  assert.equal(manifest.LIVE_CHANNELS.includes('mdReader'), true);
 
   const allEntries = [
     ...manifest.CH1_RUNTIME_PARTS,
@@ -68,6 +72,8 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
     ['buildSettingsChannelExpression', cdp.buildSettingsChannelExpression(null, noCacheOpts)],
     ['buildMascotChannelExpression', cdp.buildMascotChannelExpression(activeMascotCfg, noCacheOpts)],
     ['buildHomeStudioChannelExpression', cdp.buildHomeStudioChannelExpression(activeMascotCfg, noCacheOpts)],
+    ['buildMdReaderChannelExpression', cdp.buildMdReaderChannelExpression(null, noCacheOpts)],
+    ['MD_READER_REMOVE_EXPRESSION', cdp.MD_READER_REMOVE_EXPRESSION],
     ['REMOVE_EXPRESSION', cdp.REMOVE_EXPRESSION],
   ];
 
@@ -82,7 +88,7 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
 
   const ch1Expr = expressions[0][1];
   const ch1Bytes = Buffer.byteLength(ch1Expr, 'utf8');
-  assert.ok(ch1Bytes < 560 * 1024, `Ch1 bundle exceeded budget: ${ch1Bytes} bytes`);
+  assert.ok(ch1Bytes < 465 * 1024, `Ch1 bundle exceeded budget: ${ch1Bytes} bytes`);
 
   // Regression guard: CSS-in-JS folding must NEVER strip descendant space before :is()
   const rawBridge = fs.readFileSync(path.join(ROOT_DIR, 'pulse-vial-bridge.js'), 'utf8');

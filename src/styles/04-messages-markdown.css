@@ -680,6 +680,7 @@ html[data-ag-cs-style] {
     overflow: hidden !important;
     -webkit-mask-image: linear-gradient(#000 56%, transparent);
     mask-image: linear-gradient(#000 56%, transparent);
+    contain: layout style paint;
   }
 
   & .md-math-display {
@@ -764,12 +765,14 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="artifact-card"] {
+    contain: layout style;
     border-radius: 14px !important;
     padding: 10px 12px !important;
     gap: 6px !important;
   }
 
   & [data-testid="bubble-artifact-card"] {
+    contain: layout style;
     border-radius: 16px !important;
   }
 
@@ -1050,6 +1053,7 @@ html[data-ag-cs-style] :is([data-testid="subagent-node"], [data-testid="running-
 
 html[data-ag-cs-style] {
   & [data-testid="step-plan"] {
+    contain: layout style;
     position: relative !important;
     isolation: isolate;
     margin: 8px 0 !important;

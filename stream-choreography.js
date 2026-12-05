@@ -313,7 +313,7 @@
 
     const flushPendingUnfoldClicks = (pendingClicks) => {
       if (!pendingClicks.length) return;
-      if (pendingClicks.length <= 2 || typeof requestAnimationFrame !== 'function') {
+      if (pendingClicks.length <= 24 || typeof requestAnimationFrame !== 'function') {
         for (let i = 0; i < pendingClicks.length; i++) {
           const cb = pendingClicks[i];
           if (isConn(cb) && ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden')) {
@@ -325,7 +325,7 @@
         }
         return;
       }
-      for (let k = 0; k < 2 && pendingClicks.length > 0; k++) {
+      for (let k = 0; k < 24 && pendingClicks.length > 0; k++) {
         const cb = pendingClicks.pop();
         if (isConn(cb) && ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden')) {
           try {
@@ -470,7 +470,7 @@
     };
 
     const resolveSidebarRowRunning = (row, domRunning, now) => {
-      const cid = getSidebarRowCid(row);
+      const cid = domRunning || runningCidMap.size > 0 ? getSidebarRowCid(row) : '';
       if (domRunning) {
         runningRowMap.set(row, now);
         if (cid) runningCidMap.set(cid, now);

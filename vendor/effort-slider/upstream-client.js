@@ -1343,7 +1343,7 @@ return r;
 }
 function stepClaudeCanvas(nowTs) {
 claudeRafId = null;
-if (_clOff()) { _stopClRaf(); return; }
+if (_clOff() || _isBgWin() || !trackEl || !trackEl.isConnected || trackEl.offsetParent === null) { _stopClRaf(); return; }
 var snap = (dragging && dragSnap) || lastSnap || readSeatSnapshot();
 if (!snap.isClaude || snap.locked || claudeIntensity <= 0) { _stopClRaf(); return; }
 var now = typeof nowTs === "number" && nowTs > 0 ? nowTs : nowMs(), X = Math.max, N = Math.min, R = Math.round;
@@ -1374,7 +1374,7 @@ if (clp) { cctx.save(); cctx.beginPath(); cctx.rect(0, 0, tw, th); cctx.clip(); 
 paintDither(cctx, tw, th, cachedSurfaceDark, pr, claudeFlowTime, claudeIntensity);
 if (clp) cctx.restore();
 }
-if (idle) { if (iq) _stopClRaf(); else _schedCl(gap); return; }
+if (idle) { if (motionMode(win, null, doc) === "ultra") _schedCl(gap); else _stopClRaf(); return; }
 claudeRafId = _rAF(stepClaudeCanvas);
 }
 function _startClRaf() {
@@ -2610,7 +2610,14 @@ scan();
 var MO = opts.MutationObserver || win?.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
 if (typeof MO === "function") {
 var ctrlSel = '[data-testid="model-selector-trigger"],button[aria-label^="Select model"],[data-testid="model-selector-panel"],[role="menu"]';
-var noiseSel = '[data-testid="autoscroll-viewport"],.toast-viewport,[data-testid="sidebar-split"]>div:first-child';
+var _hasCtrl = (list) => {
+if (!list || !list.length) return false;
+for (var ci = 0; ci < list.length; ci += 1) {
+var n = list[ci];
+if (n && n.nodeType === 1 && (n.matches?.(ctrlSel) || n.querySelector?.(ctrlSel))) return true;
+}
+return false;
+};
 var _scanRaf = 0;
 function schedScan() {
 if (!activePanel && findAntigravityPanel(doc)) {
@@ -2627,13 +2634,16 @@ scan();
 }
 observer = new MO((recs) => {
 if (_intMut) return;
+if (doc.hidden) return;
 if (!memOnly && Array.isArray(recs) && recs.length) {
 if (activeSection && activePanel?.contains(activeSection) && recs.every((sr) => { var st = sr?.target, sel = st && (st.nodeType === 1 ? st : st.parentElement); return sel && activeSection.contains(sel); })) return;
 if (!activePanel) {
 var rel = recs.some((r) => {
 var t = r?.target, el = t && (t.nodeType === 1 ? t : t.parentElement);
 if (!el?.closest) return true;
-return (r.type === "characterData" || r.type === "attributes") ? Boolean(el.closest(ctrlSel)) : Boolean(el.closest(ctrlSel) || !el.closest(noiseSel));
+if (el.closest(ctrlSel)) return true;
+if (r.type === "characterData" || r.type === "attributes") return false;
+return _hasCtrl(r.addedNodes) || _hasCtrl(r.removedNodes);
 });
 if (!rel) return;
 }

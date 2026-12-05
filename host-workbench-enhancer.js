@@ -1549,22 +1549,34 @@
     function syncOverviewChatCenter() {
       if (isDead() || !doc?.querySelectorAll) return;
       const hosts = qa(doc, '[data-testid="overview-panel-host"]');
-      mut(() => {
-        for (const host of hosts) {
-          const cv = qs(host, S_CV);
-          if (!cv) continue;
-          const gutter = qs(host, '[data-testid="overview-panel-host-gutter"]');
-          let pad = 0;
-          if (gutter && !gutter.hidden && !ha(gutter, 'data-ending-style') && (gutter.offsetWidth || 0) > 40) {
-            const hR = host.getBoundingClientRect?.();
-            const gR = gutter.getBoundingClientRect?.();
-            if (hR && gR && hR.width > 0 && gR.width > 40) {
-              const occ = Math.round(hR.right - gR.left);
-              if (occ >= 120 && hR.width - occ >= 640) pad = occ;
-            }
+      if (!hosts.length) return;
+      const plans = [];
+      for (const host of hosts) {
+        const cv = qs(host, S_CV);
+        if (!cv) continue;
+        const gutter = qs(host, '[data-testid="overview-panel-host-gutter"]');
+        let pad = 0;
+        if (gutter && !gutter.hidden && !ha(gutter, 'data-ending-style') && (gutter.offsetWidth || 0) > 40) {
+          const hR = host.getBoundingClientRect?.();
+          const gR = gutter.getBoundingClientRect?.();
+          if (hR && gR && hR.width > 0 && gR.width > 40) {
+            const occ = Math.round(hR.right - gR.left);
+            if (occ >= 120 && hR.width - occ >= 640) pad = occ;
           }
-          if (pad > 0) {
-            const px = `${pad}px`;
+        }
+        const curPad = cv.style?.getPropertyValue?.('--ag-ov-pad') || '';
+        const hasPadAttr = ha(cv, 'data-ag-ov-pad');
+        if (pad > 0) {
+          const px = `${pad}px`;
+          if (curPad !== px || !hasPadAttr) plans.push({ cv, px });
+        } else if (hasPadAttr || curPad) {
+          plans.push({ cv, px: '' });
+        }
+      }
+      if (!plans.length) return;
+      mut(() => {
+        for (const { cv, px } of plans) {
+          if (px) {
             if (cv.style?.getPropertyValue?.('--ag-ov-pad') !== px) cv.style?.setProperty?.('--ag-ov-pad', px);
             setA(cv, 'data-ag-ov-pad', '1');
           } else {

@@ -357,8 +357,8 @@
     mutate(() => {
       const hasMainCss = Boolean(doc.getElementById?.('ag-prism-css'));
       try {
-        if (doc.head && !hasMainCss && !doc.getElementById?.(SETTINGS_STYLE_ID)) {
-          const stEl = doc.createElement('style'); stEl.id = SETTINGS_STYLE_ID; stEl.textContent = SETTINGS_FALLBACK_CSS; ap(doc.head, stEl);
+        if (doc.head && !doc.getElementById?.(SETTINGS_STYLE_ID)) {
+          const stEl = doc.createElement('style'); stEl.id = SETTINGS_STYLE_ID; stEl.setAttribute('data-ag-fallback', '1'); stEl.textContent = SETTINGS_FALLBACK_CSS; ap(doc.head, stEl);
         }
       } catch {}
 
@@ -565,7 +565,7 @@
               const detachMo = new MO(() => {
                 if (sec.isConnected === false) { try { detachMo.disconnect(); } catch {} sec.__prismDetachMo = null; }
               });
-              detachMo.observe(watchRoot, { childList: true, subtree: true });
+              detachMo.observe(watchRoot, { childList: true, subtree: false });
               sec.__prismDetachMo = detachMo;
             } catch {}
           }

@@ -1187,7 +1187,8 @@
             return;
           }
         }
-        if (cl(t, 'button, [role="button"]')) {
+        const btn = cl(t, 'button, [role="button"]');
+        if (btn && cl(btn, '[data-testid="conversation-view"]')) {
           scheduleChipSyncDebounce();
         }
       } catch {}
@@ -1246,7 +1247,13 @@
       try {
         const t = ev?.target;
         if (isDead() || !t?.closest) return;
-        if (typeof win?.__agPrismInlineDiffCall !== 'function' || cl(t, '.ag-cs-inline-diff-box')) {
+        if (
+          t === doc?.documentElement ||
+          t === doc?.body ||
+          typeof win?.__agPrismInlineDiffCall !== 'function' ||
+          !cl(t, '[data-testid="autoscroll-viewport"], [data-testid="conversation-view"], [data-ag-diff-chip="1"]') ||
+          cl(t, '.ag-cs-inline-diff-box')
+        ) {
           clearHoverPrefetchTimer();
           return;
         }

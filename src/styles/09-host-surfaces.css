@@ -5,7 +5,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-menu-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
     overflow: hidden;
@@ -607,7 +606,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-popover-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
   }
@@ -629,7 +627,7 @@ html[data-ag-cs-style] {
       pointer-events: none;
       background-color: var(--ag-cs-border-1);
       opacity: .72;
-      transition: background-color 140ms ease, opacity 140ms ease, width 140ms ease, height 140ms ease;
+      transition: background-color 140ms ease, opacity 140ms ease;
     }
 
     &:is([data-orientation="horizontal"], [aria-orientation="horizontal"], .cursor-row-resize)::before {
@@ -810,7 +808,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-menu-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     color: var(--foreground) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
@@ -826,7 +823,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-menu-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     color: var(--foreground) !important;
     font-family: var(--font-sans) !important;
@@ -867,7 +863,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-menu-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
 

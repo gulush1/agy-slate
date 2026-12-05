@@ -617,6 +617,12 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
       if (heatTipEl && heatTipEl !== target && typeof heatTipEl.removeAttribute === 'function') heatTipEl.removeAttribute('data-shown');
     };
 
+    const estimateHeatTipWidth = (s) => {
+      let w = 22;
+      for (let i = 0; i < s.length; i++) w += s.charCodeAt(i) > 0x2e80 ? 11.5 : 6.6;
+      return Math.max(88, Math.min(280, Math.round(w)));
+    };
+
     const flushHeatTip = () => {
       heatTipRaf = 0;
       const cell = pendingHeatCell;
@@ -626,9 +632,8 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
       const tipText = cell.getAttribute('data-tip');
       if (!tipText) return;
       shownHeatCell = cell;
-      runGuardedMut(() => {
-        if (tipNode.textContent !== tipText) tipNode.textContent = tipText;
-      });
+      const prevText = tipNode.textContent;
+      const textChanged = prevText !== tipText;
       const gW = grid.clientWidth || 480, gH = grid.clientHeight || 96;
       let cL = cell.offsetLeft || 0, cT = cell.offsetTop || 0;
       const op = cell.offsetParent;
@@ -637,8 +642,10 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
         cT += op.offsetTop || 0;
       }
       const cW = cell.offsetWidth || 10, cH = cell.offsetHeight || 10;
-      const tipW = tipNode.offsetWidth > 0 ? tipNode.offsetWidth : Math.max(88, Math.min(260, tipText.length * 8 + 20));
-      const tipH = tipNode.offsetHeight > 0 ? tipNode.offsetHeight : 24;
+      const measuredTipW = !textChanged ? tipNode.offsetWidth : 0;
+      const measuredTipH = prevText ? tipNode.offsetHeight : 0;
+      const tipW = measuredTipW > 0 ? measuredTipW : estimateHeatTipWidth(tipText);
+      const tipH = measuredTipH > 0 ? measuredTipH : 26;
       const bH = gH - cT - cH;
       let left, top;
       if (cT >= tipH + 6) {
@@ -655,6 +662,7 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
         top = Math.max(2, cT + 2);
       }
       runGuardedMut(() => {
+        if (textChanged) tipNode.textContent = tipText;
         tipNode.style.transform = `translate3d(${Math.round(left)}px,${Math.round(top)}px,0)`;
         setAttrIfChanged(tipNode, 'data-shown', 'true');
       });

@@ -220,7 +220,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     justify-content: center !important;
     flex-shrink: 0 !important;
     cursor: pointer !important;
-    transition: filter 120ms ease, background-color 120ms ease !important;
+    transition: background-color 120ms ease !important;
   }
 
   & :is([data-testid="send-button-loading"], [data-testid="send-button-submitting"]) {
@@ -256,8 +256,9 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     border-radius: 0 !important;
     background-color: currentColor !important;
     background-image: none !important;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.15' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat !important;
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.15' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat !important;
+    --_m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.15' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat;
+    mask: var(--_m) !important;
+    -webkit-mask: var(--_m) !important;
     pointer-events: none !important;
   }
 
@@ -968,6 +969,10 @@ html[data-ag-cs-style][data-ag-cs-accent="mono"] .ag-cs-model-glyph {
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 
+html[data-ag-cs-style][data-ag-cs-ambient="0"] .ag-cs-orch-track::after {
+  display: none !important;
+}
+
 .ag-cs-crab {
   position: absolute;
   right: 6px;
@@ -1176,7 +1181,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-menu-bg, #28282A) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .09)) !important;
     box-shadow: 0 10px 28px -6px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .30) !important;
     overflow: hidden !important;
@@ -1271,7 +1275,6 @@ html[data-ag-cs-style] {
     background-color: var(--ag-cs-menu-bg, #262628) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .09)) !important;
     box-shadow: 0 16px 40px -8px rgba(0, 0, 0, .58), 0 4px 12px rgba(0, 0, 0, .34) !important;
     padding: 8px 10px 6px !important;
@@ -1376,8 +1379,9 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     }
 
     & [data-testid="send-button"]::after {
-      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat !important;
-      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat !important;
+      --_m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat;
+      mask: var(--_m) !important;
+      -webkit-mask: var(--_m) !important;
     }
 
     & .agy-composer-footer :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]),

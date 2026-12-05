@@ -34,6 +34,7 @@ const {
   shouldEnableHomeStudio,
   buildHomeStudioChannelExpression,
   HOME_STUDIO_REMOVE_EXPRESSION,
+  buildMdReaderChannelExpression,
   getExpressionCodeHash,
 } = require('./cdp');
 
@@ -387,6 +388,10 @@ async function injectOnce() {
     homeStudioEnabled && typeof buildHomeStudioChannelExpression === 'function'
       ? buildHomeStudioChannelExpression(cfgNow, CHANNEL_CACHE_OPTS)
       : '';
+  const mdReaderExpr =
+    typeof buildMdReaderChannelExpression === 'function'
+      ? buildMdReaderChannelExpression(null, CHANNEL_CACHE_OPTS)
+      : '';
 
   for (const page of targets) {
     let session = null;
@@ -395,6 +400,9 @@ async function injectOnce() {
       const res = await session.evaluate(expr);
       if (settingsExpr) {
         await session.evaluate(settingsExpr).catch(() => {});
+      }
+      if (mdReaderExpr) {
+        await session.evaluate(mdReaderExpr).catch(() => {});
       }
       if (mascotExpr) {
         await session.evaluate(mascotExpr).catch(() => {});
@@ -866,6 +874,17 @@ async function watch() {
               const hsExpr = buildHomeStudioChannelExpression(readConfig(), CHANNEL_CACHE_OPTS);
               if (hsExpr) {
                 const evalParams = { expression: hsExpr, returnByValue: true };
+                if (typeof executionContextId === 'number' && executionContextId > 0) evalParams.contextId = executionContextId;
+                await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
+              }
+            }
+            return;
+          }
+          if (parsed && parsed.action === 'request-md-reader') {
+            if (typeof buildMdReaderChannelExpression === 'function') {
+              const mrExpr = buildMdReaderChannelExpression(null, CHANNEL_CACHE_OPTS);
+              if (mrExpr) {
+                const evalParams = { expression: mrExpr, returnByValue: true };
                 if (typeof executionContextId === 'number' && executionContextId > 0) evalParams.contextId = executionContextId;
                 await entry.session.send('Runtime.evaluate', evalParams).catch(() => {});
               }

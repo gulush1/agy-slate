@@ -438,7 +438,7 @@
     const dc = opts.doc || W.document;
     const de = () => dc?.documentElement;
     const pollMs = Math.max(250, +opts.pollIntervalMs || 2000);
-    const idlePollMs = Math.max(pollMs, 3000);
+    const idlePollMs = Math.max(pollMs, 15000);
     const ti = (t) => `[${D_PREFIX}testid="${t}"]`;
 
     const H = (tag, attrs, kids) => {
@@ -506,6 +506,7 @@
     let selectedQuotaGroup = '';
     let lastPayload = null;
     let lastDomSig = '';
+    let hydrated = false;
     let reqSeq = 0;
 
     const st = {
@@ -605,7 +606,7 @@
       curPollIntervalMs = op() ? pollMs : idlePollMs;
       pollTimer = setTimeout(async () => {
         pollTimer = null;
-        if (!isInactive() && !isHidden()) await sync();
+        if (!isInactive() && !isHidden()) await sync({ passive: true });
         schedulePoll();
       }, curPollIntervalMs);
       pollTimer?.unref?.();
@@ -619,27 +620,27 @@
         const p = gR(convOf(ho));
         const hasPane = Number.isFinite(p?.right) && p.width > 120;
         const maxW = hasPane ? Math.max(140, p.width - 16) : w > 24 ? w - 16 : 0;
-        if (maxW) sp(cd, 'max-width', `${Math.round(maxW)}px`);
-        if (w <= 0 && !hasPane) return;
+        const canMeasure = w > 0 || hasPane;
+        const cardRect = canMeasure ? gR(cl(ho, '.surface-composer-card,' + ti('agent-input-box'))) : null;
         const s = cd.style;
+        let x = parseFloat(s.left);
+        const r = Number.isFinite(x) ? NaN : parseFloat(s.right);
+        const q = !canMeasure || Number.isFinite(x) || Number.isFinite(r) ? null : gR(cd);
+        const pvCx = q?.width > 0 ? parseFloat(s.getPropertyValue('--pv-cx')) || 0 : 0;
+        if (maxW) sp(cd, 'max-width', `${Math.round(maxW)}px`);
+        if (!canMeasure) return;
         const t = Math.min(308, maxW || w - 24);
-        const cardRect = gR(cl(ho, '.surface-composer-card,' + ti('agent-input-box')));
         const a = hasPane ? Math.max(8, p.left + 8) : 12;
         const b = hasPane
           ? Math.min(w > 0 ? w - 8 : p.right - 8, p.right - 8)
           : cardRect?.right > 0
           ? Math.min(w - 12, cardRect.right)
           : w - 12;
-        let x = parseFloat(s.left);
         if (!Number.isFinite(x)) {
-          const r = parseFloat(s.right);
           if (Number.isFinite(r)) {
             x = (w || b + 12) - r - t;
-          } else {
-            const q = gR(cd);
-            if (q?.width > 0) {
-              x = q.left - (parseFloat(s.getPropertyValue('--pv-cx')) || 0);
-            }
+          } else if (q?.width > 0) {
+            x = q.left - pvCx;
           }
         }
         if (Number.isFinite(x)) {
@@ -947,6 +948,7 @@
       segs = [];
       st.hs = -1;
       lastPayload = null;
+      hydrated = false;
       st.g = '';
     };
 
@@ -1136,7 +1138,11 @@
       vialDebug: null,
     });
 
-    const sync = async () => {
+    const isFallbackHost = (h) =>
+      Boolean(h && (h.id === PID || ga(h, D_PREFIX + PR + 'fallback') === '1' || ga(h, D_PREFIX + PID) != null));
+    const isExternalHost = (h) => Boolean(h && !isFallbackHost(h));
+
+    const sync = async (syncOpts) => {
       if (isInactive()) {
         stopPoll();
         return getDebugState();
@@ -1150,10 +1156,15 @@
           return id && UUID_RE.test(id) ? id : W.location?.pathname?.match?.(/\/c\/([\da-f-]{36})/i)?.[1] || null;
         }) || null;
 
+      const passive = !!syncOpts?.passive;
+      const force = !!syncOpts?.force;
+      const cardOpen = op();
+      const skipDaemonRpc = passive && !force && !cardOpen && hydrated && isExternalHost(ho);
+
       return (pendingPoll = (async () => {
         let r = 0;
         let er = 0;
-        if (ah?.getMetrics) {
+        if (ah?.getMetrics && !(skipDaemonRpc && ah.__prismFallback)) {
           r = await withTimeout(
             (async () => ah.getMetrics({ conversationId: cid, force: false }))().catch(() => {
               er = 1;
@@ -1163,7 +1174,7 @@
           );
           if (!r && er) r = await withTimeout(safe(() => ah.getMetrics()), 600);
         }
-        if ((!r || !r.groups?.length) && !ah?.__prismFallback) {
+        if ((!r || !r.groups?.length) && !ah?.__prismFallback && !skipDaemonRpc) {
           const b = await fetchMetricsBridge(cid);
           if (b) {
             const rs = r?.speed;
@@ -1178,7 +1189,13 @@
               : b;
           }
         }
-        if (!isInactive() && ho) ingestMetrics(r || null);
+        if (skipDaemonRpc && r && !r.groups?.length && lastPayload?.groups?.length) {
+          r = { ...r, groups: lastPayload.groups };
+        }
+        if (!isInactive() && ho) {
+          if (!skipDaemonRpc) hydrated = true;
+          ingestMetrics(r || null);
+        }
         pendingPoll = null;
         return getDebugState();
       })());
@@ -1200,7 +1217,7 @@
       if (isHidden()) {
         stopPoll();
       } else if (!isTelemetryOff()) {
-        sync();
+        sync({ passive: !op() });
         schedulePoll();
       }
     };

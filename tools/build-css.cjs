@@ -12,6 +12,11 @@ const path = require('node:path');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DEFAULT_SRC_DIR = path.join(ROOT_DIR, 'src', 'styles');
 const DEFAULT_OUT_FILE = path.join(ROOT_DIR, 'style.css');
+const DEFERRED_STYLE_BUNDLES = Object.freeze({
+  '07-settings-panel.css': 'lib/settings-panel.css',
+  '11-md-reader.css': 'lib/md-reader.css',
+  '12-home-studio-panel.css': 'lib/home-studio.css',
+});
 
 const BG_LONGHAND_RE = /^background-(?:color|image|position|size|repeat)$/;
 const BORDER_LONGHAND_RE = /^border-(?:top|right|bottom|left|color|width|style)$/;
@@ -164,6 +169,30 @@ function checkBlockForCssomTraps(frame, label) {
   }
 }
 
+function hasHasPseudoSelector(sel) {
+  if (!sel || sel.startsWith('@')) return false;
+  let quote = '';
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === ':' && sel.slice(i, i + 5).toLowerCase() === ':has(') {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Validates exact {}, (), [] balance, clean string/comment termination,
  * and CSSOM flattener traps across every declaration block.
@@ -262,6 +291,11 @@ function lintCssSource(css, label) {
       }
       const parent = stack[stack.length - 1];
       const sel = flushPendingDeclPrefix(parent);
+      if (hasHasPseudoSelector(sel)) {
+        throw new Error(
+          `${label}:${line}: forbidden :has() selector "${sel}" — :has() triggers Blink full-document invalidation`
+        );
+      }
       stack.push({ selector: sel || '<anonymous>', startLine: line, ownDecls: '', buf: '' });
       continue;
     }
@@ -419,10 +453,41 @@ function minifyCssCompact(css) {
   return res;
 }
 
+function writeAtomicUtf8(filePath, content) {
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const tmpFile = `${filePath}.tmp-${process.pid}`;
+  fs.writeFileSync(tmpFile, content, 'utf8');
+  fs.renameSync(tmpFile, filePath);
+}
+
+function compileCssBundle(combinedSource, lintLabel, outFile, shouldWrite) {
+  lintCssSource(combinedSource, lintLabel);
+  const compiled = minifyCssCompact(combinedSource);
+  const compiledCheck = lintCssSource(compiled, path.basename(outFile));
+  if (shouldWrite) {
+    writeAtomicUtf8(outFile, compiled);
+  }
+  const bytes = Buffer.byteLength(compiled, 'utf8');
+  const lines = compiled ? compiled.split('\n').length - 1 : 0;
+  return {
+    css: compiled,
+    bytes,
+    lines,
+    blocksChecked: compiledCheck.blocksChecked,
+  };
+}
+
 function buildCss(options = {}) {
-  const rootDir = options.rootDir ? path.resolve(options.rootDir) : ROOT_DIR;
-  const srcDir = options.srcDir ? path.resolve(options.srcDir) : path.join(rootDir, 'src', 'styles');
-  const outFile = options.outFile ? path.resolve(options.outFile) : path.join(rootDir, 'style.css');
+  const deferredRoot = options.rootDir
+    ? path.resolve(options.rootDir)
+    : options.outFile
+      ? path.dirname(path.resolve(options.outFile))
+      : ROOT_DIR;
+  const srcDir = options.srcDir ? path.resolve(options.srcDir) : path.join(deferredRoot, 'src', 'styles');
+  const outFile = options.outFile ? path.resolve(options.outFile) : path.join(deferredRoot, 'style.css');
   const shouldWrite = options.write !== false;
 
   if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) {
@@ -439,7 +504,9 @@ function buildCss(options = {}) {
   }
 
   const fileStats = [];
-  const chunks = [];
+  const coreStats = [];
+  const coreChunks = [];
+  const deferredSources = [];
   let sourceBytes = 0;
   let totalBlocks = 0;
 
@@ -453,34 +520,47 @@ function buildCss(options = {}) {
     const { blocksChecked } = lintCssSource(text, path.posix.join('src/styles', name));
     sourceBytes += raw.length;
     totalBlocks += blocksChecked;
-    fileStats.push({ name, bytes: raw.length, blocks: blocksChecked });
-    chunks.push(text);
+    const entryStat = { name, bytes: raw.length, blocks: blocksChecked };
+    fileStats.push(entryStat);
+    const deferredTarget = DEFERRED_STYLE_BUNDLES[name];
+    if (deferredTarget) {
+      deferredSources.push({ name, target: deferredTarget, text });
+    } else {
+      coreStats.push(entryStat);
+      coreChunks.push(text);
+    }
   }
 
-  const combined = chunks.join('\n');
-  lintCssSource(combined, 'combined-sources');
-  const compiled = minifyCssCompact(combined);
-  const compiledCheck = lintCssSource(compiled, path.basename(outFile));
+  const combined = coreChunks.join('\n');
+  const coreBundle = compileCssBundle(combined, 'combined-sources', outFile, shouldWrite);
 
-  if (shouldWrite) {
-    const tmpFile = `${outFile}.tmp-${process.pid}`;
-    fs.writeFileSync(tmpFile, compiled, 'utf8');
-    fs.renameSync(tmpFile, outFile);
+  const deferred = {};
+  for (const item of deferredSources) {
+    const defOutFile = path.join(deferredRoot, ...item.target.split('/'));
+    const defBundle = compileCssBundle(item.text, path.posix.join('src/styles', item.name), defOutFile, shouldWrite);
+    deferred[item.target] = {
+      source: item.name,
+      outFile: defOutFile,
+      css: defBundle.css,
+      bytes: defBundle.bytes,
+      lines: defBundle.lines,
+      blocksChecked: defBundle.blocksChecked,
+    };
   }
-
-  const outputBytes = Buffer.byteLength(compiled, 'utf8');
-  const lines = compiled ? compiled.split('\n').length - 1 : 0;
 
   return {
     ok: true,
     outFile,
     files: fileStats,
+    coreFiles: coreStats,
     sourceBytes,
-    outputBytes,
-    lines,
+    outputBytes: coreBundle.bytes,
+    bytes: coreBundle.bytes,
+    lines: coreBundle.lines,
     blocksChecked: totalBlocks,
-    compiledBlocks: compiledCheck.blocksChecked,
-    css: compiled,
+    compiledBlocks: coreBundle.blocksChecked,
+    css: coreBundle.css,
+    deferred,
   };
 }
 
@@ -488,8 +568,12 @@ if (require.main === module) {
   try {
     const prevBytes = fs.existsSync(DEFAULT_OUT_FILE) ? fs.statSync(DEFAULT_OUT_FILE).size : 0;
     const res = buildCss();
+    const deferredSummary = Object.entries(res.deferred || {})
+      .map(([relOut, info]) => `${relOut} (${info.bytes} B, ${info.lines} lines)`)
+      .join(', ');
     console.log(
-      `[build-css] PASS: ${res.files.length} files (${res.sourceBytes} B src) -> ${path.relative(ROOT_DIR, res.outFile)} (${res.outputBytes} B, ${res.lines} lines, prev ${prevBytes} B, ${res.blocksChecked} blocks checked)`
+      `[build-css] PASS: ${res.files.length} files (${res.sourceBytes} B src) -> ${path.relative(ROOT_DIR, res.outFile)} (${res.coreFiles.length} core, ${res.outputBytes} B, ${res.lines} lines, prev ${prevBytes} B, ${res.blocksChecked} blocks checked)` +
+        (deferredSummary ? ` | deferred: ${deferredSummary}` : '')
     );
   } catch (err) {
     console.error(`[build-css] FAIL: ${err && err.message ? err.message : String(err)}`);
@@ -501,4 +585,5 @@ module.exports = {
   buildCss,
   lintCssSource,
   minifyCssCompact,
+  DEFERRED_STYLE_BUNDLES,
 };
