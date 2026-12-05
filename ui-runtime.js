@@ -281,7 +281,7 @@
     if (any('palette|lightPreset|accentTone|ambientIntensity|cornerStyle|chatFont|codeFont|codeLigatures')) dirtyFlags.t = true;
     if (any('accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|language')) dirtyFlags.c = true;
     if (any('homeLayout|motionLevel|language')) dirtyFlags.r = true;
-    if (any('sidebarRestyle|sidebarCompact|language')) dirtyFlags.s = true;
+    if (any('sidebarRestyle|sidebarCompact|language|palette')) dirtyFlags.s = true;
   };
 
   const persistAndApplyConfigPatch = (rawPatch, emitSingleKey = null) => {
@@ -1943,13 +1943,14 @@
               dgWrapEl.isConnected
             ) {
               const wrapPinned = Boolean(cl(dgWrapEl, '[data-sidebar-section-id="pinned"]'));
+              const skipDates = getEffectivePalette() === 'claude';
               let fastMuts = null;
               const checkSlot = (c) => {
                 if (!isElementLike(c) || c.parentElement !== dgWrapEl) return;
                 const isSticky = c.style?.position === 'sticky';
                 const slotIdx = isSticky ? -1 : readSlotIdx(c, -1);
                 const pinned = isSticky || wrapPinned || ga(c, 'data-sidebar-section-id') === 'pinned';
-                const entry = !pinned ? dgCachedBuckets.get(slotIdx) : null;
+                const entry = !skipDates && !pinned ? dgCachedBuckets.get(slotIdx) : null;
                 const wantGrp = entry ? entry.label : null;
                 const wantFirst = Boolean(entry && entry.first);
                 const wantProj = !pinned && dgCachedIndent.has(slotIdx);
@@ -2099,13 +2100,14 @@
 
     let muts = null;
     const wrapInPinned = Boolean(cl(wrap, '[data-sidebar-section-id="pinned"]'));
+    const skipDates = getEffectivePalette() === 'claude';
     for (let i = 0; i < kids.length; i++) {
       const c = kids[i];
       if (!isElementLike(c)) continue;
       const isSticky = c.style?.position === 'sticky';
       const isPinned = wrapInPinned || ga(c, 'data-sidebar-section-id') === 'pinned';
       const slotIdx = readSlotIdx(c, i);
-      const entry = !isSticky && !isPinned ? bucketByIdx.get(slotIdx) : null;
+      const entry = !skipDates && !isSticky && !isPinned ? bucketByIdx.get(slotIdx) : null;
       const wantGrp = entry ? entry.label : null;
       const wantFirst = Boolean(entry && entry.first);
       const wantProj = !isSticky && !isPinned && indentByIdx.has(slotIdx);
