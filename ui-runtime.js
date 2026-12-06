@@ -929,48 +929,80 @@
       }
       return { rest, items };
     };
-    const evalCompoundAttrs = (seg) => {
-      const rIs = extractPseudo(seg, 'is');
-      for (const inner of rIs.items) {
-        const parts = splitC(inner);
-        let anyAlive = false;
-        for (const p of parts) {
-          if (evalCompoundAttrs(p.trim())) { anyAlive = true; break; }
+    const splitTopComb = (s) => {
+      const segs = [];
+      for (let i = 0, d = 0, q = '', st = 0; i <= s.length; i++) {
+        const c = s[i];
+        if (c === '\\') { i++; continue; }
+        if (q) { if (c === q) q = ''; continue; }
+        if (c === '"' || c === "'") q = c;
+        else if (c === '(' || c === '[') d++;
+        else if (c === ')' || c === ']') { if (d > 0) d--; }
+        else if (!c || (d === 0 && (c === ' ' || c === '\t' || c === '>' || c === '+' || c === '~'))) {
+          if (i > st) {
+            const seg = s.slice(st, i).trim();
+            if (seg) segs.push(seg);
+          }
+          st = i + 1;
         }
-        if (!anyAlive) return false;
       }
-      const rNot = extractPseudo(rIs.rest, 'not');
+      return segs;
+    };
+    const evalCompoundAttrs = (seg, hostTag = '') => {
+      const rIs = seg.includes(':is(') ? extractPseudo(seg, 'is') : { rest: seg, items: [] };
+      const rWhere = rIs.rest.includes(':where(') ? extractPseudo(rIs.rest, 'where') : { rest: rIs.rest, items: [] };
+      const rNot = rWhere.rest.includes(':not(') ? extractPseudo(rWhere.rest, 'not') : { rest: rWhere.rest, items: [] };
+      const plain = rNot.rest;
+      const tm = /^(html|body)(?![a-zA-Z0-9_-])/i.exec(plain.trim());
+      const curTag = tm ? tm[1].toLowerCase() : hostTag;
+      if (activeAttrs.theme === 'dark') {
+        if (/\[data-agy-theme=["']?light["']?\]|\.(?:theme-light|light-theme)(?![a-zA-Z0-9_-])/.test(plain)) return false;
+        if ((curTag === 'body' || curTag === 'html') && /\.light(?![a-zA-Z0-9_-])/.test(plain)) return false;
+      } else if (activeAttrs.theme === 'light') {
+        if (/\[data-agy-theme=["']?dark["']?\]|\.(?:theme-dark|dark-theme)(?![a-zA-Z0-9_-])/.test(plain)) return false;
+        if ((curTag === 'body' || curTag === 'html') && /\.dark(?![a-zA-Z0-9_-])/.test(plain)) return false;
+      }
+      const re = /\[data-ag-(?:cs|prism)-([a-z-]+)="([^"]*)"\]/g;
+      let m;
+      while ((m = re.exec(plain))) {
+        const k = m[1], v = m[2];
+        if ((k in activeAttrs) && activeAttrs[k] !== v) return false;
+      }
       for (const inner of rNot.items) {
         const parts = splitC(inner);
         for (const p of parts) {
           if (matchAttrToken(p.trim()) === true) return false;
         }
       }
-      const re = /\[data-ag-(?:cs|prism)-([a-z-]+)="([^"]*)"\]/g;
-      let m;
-      while ((m = re.exec(rNot.rest))) {
-        const k = m[1], v = m[2];
-        if ((k in activeAttrs) && activeAttrs[k] !== v) return false;
+      for (const inner of rIs.items) {
+        const parts = splitC(inner);
+        let anyAlive = false;
+        for (const p of parts) {
+          if (checkBranchAlive(p, curTag)) { anyAlive = true; break; }
+        }
+        if (!anyAlive) return false;
+      }
+      for (const inner of rWhere.items) {
+        const parts = splitC(inner);
+        let anyAlive = false;
+        for (const p of parts) {
+          if (checkBranchAlive(p, curTag)) { anyAlive = true; break; }
+        }
+        if (!anyAlive) return false;
       }
       return true;
     };
-    const isBranchAlive = (sel) => {
+    const checkBranchAlive = (sel, hostTag = '') => {
       const s = sel.trim();
       if (!s) return false;
-      if (activeAttrs.theme === 'dark' && /(?<!:not\([^)]*)\.(?:theme-light|light-theme)\b/.test(s)) return false;
-      if (!s.startsWith('html')) return true;
-      let d = 0, q = '', sep = s.length;
-      for (let i = 0; i < s.length; i++) {
-        const c = s[i];
-        if (c === '\\') { i++; continue; }
-        if (q) { if (c === q) q = ''; continue; }
-        if (c === '"' || c === "'") q = c;
-        else if (c === '(' || c === '[') d++;
-        else if (c === ')' || c === ']') d--;
-        else if (d === 0 && (c === ' ' || c === '>' || c === '+' || c === '~')) { sep = i; break; }
+      const segs = splitTopComb(s);
+      if (!segs.length) return false;
+      for (let i = 0; i < segs.length; i++) {
+        if (!evalCompoundAttrs(segs[i], i === 0 ? hostTag : '')) return false;
       }
-      return evalCompoundAttrs(s.slice(0, sep));
+      return true;
     };
+    const isBranchAlive = (sel) => checkBranchAlive(sel, '');
     const hasTopComb = (p) => {
       let pd = 0, pq = '';
       for (let i = 0; i < p.length; i++) {
@@ -1053,7 +1085,7 @@
       const out = [];
       for (const a of alive) {
         const exp = expRightmostIs(a);
-        for (const e of exp) out.push(e);
+        for (const e of exp) if (isBranchAlive(e)) out.push(e);
       }
       return out.join(',');
     };
@@ -1104,11 +1136,22 @@
     }
   };
 
+  const syncDeferredSheetState = (id, shouldEnable) => {
+    const el = byId(id);
+    if (!el) return;
+    const off = !shouldEnable;
+    if (el.disabled !== off) el.disabled = off;
+    try { if (el.sheet && el.sheet.disabled !== off) el.sheet.disabled = off; } catch {}
+  };
+
   const refreshOpenUiForLanguage = () => {
     const inHero = !!(qs(D, '.agy-home [data-testid="home-greeting"]'));
-    if (inHero && cfg.homeLayout === 'studio' && !isHomeStudioChannelReady()) requestHomeStudioChannelIfNeeded();
+    const homeOn = inHero && cfg.homeLayout === 'studio';
+    syncDeferredSheetState('ag-prism-home-studio-css', homeOn);
+    syncDeferredSheetState('ag-prism-studio-v101-css', homeOn);
+    if (homeOn && !isHomeStudioChannelReady()) requestHomeStudioChannelIfNeeded();
     homeStudioCtl.syncGreeting(inHero);
-    if (inHero && cfg.homeLayout === 'studio') homeStudioCtl.renderHomePanel(true);
+    if (homeOn) homeStudioCtl.renderHomePanel(true);
     syncComposers(null);
     ensureSettingsSection();
     try { hostEnhancerCtl.onThemeChange?.(false); hostEnhancerCtl.sync?.(); } catch {}
@@ -1275,7 +1318,7 @@
         setAttrIfChanged(ov, 'data-ag-cs-model-overlay', '1');
         const pos = ov.parentElement;
         if (pos && pos.getAttribute('role') === 'presentation' && !pos.hasAttribute('data-ag-cs-model-pos')) {
-          const isResizingNow = ga(h, 'data-ag-cs-resizing') === '1';
+          const isResizingNow = isResizingActive;
           const needSlider = getEffortSliderMode() !== 'off';
           const sliderReady = !needSlider || Boolean(qs(panel, '.ces-ag-section'));
           if (!isResizingNow && sliderReady) {
@@ -1451,6 +1494,84 @@
   };
 
   let latestPrimaryModelInfo = null, latestPaneModelMap = new Map();
+  const POPUP_MENU_SEL = '[data-testid="permissions-menu"], [data-testid="slash-command-menu"], [data-testid="fastpick"], .agy-fastpick';
+  const trackedPopupEls = new Set();
+  const isPopupMenuEl = (el) => {
+    if (!isElementLike(el)) return false;
+    const tid = tidOf(el);
+    return tid === 'permissions-menu' || tid === 'slash-command-menu' || tid === 'fastpick' || clHas(el, 'agy-fastpick');
+  };
+  const isPopupOpenNow = (el) => {
+    if (!el || el[K_IC] === false || ga(el, 'data-state') === 'closed' || isHidEl(el, false)) return false;
+    for (let p = el[K_PE], d = 0; p && p !== D.body && d < 6; p = p[K_PE], d++) {
+      if (p.hidden || ha(p, 'hidden') || ga(p, 'aria-hidden') === 'true' || ga(p, 'data-state') === 'closed' || clHas(p, 'hidden')) return false;
+      const sd = gp(p, 'display'), sv = gp(p, 'visibility');
+      if (sd === 'none' || sv === 'hidden') return false;
+    }
+    return true;
+  };
+  const seedTrackedPopups = (root = D) => {
+    if (!root) return;
+    if (isPopupMenuEl(root)) trackedPopupEls.add(root);
+    if (typeof root.querySelectorAll === 'function') {
+      for (const pm of qa(root, POPUP_MENU_SEL)) trackedPopupEls.add(pm);
+    }
+  };
+  const hasBodyPortalRoot = () => {
+    const kids = D.body?.children;
+    if (!kids) return false;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i];
+      if (ha(k, 'data-base-ui-portal') || ha(k, 'data-radix-portal') || ha(k, 'data-floating-ui-portal')) return true;
+    }
+    return false;
+  };
+  const hasOpenComposerPopup = () => {
+    if (trackedPopupEls.size > 0) {
+      for (const el of trackedPopupEls) {
+        if (!el || el[K_IC] === false) { trackedPopupEls.delete(el); continue; }
+        if (isPopupOpenNow(el)) return true;
+      }
+    }
+    const ta = byId('typeahead-menu');
+    if (ta && !isHidEl(ta, false)) {
+      if (tidOf(ta) === 'slash-command-menu') {
+        trackedPopupEls.add(ta);
+        if (isPopupOpenNow(ta)) return true;
+      } else {
+        for (const hit of qa(ta, POPUP_MENU_SEL)) {
+          trackedPopupEls.add(hit);
+          if (isPopupOpenNow(hit)) return true;
+        }
+      }
+    }
+    const kids = D.body?.children;
+    if (!kids || kids.length === 0) return false;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i];
+      if (!k) continue;
+      const tg = tagU(k);
+      if (tg === 'SCRIPT' || tg === 'STYLE' || tg === 'LINK' || tg === 'NOSCRIPT') continue;
+      if (isPopupMenuEl(k)) {
+        trackedPopupEls.add(k);
+        if (isPopupOpenNow(k)) return true;
+        continue;
+      }
+      if (
+        ha(k, 'data-base-ui-portal') ||
+        ha(k, 'data-radix-portal') ||
+        ha(k, 'data-floating-ui-portal') ||
+        (k.id !== 'root' && k.id !== 'app' && !clHas(k, 'monaco-workbench') && !ha(k, 'data-ag-owned'))
+      ) {
+        const hits = qa(k, POPUP_MENU_SEL);
+        for (let j = 0; j < hits.length; j++) {
+          trackedPopupEls.add(hits[j]);
+          if (isPopupOpenNow(hits[j])) return true;
+        }
+      }
+    }
+    return false;
+  };
   const measureCrabClearanceAll = () => {
     const cards = AF(qa(D, `${S_IB} ${S_CC}`)), pri = resolveActivePrimaryCard(cards), priCv = findConvForTarget(pri, pri);
     const mOn = isMascotEnabled(), m = new Map(), pTk = new Set(), byCard = new Map();
@@ -1461,11 +1582,11 @@
     return { cards, primaryCard: pri, primaryConv: priCv, byCard };
   };
 
-  function syncComposers(measured, skipSparks = false) {
+  function syncComposers(measured, skipSparks = false, forceSparks = false) {
     const cPlan = measured?.cPlan || measureCrabClearanceAll(), { cards, primaryCard, primaryConv } = cPlan, ui = uiText(getLang()), mascotOn = isMascotEnabled(), hs = streamChoreoCtl.heroState;
     if (!measured) syncModelMenuRootAttrs(qs(D, MODEL_PANEL_SEL));
     if (!primaryCard || cl(primaryCard, S_SUB)) { const h = de(); if (ha(h, A_TKO)) ra(h, A_TKO); }
-    const inHomeCtx = Boolean(qs(D, '.agy-home')), basePathCtx = (inHomeCtx ? 'H:' : 'C:') + (W.location?.pathname || ''), paneModelMap = new Map();
+    const inHomeCtx = measured && 'inHome' in measured ? Boolean(measured.inHome) : Boolean(qs(D, '.agy-home')), basePathCtx = (inHomeCtx ? 'H:' : 'C:') + (W.location?.pathname || ''), paneModelMap = new Map();
     let primaryModelInfo = null;
     for (const card of cards) {
       const inputBox = cl(card, S_IB), zLayer = cl(inputBox, '.z-10'), isPrimary = card === primaryCard, inSubCard = Boolean(cl(card, S_SUB));
@@ -1509,11 +1630,9 @@
     latestPaneModelMap = paneModelMap;
     if (primaryCard || primaryConv) notifyActivePaneModules(primaryCard, primaryConv);
     const priPlan = primaryCard ? cPlan.byCard.get(primaryCard) : null;
-    const popupMenus = qa(D, '[data-testid="permissions-menu"], [data-testid="slash-command-menu"], [data-testid="fastpick"], .agy-fastpick');
-    let composerPopupOpen = false;
-    for (let i = 0; i < popupMenus.length; i++) {
-      if (!isHidEl(popupMenus[i], false)) { composerPopupOpen = true; break; }
-    }
+    const composerPopupOpen = !priPlan?.mo && mascotOn && primaryCard
+      ? (measured && 'composerPopupOpen' in measured ? measured.composerPopupOpen : hasOpenComposerPopup())
+      : false;
     const mascotShouldPeek = Boolean(
       priPlan?.mo ||
       composerPopupOpen ||
@@ -1527,7 +1646,7 @@
       notifyMascot('model-shift');
     }
     modelGlyphCtl.syncModelSelectorPanel?.(primaryModelInfo);
-    if (!skipSparks) streamChoreoCtl.syncThinkingSparks?.(primaryModelInfo, paneModelMap);
+    if (!skipSparks) streamChoreoCtl.syncThinkingSparks?.(primaryModelInfo, paneModelMap, forceSparks);
     if (measured && 'caretList' in measured) {
       smoothCaretCtl.applyMutations(measured.caretList, false);
     } else {
@@ -1576,6 +1695,9 @@
   }
 
   function ensureSettingsSection() {
+    const secEl = byId(SETTINGS_SEC_ID);
+    const settingsOpen = Boolean((secEl && secEl[K_IC] !== false) || qs(D, '[role="dialog"]'));
+    syncDeferredSheetState('ag-prism-settings-v101-css', settingsOpen);
     const settingsPanelMod = getSettingsPanelMod();
     const locMod = getLocalesMod();
     const hasFullLocales = Boolean(
@@ -1583,9 +1705,10 @@
     );
     const hasFullSettingsCss = Boolean(qs(D, '#ag-prism-settings-v101-css:not([data-ag-fallback])'));
     if (!settingsPanelMod || typeof settingsPanelMod.mountOrSyncSettingsSection !== 'function' || !hasFullLocales || !hasFullSettingsCss) {
-      requestSettingsChannelIfDialogOpen();
+      if (settingsOpen) requestSettingsChannelIfDialogOpen();
       if (!settingsPanelMod || typeof settingsPanelMod.mountOrSyncSettingsSection !== 'function' || !hasFullLocales) return;
     }
+    if (settingsOpen) syncDeferredSheetState('ag-prism-settings-v101-css', true);
     settingsPanelMod.mountOrSyncSettingsSection({
       version: VERSION,
       getLang,
@@ -1600,6 +1723,8 @@
       handledGroupClicks,
       runGuardedMut,
     });
+    const secAfter = byId(SETTINGS_SEC_ID);
+    syncDeferredSheetState('ag-prism-settings-v101-css', Boolean((secAfter && secAfter[K_IC] !== false) || settingsOpen));
   }
 
   // ── Pulse Context Bar Bridge ───────────────────────────────────────────
@@ -1885,45 +2010,56 @@
       } catch {}
     }
   };
-  const syncSidebarOverlayScrollbar = (sb) => {
-    if (destroyed || cfg.sidebarRestyle === false) return;
-    const sbEl = sb || qs(D, '[data-testid="conversation-list-sidebar"]');
-    const bars = qa(D.body, ':scope > [data-testid="overlay-scrollbar"][data-orientation="vertical"]');
-    if (!bars.length) return;
+  const measureSidebarOverlayScrollbar = (sbHint) => {
+    if (destroyed || cfg.sidebarRestyle === false) return null;
+    const sbEl = sbHint !== undefined ? sbHint : qs(D, '[data-testid="conversation-list-sidebar"]');
+    const bars = D.body ? qa(D.body, ':scope > [data-testid="overlay-scrollbar"][data-orientation="vertical"]') : [];
+    if (!bars.length) return { sbEl, ops: null };
     const sbR = sbEl ? rc(sbEl) : null;
     const sbValid = !!(sbR && sbR.width >= 20 && sbR.height >= 40);
-    runGuardedMut(() => {
-      for (let i = 0; i < bars.length; i++) {
-        const bar = bars[i];
-        let match = false;
-        if (sbValid && clHas(bar, 'fixed')) {
-          const rawLeft = bar.style?.left;
-          const rawTop = bar.style?.top;
-          let leftVal = rawLeft ? parseFloat(rawLeft) : NaN;
-          let topVal = rawTop ? parseFloat(rawTop) : NaN;
-          if (!Number.isFinite(leftVal)) {
-            if (ga(bar, 'data-ag-sb-scrollbar') === '1') continue;
-            const br = rc(bar);
-            if (br && br.width > 0 && br.height > 0) {
-              leftVal = br.left;
-              topVal = br.top;
-            }
-          }
-          if (Number.isFinite(leftVal) && leftVal >= sbR.right - 36 && leftVal <= sbR.right + 8) {
-            match = !Number.isFinite(topVal) || (topVal >= sbR.top - 24 && topVal <= sbR.bottom);
+    const ops = [];
+    for (let i = 0; i < bars.length; i++) {
+      const bar = bars[i];
+      let match = false;
+      if (sbValid && clHas(bar, 'fixed')) {
+        const rawLeft = bar.style?.left;
+        const rawTop = bar.style?.top;
+        let leftVal = rawLeft ? parseFloat(rawLeft) : NaN;
+        let topVal = rawTop ? parseFloat(rawTop) : NaN;
+        if (!Number.isFinite(leftVal)) {
+          if (ga(bar, 'data-ag-sb-scrollbar') === '1') continue;
+          const br = rc(bar);
+          if (br && br.width > 0 && br.height > 0) {
+            leftVal = br.left;
+            topVal = br.top;
           }
         }
+        if (Number.isFinite(leftVal) && leftVal >= sbR.right - 36 && leftVal <= sbR.right + 8) {
+          match = !Number.isFinite(topVal) || (topVal >= sbR.top - 24 && topVal <= sbR.bottom);
+        }
+      }
+      ops.push([bar, match]);
+    }
+    return { sbEl, ops };
+  };
+  const syncSidebarOverlayScrollbar = (sb, sbOverlayPlan = null) => {
+    if (destroyed || cfg.sidebarRestyle === false) return;
+    const plan = sbOverlayPlan || measureSidebarOverlayScrollbar(sb);
+    if (!plan || !plan.ops || !plan.ops.length) return;
+    runGuardedMut(() => {
+      for (let i = 0; i < plan.ops.length; i++) {
+        const [bar, match] = plan.ops[i];
         if (match) setAttrIfChanged(bar, 'data-ag-sb-scrollbar', '1');
-        else ra(bar, 'data-ag-sb-scrollbar');
+        else if (ha(bar, 'data-ag-sb-scrollbar')) ra(bar, 'data-ag-sb-scrollbar');
       }
     });
   };
-  const syncSidebarDateGroups = (force = false) => {
+  const syncSidebarDateGroups = (force = false, sbArg = undefined, sbOverlayPlan = null) => {
     if (destroyed || cfg.sidebarRestyle === false) return;
-    const sb = qs(D, '[data-testid="conversation-list-sidebar"]');
-    if (!sb) { detachDgWrapMo(); dgWrapEl = null; syncSidebarOverlayScrollbar(null); return; }
+    const sb = sbArg !== undefined ? sbArg : qs(D, '[data-testid="conversation-list-sidebar"]');
+    if (!sb) { detachDgWrapMo(); dgWrapEl = null; syncSidebarOverlayScrollbar(null, sbOverlayPlan); return; }
     boostSidebarVirtualizer(sb);
-    syncSidebarOverlayScrollbar(sb);
+    syncSidebarOverlayScrollbar(sb, sbOverlayPlan);
     const firstRow = qs(sb, '[data-testid="conversation-row-sidebar"]');
     if (!firstRow) {
       const stale = qa(D, '[data-ag-date-grp],[data-ag-date-first]');
@@ -2167,7 +2303,7 @@
   const RTL_CHAR_RE = /[\u0590-\u08FF]/;
   let hoistedHostMdDone = false, hoistedHostMdRtlCss = '', hoistedRtlCheckTm = 0;
   let origNodeAppend = null, origNodeInsert = null, wrappedNodeAppend = null, wrappedNodeInsert = null;
-  let veilRaf = 0, veilIsRaf = false, veilMaxTm = 0, veilHostCv = null;
+  let veilRaf = 0, veilIsRaf = false, veilOpenRaf = 0, veilMaxTm = 0, veilHostCv = null;
 
   const isNativeMdDupStyle = (el) => {
     if (!el || (el.nodeType !== 1 && el.nodeType !== undefined) || (el.tagName !== 'STYLE' && el.tagName !== 'style') || el.id) return false;
@@ -2306,6 +2442,10 @@
   };
 
   const cancelVeilTimers = () => {
+    if (veilOpenRaf) {
+      try { W.cancelAnimationFrame?.(veilOpenRaf); } catch {}
+      veilOpenRaf = 0;
+    }
     if (veilRaf) {
       try { veilIsRaf ? W.cancelAnimationFrame(veilRaf) : CT(veilRaf); } catch {}
       veilRaf = 0;
@@ -2339,24 +2479,32 @@
     let cv = (isLiveMainConv(activeConvView) ? activeConvView : null) || qs(D, '[data-testid="conversation-view"]');
     if (!cv) return;
     cancelVeilTimers();
-    const countSub = (el) => (!el ? 0 : isFn(el.getElementsByTagName) ? el.getElementsByTagName('*').length : qa(el, '*').length);
+    const childCnt = (el) => (!el ? 0 : el.childElementCount !== undefined ? el.childElementCount : (el.children ? el.children.length : 0));
     const firstEl = (el) => (!el ? null : el.firstElementChild !== undefined ? el.firstElementChild : (el.children && el.children[0]) || null);
+    const lastEl = (el) => (!el ? null : el.lastElementChild !== undefined ? el.lastElementChild : (el.children && el.children[el.children.length - 1]) || null);
+    const snapVp = (vp) => {
+      const f0 = firstEl(vp), l0 = lastEl(vp), c0 = childCnt(vp);
+      const f1 = firstEl(f0), l1 = lastEl(f0), c1 = childCnt(f0);
+      const c2 = childCnt(l1 || f1);
+      return { c: c0 + c1 + c2, f0, l0, f1, l1 };
+    };
     const nowMs = () => (typeof performance === 'object' && isFn(performance.now) ? performance.now() : Date.now());
     const av = qs(cv, '[data-testid="autoscroll-viewport"]');
     const prevSh = av ? Number(av.scrollHeight) || 0 : 0;
     const prevSt = av ? Math.round(Number(av.scrollTop) || 0) : 0;
-    const prevCount = countSub(av);
-    const prevFirst = firstEl(av);
-    let lastSh = prevSh, lastSt = prevSt, lastCount = prevCount, lastOvPad = ga(cv, 'data-ag-ov-pad') || '';
+    const prevSnap = snapVp(av);
+    const prevCid = ga(cv, 'data-cascade-id') || '';
+    let lastSh = prevSh, lastSt = prevSt, lastCount = prevSnap.c, lastLeaf = prevSnap.l1 || prevSnap.l0, lastOvPad = ga(cv, 'data-ag-ov-pad') || '';
     const startAt = nowMs();
-    let lastChangeAt = startAt, sawChange = false, changeHits = 0;
+    let lastChangeAt = startAt, lastStepAt = startAt, sawChange = false, changeHits = 0;
 
-    const mountOnCv = (targetCv) => {
+    const mountOnCv = (targetCv, staleCv = null) => {
       veilHostCv = targetCv;
       const footer = qs(targetCv, '.surface-composer-card')?.closest?.('[data-testid="conversation-view"] > *') || qs(targetCv, '.flex-shrink-0');
       const footH = footer && footer !== targetCv ? Math.round(footer.getBoundingClientRect?.().height || 0) : 0;
       const bottomPx = footH >= 64 && footH <= 420 ? footH : 116;
       runGuardedMut(() => {
+        if (staleCv && staleCv !== targetCv && ha(staleCv, CHAT_VEIL_ATTR)) ra(staleCv, CHAT_VEIL_ATTR);
         let veil = byId(CHAT_VEIL_ID), created = false;
         if (!veil && isFn(D.createElement)) {
           created = true;
@@ -2391,8 +2539,17 @@
         if (veil) {
           if (veil[K_PE] !== targetCv) targetCv.appendChild(veil);
           if (veil.style) veil.style.bottom = bottomPx + 'px';
-          if (created) void veil.offsetWidth;
-          setAttrIfChanged(veil, 'data-open', '1');
+          if (created && isFn(W.requestAnimationFrame)) {
+            if (veilOpenRaf) { try { W.cancelAnimationFrame?.(veilOpenRaf); } catch {} }
+            veilOpenRaf = W.requestAnimationFrame(() => {
+              veilOpenRaf = 0;
+              if (!destroyed && veilHostCv && veil[K_IC] !== false) {
+                runGuardedMut(() => setAttrIfChanged(veil, 'data-open', '1'));
+              }
+            });
+          } else {
+            setAttrIfChanged(veil, 'data-open', '1');
+          }
         }
         setAttrIfChanged(targetCv, CHAT_VEIL_ATTR, '1');
       });
@@ -2400,59 +2557,74 @@
 
     mountOnCv(cv);
 
-    const queueNext = (fn) => {
-      if (isFn(W.requestAnimationFrame)) {
-        veilIsRaf = true;
-        veilRaf = W.requestAnimationFrame(fn);
-      } else {
-        veilIsRaf = false;
-        veilRaf = ST(fn, 16);
-      }
+    const queueNext = (fn, delayMs = 32) => {
+      veilIsRaf = false;
+      veilRaf = ST(fn, delayMs);
     };
 
     const step = () => {
       veilRaf = 0;
       if (destroyed || D.hidden) { hideChatSwitchVeil(); return; }
+      const now = nowMs();
+      if (now - lastStepAt < 30) {
+        queueNext(step, Math.max(8, Math.ceil(32 - (now - lastStepAt))));
+        return;
+      }
+      lastStepAt = now;
       if (!cv || cv[K_IC] === false) {
         const nextCv = qs(D, '[data-testid="conversation-view"]');
         if (!nextCv) { hideChatSwitchVeil(); return; }
-        if (cv && ha(cv, CHAT_VEIL_ATTR)) runGuardedMut(() => ra(cv, CHAT_VEIL_ATTR));
+        const prevCv = cv;
         cv = nextCv;
         sawChange = true;
-        mountOnCv(cv);
+        mountOnCv(cv, prevCv);
       }
-      const now = nowMs(), elapsed = now - startAt;
+      const elapsed = now - startAt;
       const veilEl = byId(CHAT_VEIL_ID);
       if (!veilEl || veilEl[K_IC] === false) mountOnCv(cv);
       const curAv = qs(cv, '[data-testid="autoscroll-viewport"]');
       const curSh = curAv ? Number(curAv.scrollHeight) || 0 : 0;
       const curSt = curAv ? Math.round(Number(curAv.scrollTop) || 0) : 0;
-      const curCount = countSub(curAv);
-      const curFirst = firstEl(curAv);
+      const curSnap = snapVp(curAv);
+      const curCount = curSnap.c;
+      const curLeaf = curSnap.l1 || curSnap.l0;
+      const curCid = ga(cv, 'data-cascade-id') || '';
       const curOvPad = ga(cv, 'data-ag-ov-pad') || '';
-      if (!sawChange && (curFirst !== prevFirst || curSh !== prevSh || curCount !== prevCount)) sawChange = true;
+      if (
+        !sawChange &&
+        (curCid !== prevCid ||
+          curSnap.f0 !== prevSnap.f0 ||
+          curSnap.f1 !== prevSnap.f1 ||
+          curSnap.l1 !== prevSnap.l1 ||
+          curSh !== prevSh ||
+          curCount !== prevSnap.c)
+      ) {
+        sawChange = true;
+      }
       if (!sawChange && elapsed >= 160) { hideChatSwitchVeil(); return; }
       const hasClosedWf = !!qs(cv, '[data-testid="worked-for-collapsible"]:not(.hidden)[aria-expanded="false"]');
       if (hasClosedWf) {
         try { streamChoreoCtl.syncWorkedForAutoUnfold?.(); } catch {}
         lastChangeAt = now;
       }
-      if (curSh !== lastSh || curSt !== lastSt || curCount !== lastCount || curOvPad !== lastOvPad) {
+      if (curSh !== lastSh || curSt !== lastSt || curCount !== lastCount || curLeaf !== lastLeaf || curOvPad !== lastOvPad) {
         lastSh = curSh;
         lastSt = curSt;
         lastCount = curCount;
+        lastLeaf = curLeaf;
         lastOvPad = curOvPad;
         lastChangeAt = now;
         changeHits++;
       }
       if (sawChange && !hasClosedWf) {
         const hasLoader = !!(curAv && qs(curAv, '[data-testid="agent-loading"], [data-testid="status-loading-spinner"]'));
-        if (elapsed >= 320 && changeHits >= 5 && hasLoader) {
+        if (elapsed >= 320 && changeHits >= 3 && hasLoader) {
           hideChatSwitchVeil();
           return;
         }
-        const hasReadyShortDom = !hasLoader && curCount > 0 && ((curAv?.[K_TC] || '').trim().length > 0);
-        if (now - lastChangeAt >= 210 && (curCount > 15 || hasReadyShortDom)) {
+        const leafNode = curSnap.l1 || curSnap.f1 || curSnap.l0 || curSnap.f0;
+        const hasReadyShortDom = !hasLoader && curCount > 0 && Boolean(leafNode && (childCnt(leafNode) > 0 || leafNode.firstChild));
+        if (now - lastChangeAt >= 210 && (curCount > 4 || hasReadyShortDom)) {
           hideChatSwitchVeil();
           return;
         }
@@ -2462,24 +2634,44 @@
         }
       }
       if (elapsed >= 900) { hideChatSwitchVeil(); return; }
-      queueNext(step);
+      queueNext(step, 32);
     };
 
     veilMaxTm = ST(hideChatSwitchVeil, 950);
-    queueNext(step);
+    queueNext(step, 32);
   };
   const twHasPatches = [];
-  let twHasPatched = false;
+  let patchedHostSheets = new WeakSet();
   const cleanAlertCss = (raw) => String(raw || '')
     .replace(/table\.md-table-el:not\(:has\(>\s*thead\)\)\s*>\s*tbody:first-of-type/g, 'table.md-table-el > tbody:first-child')
     .replace(/\[data-markdown-root\][^{]*:has\([^{]*\{[^}]*\}/g, '');
   const patchHostTailwindHas = () => {
-    if (twHasPatched) return;
     try {
-      const tw = AF(D.styleSheets || []).find((s) => !s.disabled && (s.ownerNode?.getAttribute?.('href') || '').includes('compiled_tailwind'));
-      if (!tw || !tw.cssRules) return;
-      twHasPatched = true;
-      const walk = (parent) => {
+      const sheets = D.styleSheets;
+      if (!sheets || !sheets.length) return;
+      const walkJetbox = (parent) => {
+        const list = parent?.cssRules;
+        if (!list) return;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const r = list[i];
+          if (r.cssRules && r.cssRules.length) walkJetbox(r);
+          const sel = r.selectorText || '';
+          if (!sel.includes('react-tooltip__place-') || !sel.includes('reactTooltipComponentarrow')) continue;
+          const origCss = r.cssText;
+          const nextCss = origCss.replace(
+            /\[class\*=["']?react-tooltip__place-(top|right|bottom|left)["']?\]/g,
+            '.react-tooltip__place-$1'
+          );
+          if (nextCss !== origCss) {
+            try {
+              parent.deleteRule(i);
+              parent.insertRule(nextCss, i);
+              twHasPatches.push({ parent, i, origCss, replaced: true });
+            } catch {}
+          }
+        }
+      };
+      const walkTw = (parent) => {
         const list = parent?.cssRules;
         if (!list) return;
         for (let i = list.length - 1; i >= 0; i--) {
@@ -2502,7 +2694,7 @@
               } catch {}
             }
           }
-          if (r.cssRules && r.cssRules.length) walk(r);
+          if (r.cssRules && r.cssRules.length) walkTw(r);
           if (sel.includes('hr + *') || sel.includes('hr+*')) {
             const nextCss = origCss.replace(/\.md-divider-spacing\s+hr\s*\+\s*\*/g, '.md-divider-spacing hr + p');
             if (nextCss !== origCss) {
@@ -2564,12 +2756,25 @@
           }
         }
       };
-      walk(tw);
+      for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+        const sh = sheets[sIdx];
+        if (!sh || sh.disabled || patchedHostSheets.has(sh)) continue;
+        const href = sh.ownerNode?.getAttribute?.('href') || sh.href || '';
+        const isTw = href.includes('compiled_tailwind');
+        const isJetbox = !isTw && href.includes('jetbox.css');
+        if (!isTw && !isJetbox) continue;
+        let rules;
+        try { rules = sh.cssRules; } catch { continue; }
+        if (!rules || !rules.length) continue;
+        patchedHostSheets.add(sh);
+        if (isJetbox) walkJetbox(sh);
+        else walkTw(sh);
+      }
     } catch {}
   };
   const restoreHostTailwindHas = () => {
-    if (!twHasPatched) return;
-    twHasPatched = false;
+    patchedHostSheets = new WeakSet();
+    if (!twHasPatches.length) return;
     for (let k = twHasPatches.length - 1; k >= 0; k--) {
       const p = twHasPatches[k];
       try {
@@ -2611,6 +2816,7 @@
     for (const el of Array.isArray(roots) ? roots : [roots || D]) {
       if (!el || el.isConnected === false) continue;
       const tg = tagU(el);
+      if (tg === 'LINK') continue;
       if (tg === 'STYLE') ds(el);
       else if (tg === 'IMG') oi(el);
       else if (el.querySelectorAll) {
@@ -2638,15 +2844,17 @@
   const RESIZE_DEBOUNCE_MS = 120;
   let resizeEndTm = 0;
   let splitDragActive = false;
+  let isResizingActive = false;
   const finishResizing = (triggerSync = true) => {
     if (resizeEndTm) {
       CT(resizeEndTm);
       resizeEndTm = 0;
     }
     splitDragActive = false;
+    const had = isResizingActive;
+    isResizingActive = false;
     const h = de();
-    const had = ha(h, RESIZE_ATTR);
-    if (had) runGuardedMut(() => ra(h, RESIZE_ATTR));
+    if (h && ha(h, RESIZE_ATTR)) runGuardedMut(() => ra(h, RESIZE_ATTR));
     if (had && triggerSync && !destroyed) {
       dirtyFlags.a = true;
       if (hadModelPanelOpen) dirtyFlags.o = true;
@@ -2659,8 +2867,7 @@
   };
   const bumpResizingPulse = () => {
     if (destroyed) return;
-    const h = de();
-    if (h && ga(h, RESIZE_ATTR) !== '1') runGuardedMut(() => sa(h, RESIZE_ATTR, '1'));
+    isResizingActive = true;
     if (!splitDragActive) scheduleResizingEnd();
   };
   const isSplitResizeHandle = (el) => {
@@ -2887,8 +3094,12 @@
         dirtyFlags.s = true;
       }
 
-      if (COMP_TIDS.has(tid) || cls.includes('surface-composer-card') || cls.includes('agy-fastpick') || ancComp || q(`${S_IB}, [data-testid="input-cancel-button"], ${TK_SEL}, [data-testid="queued-messages-card"], .surface-composer-card, .agy-fastpick, [data-testid="permissions-menu"], [data-testid="slash-command-menu"], [data-testid="fastpick"]`)) {
+      if (COMP_TIDS.has(tid) || cls.includes('surface-composer-card') || cls.includes('agy-fastpick') || ancComp || q(`${S_IB}, [data-testid="input-cancel-button"], ${TK_SEL}, [data-testid="queued-messages-card"], .surface-composer-card, ${POPUP_MENU_SEL}`)) {
         dirtyFlags.c = true;
+        if (isAdded) {
+          if (isPopupMenuEl(el)) trackedPopupEls.add(el);
+          else if (hasChildEl) seedTrackedPopups(el);
+        }
       }
 
       const isModelOrPulse =
@@ -2916,8 +3127,21 @@
         dirtyFlags.o = true;
       }
     } else {
-      if (tid === T_TK || tid === 'queued-messages-card' || tid === 'side-question-panel' || tid === T_RP || tid === 'agent-loading' || q(`${TK_SEL}, [data-testid="queued-messages-card"], ${S_RP}`)) {
+      const directPopup = isPopupMenuEl(el);
+      if (
+        directPopup ||
+        tid === T_TK ||
+        tid === 'queued-messages-card' ||
+        tid === 'side-question-panel' ||
+        tid === T_RP ||
+        tid === 'agent-loading' ||
+        q(`${TK_SEL}, [data-testid="queued-messages-card"], ${S_RP}, ${S_IB}, ${POPUP_MENU_SEL}`)
+      ) {
         dirtyFlags.c = true;
+        if (isAdded) {
+          if (directPopup) trackedPopupEls.add(el);
+          else if (hasChildEl) seedTrackedPopups(el);
+        }
       }
       if (role === 'dialog' || ancDlg) chkDlg(role === 'dialog');
       else if (tid === 'overview-panel' || cls.includes('agy-overlay')) dirtyFlags.o = true;
@@ -2931,7 +3155,10 @@
     }
 
     if (isAdded) {
-      if ((tg === 'STYLE' && ga(el, DEDUP_STYLE_ATTR) !== '1') || tg === 'IMG') {
+      if (tg === 'LINK' && String(ga(el, 'rel') || '').toLowerCase() === 'stylesheet') {
+        dirtyTurboRoots.add(el);
+        try { el.addEventListener?.('load', patchHostTailwindHas, { once: true }); } catch {}
+      } else if ((tg === 'STYLE' && ga(el, DEDUP_STYLE_ATTR) !== '1') || tg === 'IMG') {
         dirtyTurboRoots.add(el);
       } else if (hasChildEl) {
         if (inConvStream && typeof el.getElementsByTagName === 'function') {
@@ -3024,7 +3251,12 @@
     }
     const modelOverlayChanged = !!(flags.o) && (!!modelPanelNow || hadModelPanelOpen);
     const cPlan = isFullSync || flags.c || modelOverlayChanged ? measureCrabClearanceAll() : null;
-    return { inHome, inHero, formalConv, curCascadeId, isConvSwap, isAsyncConvEntry, homeComposerSampled, sidebarSnap, visibleChangedHeaders, lensOverlays, caretList, modelPanelNow, modelPosTop, modelOverlayChanged, cPlan };
+    const priPlanM = cPlan?.primaryCard ? cPlan.byCard.get(cPlan.primaryCard) : null;
+    const composerPopupOpen = cPlan && !priPlanM?.mo && isMascotEnabled() && cPlan.primaryCard ? hasOpenComposerPopup() : false;
+    const needSbSync = !!(isFullSync || flags.f || flags.s || flags.r);
+    const sbElMeasured = needSbSync ? qs(D, '[data-testid="conversation-list-sidebar"]') : null;
+    const sbOverlayPlan = needSbSync && cfg.sidebarRestyle !== false ? measureSidebarOverlayScrollbar(sbElMeasured) : null;
+    return { inHome, inHero, formalConv, curCascadeId, isConvSwap, isAsyncConvEntry, homeComposerSampled, sidebarSnap, visibleChangedHeaders, lensOverlays, caretList, modelPanelNow, modelPosTop, modelOverlayChanged, cPlan, composerPopupOpen, sbElMeasured, sbOverlayPlan };
   };
 
   let enhancerSyncTimer = 0;
@@ -3070,6 +3302,25 @@
   };
 
   let hadModelPanelOpen = false;
+  let mdReaderCtl = null;
+  const isVisDeferredModal = (el) => !!(el && el[K_IC] !== false && !el.hidden && el.style?.display !== 'none' && ga(el, 'data-open') !== '0');
+  const isMdReaderDomOpen = () => !!(
+    mdReaderCtl?.isOpen?.() ||
+    isVisDeferredModal(byId('ag-prism-md-modal')) ||
+    isVisDeferredModal(byId('ag-prism-img-lightbox'))
+  );
+  const syncDeferredStyleSheets = (measured, effectiveFull = false, flags = null) => {
+    const stCss = byId('ag-prism-settings-v101-css');
+    if (stCss && (!stCss.disabled || effectiveFull || !flags || flags.g || flags.o || flags.r)) {
+      const secEl = byId(SETTINGS_SEC_ID);
+      syncDeferredSheetState('ag-prism-settings-v101-css', !!((secEl && secEl[K_IC] !== false) || qs(D, '[role="dialog"]')));
+    }
+    const inHeroNow = measured ? !!(measured.inHero) : !!(homeStudioCtl.wasHero() || qs(D, '.agy-home [data-testid="home-greeting"]'));
+    const homeEnable = !!(inHeroNow && cfg.homeLayout === 'studio');
+    syncDeferredSheetState('ag-prism-home-studio-css', homeEnable);
+    syncDeferredSheetState('ag-prism-studio-v101-css', homeEnable);
+    syncDeferredSheetState('ag-prism-md-reader-css', isMdReaderDomOpen());
+  };
 
   const runSync = (forceFull = false) => {
     if (destroyed) return;
@@ -3088,6 +3339,10 @@
     const prevWasInHome = streamChoreoCtl.heroState.wasInHome;
     const prevWasInConv = streamChoreoCtl.heroState.wasInFormalConv;
     const effectiveFull = !!(forceFull || flags.f);
+    if (effectiveFull) {
+      trackedPopupEls.clear();
+      seedTrackedPopups(D);
+    }
 
     // ── Phase 1: Pure Measure ──
     const measured = measureSyncPhase(flags, effectiveFull);
@@ -3131,10 +3386,14 @@
         syncAuxSplit();
       }
 
+      const wantHomeSheets = Boolean(measured.inHero && cfg.homeLayout === 'studio');
+      syncDeferredSheetState('ag-prism-home-studio-css', wantHomeSheets);
+      syncDeferredSheetState('ag-prism-studio-v101-css', wantHomeSheets);
       if (cfg.homeLayout === 'studio' && (measured.inHero || measured.inHome) && !isHomeStudioChannelReady()) {
         requestHomeStudioChannelIfNeeded();
       }
       if (flags.f || flags.r || measured.inHero !== homeStudioCtl.wasHero()) {
+        const prevHero = homeStudioCtl.wasHero();
         homeStudioCtl.syncGreeting(measured.inHero);
         if (cfg.homeLayout !== 'studio') {
           homeStudioCtl.unmountPanelSeat();
@@ -3143,6 +3402,7 @@
         } else {
           homeStudioCtl.parkPanelSeat();
         }
+        if (lifecycleStarted && !destroyed && prevHero !== homeStudioCtl.wasHero()) restartPollTimer();
       }
 
       const modelPanelNow = measured.modelPanelNow;
@@ -3151,10 +3411,11 @@
         hadModelPanelOpen = !!(modelPanelNow);
         syncModelMenuRootAttrs(modelPanelNow, measured.modelPosTop);
       }
+      const forceSparks = !!(effectiveFull || flags.tk || flags.r);
       if (flags.f || flags.c || modelOverlayChanged) {
-        syncComposers(measured, deferHeavyConvWork);
-      } else if (!deferHeavyConvWork && flags.tk) {
-        streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap);
+        syncComposers(measured, deferHeavyConvWork, forceSparks);
+      } else if (!deferHeavyConvWork && (flags.tk || flags.r)) {
+        streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
       }
       if (flags.f || flags.r || flags.s || flags.c) {
         streamChoreoCtl.syncHeroRouteChoreography?.(measured);
@@ -3162,8 +3423,9 @@
         streamChoreoCtl.syncHeroCCaustics?.(measured.visibleChangedHeaders);
       }
       if (effectiveFull || flags.s || flags.r) {
-        boostSidebarVirtualizer(qs(D, '[data-testid="conversation-list-sidebar"]'));
-        syncSidebarDateGroups(effectiveFull);
+        const sbNow = measured.sbElMeasured || qs(D, '[data-testid="conversation-list-sidebar"]');
+        boostSidebarVirtualizer(sbNow);
+        syncSidebarDateGroups(effectiveFull, sbNow, measured.sbOverlayPlan);
       }
       if (!deferHeavyConvWork && (flags.f || flags.r || flags.c || flags.l)) {
         streamChoreoCtl.syncDualStreamEngine?.();
@@ -3191,12 +3453,13 @@
           () => {
             const convNow = verifyTargetConv();
             if (!convNow) return false;
+            const hdrs = streamChoreoCtl.measureVisibleChangedHeaders?.() || [];
             runGuardedMut(() => {
               stampBgCmdWrap(convNow);
               stampCollapsibleBodies(convNow);
-              streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap);
+              streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
               streamChoreoCtl.syncDualStreamEngine?.();
-              streamChoreoCtl.syncHeroCCaustics?.();
+              streamChoreoCtl.syncHeroCCaustics?.(hdrs);
             });
             scheduleHostEnhancerSync(false, { f: true });
             smoothCaretCtl.queue(false, false, false);
@@ -3205,13 +3468,19 @@
           140,
           () => {
             if (!verifyTargetConv()) return;
-            streamChoreoCtl.syncWorkedForAutoUnfold?.();
+            if (streamChoreoCtl.syncWorkedForAutoUnfold?.()) {
+              runGuardedMut(() => {
+                stampCollapsibleBodies(D);
+                streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+              });
+            }
           }
         );
       }
       if (flags.f || flags.g) {
         ensureSettingsSection();
       }
+      syncDeferredStyleSheets(measured, effectiveFull, flags);
       if (flags.f || flags.r || flags.c || flags.t) {
         ensurePulseBridge(!!(flags.f || flags.t));
       }
@@ -3224,10 +3493,16 @@
       scheduleHostEnhancerSync(!!(flags.f || routeJumped || flags.g || flags.o || (flags.t && !isConvRunning())), enhFlags);
     }
     if (!deferHeavyConvWork) {
-      if (flags.f || routeJumped) {
-        streamChoreoCtl.syncWorkedForAutoUnfold?.();
-      } else if (flags.l) {
-        streamChoreoCtl.syncWorkedForAutoUnfold?.(collapsibleScope);
+      const unfolded = flags.f || routeJumped
+        ? streamChoreoCtl.syncWorkedForAutoUnfold?.()
+        : flags.l
+        ? streamChoreoCtl.syncWorkedForAutoUnfold?.(collapsibleScope)
+        : false;
+      if (unfolded) {
+        runGuardedMut(() => {
+          stampCollapsibleBodies(D);
+          streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+        });
       }
     }
 
@@ -3248,11 +3523,17 @@
     else { syncIsRaf = false; syncTimer = ST(run, D.hidden ? 50 : 96); }
   }
 
+  let lastStorePath = '';
   function onStoreChanged() {
-    if (qs(D, '.agy-home') && cfg.homeLayout === 'studio') homeStudioCtl.scheduleUsageRollupRefresh(1800);
     if (D.hidden) {
       pendingHiddenFullSync = true;
       return;
+    }
+    const curPath = W.location?.pathname || '';
+    const pathChanged = curPath !== lastStorePath;
+    lastStorePath = curPath;
+    if (cfg.homeLayout === 'studio' && (homeStudioCtl.wasHero() || (pathChanged && qs(D, '.agy-home')))) {
+      homeStudioCtl.scheduleUsageRollupRefresh(1800);
     }
     const st = cachedStore?.getState?.();
     if (st) {
@@ -3263,7 +3544,7 @@
         : null;
       const sum = entry?.summary || entry || {};
       const snapKey = [
-        location.pathname || '',
+        curPath,
         cs?.type || '',
         cid,
         sum.status ?? '',
@@ -3289,6 +3570,7 @@
         runGuardedMut(() => ra(h, BLUR_ATTR));
         try { msRig?.syncPowerState?.(); } catch {}
         try { W.__agPrismTelemetry?.refresh?.(); } catch {}
+        runPollCheck();
       }
     } catch {}
   };
@@ -3366,6 +3648,8 @@
         pendingHiddenFullSync = false;
         markAllDirty();
         scheduleSync();
+      } else {
+        runPollCheck();
       }
     } catch {}
   };
@@ -3404,7 +3688,7 @@
       const k = ev.key;
       const isCtrlDigit = (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !ev.repeat && k && k.length === 1 && k >= '1' && k <= '9';
       if (k !== 'Enter' && k !== '[' && !isCtrlDigit) return;
-      if (qs(D, '#ag-prism-img-lightbox, #ag-prism-md-modal')) return;
+      if (byId('ag-prism-img-lightbox') || byId('ag-prism-md-modal')) return;
       if (isCtrlDigit && !cl(ev.target, '[role="dialog"], .monaco-editor, .xterm')) {
         const sb = qs(D, '[data-testid="conversation-list-sidebar"]');
         if (sb) {
@@ -3417,9 +3701,43 @@
           }
         }
       }
-      if (ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing && ev.keyCode !== 229 && cl(ev.target, `${S_IB} [contenteditable="true"]`)) {
-        const sm = qs(D, '[data-testid="slash-command-menu"]');
-        if (sm && (!sm.getClientRects || sm.getClientRects().length > 0)) return;
+      const ibEnter = ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing && ev.keyCode !== 229
+        ? cl(ev.target, `${S_IB} [contenteditable="true"]`)
+        : null;
+      if (ibEnter) {
+        const hasLayoutRects = Boolean(de()?.getClientRects?.().length);
+        const isVisSlash = (el) => isPopupOpenNow(el) && (!hasLayoutRects || !el.getClientRects || el.getClientRects().length > 0);
+        let slashOpen = false;
+        for (const el of trackedPopupEls) {
+          if (!el || el[K_IC] === false) { trackedPopupEls.delete(el); continue; }
+          const smEl = tidOf(el) === 'slash-command-menu' ? el : qs(el, '[data-testid="slash-command-menu"]');
+          if (smEl && isVisSlash(smEl)) { slashOpen = true; break; }
+        }
+        if (!slashOpen) {
+          const taMenu = byId('typeahead-menu');
+          if (taMenu) {
+            const smTa = tidOf(taMenu) === 'slash-command-menu' ? taMenu : qs(taMenu, '[data-testid="slash-command-menu"]');
+            if (smTa) { trackedPopupEls.add(smTa); if (isVisSlash(smTa)) slashOpen = true; }
+          }
+        }
+        if (!slashOpen) {
+          const ibBox = cl(ibEnter, S_IB);
+          if (ibBox) {
+            for (const smIb of qa(ibBox, '[data-testid="slash-command-menu"]')) {
+              trackedPopupEls.add(smIb);
+              if (isVisSlash(smIb)) { slashOpen = true; break; }
+            }
+          }
+        }
+        if (!slashOpen) {
+          const allSlash = qa(D, '[data-testid="slash-command-menu"]');
+          for (let i = 0; i < allSlash.length; i++) {
+            const sm = allSlash[i];
+            trackedPopupEls.add(sm);
+            if (isVisSlash(sm)) { slashOpen = true; break; }
+          }
+        }
+        if (slashOpen) return;
         trackActivePaneFromTarget(ev.target, false);
         dispatchComposerSubmit(ev.target);
         return;
@@ -3479,8 +3797,7 @@
         }
         if (isSplitResizeHandle(t)) {
           splitDragActive = true;
-          const h = de();
-          if (h && ga(h, RESIZE_ATTR) !== '1') runGuardedMut(() => sa(h, RESIZE_ATTR, '1'));
+          isResizingActive = true;
           if (resizeEndTm) CT(resizeEndTm);
           resizeEndTm = ST(() => finishResizing(true), 10000);
         }
@@ -3539,6 +3856,7 @@
   const ATTR_OBSERVED_TIDS = new Set([
     'conversation-view', 'conversation-row-sidebar', 'worked-for-collapsible', 'thinking-collapsible-trigger',
     'changed-files-card-header', T_RP, T_TK, T_SQ, T_QM, 'step-plan', 'step-plan-item', 'step-plan-chip', 'toggle-aux-sidebar', 'toggle-maximize-pane',
+    'permissions-menu', 'slash-command-menu', 'fastpick',
   ]);
 
   const observer = new MutationObserver((mutations) => {
@@ -3580,6 +3898,37 @@
             continue;
           }
           const tid = tidOf(tgt);
+          const isPopupAttr = m.attributeName === 'class' || m.attributeName === 'hidden' || m.attributeName === 'data-state' || m.attributeName === 'aria-hidden' || m.attributeName === 'aria-expanded';
+          if (isPopupAttr && !isOwnPluginNode(tgt) && !isHoverCardNode(tgt)) {
+            if (isPopupMenuEl(tgt)) {
+              trackedPopupEls.add(tgt);
+              dirtyFlags.c = anyRelevant = true;
+              continue;
+            }
+            if (tgt.id === 'typeahead-menu' || ha(tgt, 'data-base-ui-portal') || ha(tgt, 'data-radix-portal') || ha(tgt, 'data-floating-ui-portal')) {
+              seedTrackedPopups(tgt);
+              dirtyFlags.c = anyRelevant = true;
+              continue;
+            }
+            const isSmallWrap = tgt.id !== 'root' && tgt.id !== 'app' && tid !== 'conversation-view' && !clHas(tgt, 'monaco-workbench');
+            if (isSmallWrap) {
+              let hitPopup = false;
+              if (trackedPopupEls.size > 0) {
+                for (const pm of trackedPopupEls) {
+                  if (!pm || pm[K_IC] === false) { trackedPopupEls.delete(pm); continue; }
+                  if (tgt.contains?.(pm)) { hitPopup = true; break; }
+                }
+              }
+              if (!hitPopup && (m.attributeName === 'hidden' || m.attributeName === 'data-state' || m.attributeName === 'aria-hidden') && tgt.firstElementChild && qs(tgt, POPUP_MENU_SEL)) {
+                seedTrackedPopups(tgt);
+                hitPopup = true;
+              }
+              if (hitPopup) {
+                dirtyFlags.c = anyRelevant = true;
+                if (!ATTR_OBSERVED_TIDS.has(tid)) continue;
+              }
+            }
+          }
           const isClrWrap = (m.attributeName === 'class' || m.attributeName === 'hidden') && (ha(tgt, A_TK) || ha(tgt, A_Q) || seenClrWraps.has(tgt));
           if (!ATTR_OBSERVED_TIDS.has(tid) && !isClrWrap) continue;
           if (isOwnPluginNode(tgt) || isHoverCardNode(tgt)) continue;
@@ -3750,7 +4099,7 @@
     const safe = (fn) => { try { fn?.(); } catch {} };
     cancelScheduledSync();
     streamChoreoCtl.clearTransientTimers?.();
-    for (const s of [dirtyCollapsibleTargets, dirtyBgCmds, dirtyTurboRoots]) s.clear();
+    for (const s of [dirtyCollapsibleTargets, dirtyBgCmds, dirtyTurboRoots, trackedPopupEls]) s.clear();
     if (modelLockRetryTm) { CT(modelLockRetryTm); modelLockRetryTm = 0; }
     clearWinBlur();
     finishResizing(false);
@@ -3792,30 +4141,32 @@
   GT.__agCsCleanups.push(teardownCore);
 
   let activePollMs = 0;
-  const restartPollTimer = () => {
-    const nextMs = Math.max(5000, Number(cfg.pollIntervalMs || currentBaseConfig.pollIntervalMs) || 5000);
+  function runPollCheck() {
+    if (destroyed || D.hidden || ha(de(), BLUR_ATTR)) return;
+    const expectedThemeKey = `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${getCornerStyle()}`;
+    if (expectedThemeKey !== lastThemeKey || !ha(de(), 'data-ag-prism')) applyRootAttrs();
+    if (cfg.sidebarRestyle !== false && dgLastStartToday > 0) {
+      const now = new Date();
+      const curStartToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      if (curStartToday !== dgLastStartToday) syncSidebarDateGroups(true);
+    }
+    if (cfg.homeLayout === 'studio' && homeStudioCtl.wasHero()) {
+      if (!isHomeStudioChannelReady()) requestHomeStudioChannelIfNeeded();
+      homeStudioCtl.scheduleUsageRollupRefresh(1800);
+    }
+  }
+  function restartPollTimer() {
+    const onHomeStudio = cfg.homeLayout === 'studio' && Boolean(homeStudioCtl.wasHero());
+    const floorMs = onHomeStudio ? 10000 : 30000;
+    const nextMs = Math.max(floorMs, Number(cfg.pollIntervalMs || currentBaseConfig.pollIntervalMs) || floorMs);
     if (pollTimer !== null && activePollMs === nextMs) return;
     if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; }
     activePollMs = nextMs;
-    pollTimer = setInterval(() => {
-      if (destroyed || D.hidden) return;
-      const expectedThemeKey = `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${getCornerStyle()}`;
-      if (expectedThemeKey !== lastThemeKey || !ha(de(), 'data-ag-prism')) applyRootAttrs();
-      if (cfg.sidebarRestyle !== false && dgLastStartToday > 0) {
-        const now = new Date();
-        const curStartToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        if (curStartToday !== dgLastStartToday) syncSidebarDateGroups(true);
-      }
-      if (cfg.homeLayout === 'studio') {
-        if (!isHomeStudioChannelReady() && qs(D, '.agy-home')) requestHomeStudioChannelIfNeeded();
-        if (homeStudioCtl.wasHero()) homeStudioCtl.scheduleUsageRollupRefresh(1800);
-      }
-    }, nextMs);
-  };
+    pollTimer = setInterval(runPollCheck, nextMs);
+  }
 
   const MD_EXT_RE = /\.(?:md|markdown|mdx|txt)(?:[?#:]|$)/i;
   const IMG_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|avif|ico|svg)(?:[?#]|$)/i;
-  let mdReaderCtl = null;
   let mdReaderRequestedAt = 0;
   let pendingMdClickTarget = null;
   let pendingMdFallbackTm = null;
@@ -3959,11 +4310,14 @@
     mdReaderCtl = mod.createMdReaderController({ W, D, de, qs, qa, sa, ra, ha, isFn, AF, getLang, isDestroyed: () => destroyed });
     mdReaderCtl.install?.();
     const queued = pendingMdCalls.splice(0, pendingMdCalls.length);
+    const target = pendingMdClickTarget;
+    pendingMdClickTarget = null;
+    if (queued.length > 0 || (target && target.isConnected)) {
+      syncDeferredSheetState('ag-prism-md-reader-css', true);
+    }
     for (const [method, args] of queued) {
       try { mdReaderCtl[method]?.(...args); } catch {}
     }
-    const target = pendingMdClickTarget;
-    pendingMdClickTarget = null;
     if (target && target.isConnected) {
       const Evt = W.MouseEvent || (typeof MouseEvent === 'function' ? MouseEvent : null);
       if (Evt) {
@@ -3976,6 +4330,7 @@
         }
       }
     }
+    syncDeferredSheetState('ag-prism-md-reader-css', isMdReaderDomOpen());
     return true;
   };
 
@@ -3986,6 +4341,7 @@
       try { mdReaderCtl.destroy?.(); } catch {}
       mdReaderCtl = null;
     }
+    syncDeferredSheetState('ag-prism-md-reader-css', false);
     pendingMdClickTarget = null;
     pendingMdCalls = [];
     if (!destroyed) bindLazyMdClick();
@@ -3999,6 +4355,7 @@
           try { mdReaderCtl.destroy?.(); } catch {}
           mdReaderCtl = null;
         }
+        syncDeferredSheetState('ag-prism-md-reader-css', false);
         bindLazyMdClick();
       }
     },
@@ -4009,11 +4366,13 @@
         try { mdReaderCtl.destroy?.(); } catch {}
         mdReaderCtl = null;
       }
+      syncDeferredSheetState('ag-prism-md-reader-css', false);
       pendingMdClickTarget = null;
       pendingMdCalls = [];
     },
     openMarkdown(...args) {
       if (destroyed) return Promise.resolve();
+      syncDeferredSheetState('ag-prism-md-reader-css', true);
       if (mdReaderCtl && hasMdReaderCss()) return mdReaderCtl.openMarkdown?.(...args);
       pendingMdCalls.push(['openMarkdown', args]);
       requestMdReaderChannel();
@@ -4021,16 +4380,21 @@
     },
     openLightbox(...args) {
       if (destroyed) return Promise.resolve();
+      syncDeferredSheetState('ag-prism-md-reader-css', true);
       if (mdReaderCtl && hasMdReaderCss()) return mdReaderCtl.openLightbox?.(...args);
       pendingMdCalls.push(['openLightbox', args]);
       requestMdReaderChannel();
       return Promise.resolve();
     },
     closeMarkdown(...args) {
-      return mdReaderCtl ? mdReaderCtl.closeMarkdown?.(...args) : undefined;
+      const res = mdReaderCtl ? mdReaderCtl.closeMarkdown?.(...args) : undefined;
+      syncDeferredSheetState('ag-prism-md-reader-css', isMdReaderDomOpen());
+      return res;
     },
     closeLightbox(...args) {
-      return mdReaderCtl ? mdReaderCtl.closeLightbox?.(...args) : undefined;
+      const res = mdReaderCtl ? mdReaderCtl.closeLightbox?.(...args) : undefined;
+      syncDeferredSheetState('ag-prism-md-reader-css', isMdReaderDomOpen());
+      return res;
     },
     isOpen(kind) {
       return mdReaderCtl ? Boolean(mdReaderCtl.isOpen?.(kind)) : false;
@@ -4050,7 +4414,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'hidden', 'aria-expanded', 'data-state', 'data-status', 'data-ag-queued-act', 'data-selected', 'data-cascade-id', 'data-has-browser-hole', 'data-has-drawer-browser-hole'],
+      attributeFilter: ['class', 'hidden', 'aria-hidden', 'aria-expanded', 'data-state', 'data-status', 'data-ag-queued-act', 'data-selected', 'data-cascade-id', 'data-has-browser-hole', 'data-has-drawer-browser-hole'],
     });
     for (const [evName, handler, opts] of DOC_LISTENERS) D.addEventListener(evName, handler, opts);
     syncCaretListeners(cfg.smoothCaret !== false);

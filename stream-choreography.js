@@ -81,6 +81,20 @@
     const seenHeaders = new WeakSet();
     const seenOverlays = new WeakSet();
     const doneSparkCache = new WeakMap();
+    let sparkScopeCache = new WeakMap();
+    let rowStatusCache = new WeakMap();
+    let cachedSidebarEl = null;
+
+    const childCountOf = (e) => (typeof e?.childElementCount === 'number' ? e.childElementCount : e?.children?.length ?? -1);
+    const firstChildEl = (e) => e?.firstElementChild ?? e?.children?.[0] ?? null;
+    const lastChildEl = (e) => e?.lastElementChild ?? (e?.children?.length ? e.children[e.children.length - 1] : null);
+    const getSidebarContainer = () => {
+      const d = docOf();
+      if (!d) return null;
+      if (cachedSidebarEl && isConn(cachedSidebarEl)) return cachedSidebarEl;
+      cachedSidebarEl = qs(d, '[data-testid="conversation-list-sidebar"]');
+      return cachedSidebarEl;
+    };
 
     const scheduleTransient = (fn, ms) => {
       const id = ST(() => {
@@ -131,6 +145,7 @@
       sparkQueue = [];
       unfoldQueue = [];
       queuedSet = new WeakSet();
+      sparkScopeCache = new WeakMap();
     };
 
     const applySingleSpark = (trig, brand, st) => {
@@ -197,19 +212,73 @@
       return primaryModelInfo?.brand || 'gemini';
     };
 
-    const syncThinkingSparks = (primaryModelInfo, paneModelMap = null) => {
+    const syncThinkingSparks = (primaryModelInfo, paneModelMap = null, force = false, activeConv = null) => {
+      if (force && typeof force === 'object') {
+        activeConv = force;
+        force = false;
+      }
       const d = docOf();
       if (isDestroyed() || !d) return;
       const views = findFormalConvViews();
-      const scopes = views.length > 0 ? views : [d];
+      let scopes = views;
+      if (scopes.length === 0) {
+        if (activeConv && isConn(activeConv)) {
+          scopes = [activeConv];
+        } else {
+          const subConv = qs(d, '[data-testid="subagent-tab-conversation"]');
+          if (subConv) scopes = [subConv];
+          else if (qs(d, '.agy-home')) return;
+          else scopes = [d];
+        }
+      }
+      const running = Boolean(isConvRunning());
       const mv = ga(d.documentElement, 'data-ag-cs-accent') === 'mono' ? '1' : '0';
       const pending = [];
       for (let s = 0; s < scopes.length; s++) {
         const scope = scopes[s];
         const brand = resolveScopeBrand(scope, primaryModelInfo, paneModelMap);
         const cacheSig = `${brand}:${mv}`;
+        const prev = sparkScopeCache.get(scope);
+        const vp =
+          scope === d
+            ? d
+            : prev?.vp && isConn(prev.vp) && scope.contains?.(prev.vp)
+            ? prev.vp
+            : qs(scope, '[data-testid="autoscroll-viewport"]') || scope;
+        const vpInner = firstChildEl(vp) || vp;
+        const vpLeaf = lastChildEl(vpInner) || vpInner;
+        const scCnt = childCountOf(scope);
+        const vpCnt = childCountOf(vp);
+        const vpInCnt = childCountOf(vpInner);
+        const vpInLast = lastChildEl(vpInner);
+        const vpLfCnt = childCountOf(vpLeaf);
+        const vpLfLast = lastChildEl(vpLeaf);
+        if (
+          !force &&
+          !running &&
+          prev &&
+          !prev.wasRunning &&
+          prev.cacheSig === cacheSig &&
+          prev.lastTrigSt !== 'streaming' &&
+          prev.scCnt === scCnt &&
+          prev.vp === vp &&
+          prev.vpCnt === vpCnt &&
+          prev.vpInCnt === vpInCnt &&
+          prev.vpInLast === vpInLast &&
+          prev.vpLfCnt === vpLfCnt &&
+          prev.vpLfLast === vpLfLast &&
+          (!prev.lastTrig ||
+            (isConn(prev.lastTrig) &&
+              (ga(prev.lastTrig, 'data-op-thought-state') || '') === prev.lastThoughtState &&
+              !STREAM_THOUGHT_RE.test(String(prev.lastTrig.textContent || '').trim())))
+        ) {
+          continue;
+        }
         const triggers = qsa(scope, '[data-testid="thinking-collapsible-trigger"]');
         const len = triggers.length;
+        let lastTrigSt = 'none';
+        let lastThoughtState = '';
+        const lastTrig = len > 0 ? triggers[len - 1] : null;
         for (let i = 0; i < len; i++) {
           const trig = triggers[i];
           const isLast = i === len - 1;
@@ -229,6 +298,10 @@
             continue;
           }
           const st = explicitStreaming || isStreamingThoughtTrigger(trig, isLast) ? 'streaming' : 'done';
+          if (isLast) {
+            lastTrigSt = st;
+            lastThoughtState = ga(trig, 'data-op-thought-state') || '';
+          }
           if (
             spark &&
             ga(spark, 'data-brand') === brand &&
@@ -243,7 +316,22 @@
           if (st !== 'done') doneSparkCache.delete(trig);
           pending.push({ trig, brand, st, isLast, cacheSig });
         }
+        sparkScopeCache.set(scope, {
+          wasRunning: running,
+          cacheSig,
+          scCnt,
+          vp,
+          vpCnt,
+          vpInCnt,
+          vpInLast,
+          vpLfCnt,
+          vpLfLast,
+          lastTrig,
+          lastTrigSt,
+          lastThoughtState,
+        });
       }
+      if (!pending.length) return;
       const runApply = (it) => {
         applySingleSpark(it.trig, it.brand, it.st);
         if (it.st === 'done' && !it.isLast) doneSparkCache.set(it.trig, it.cacheSig);
@@ -312,7 +400,8 @@
     };
 
     const flushPendingUnfoldClicks = (pendingClicks) => {
-      if (!pendingClicks.length) return;
+      if (!pendingClicks.length) return false;
+      let clicked = 0;
       if (pendingClicks.length <= 24 || typeof requestAnimationFrame !== 'function') {
         for (let i = 0; i < pendingClicks.length; i++) {
           const cb = pendingClicks[i];
@@ -320,10 +409,11 @@
             try {
               cb.click();
               cb.blur?.();
+              clicked++;
             } catch {}
           }
         }
-        return;
+        return clicked > 0;
       }
       for (let k = 0; k < 24 && pendingClicks.length > 0; k++) {
         const cb = pendingClicks.pop();
@@ -331,6 +421,7 @@
           try {
             cb.click();
             cb.blur?.();
+            clicked++;
           } catch {}
         }
       }
@@ -342,15 +433,16 @@
         }
       }
       if (!unfoldRaf && unfoldQueue.length > 0) unfoldRaf = rAF(pumpUnfoldQueue);
+      return clicked > 0;
     };
 
     const syncWorkedForAutoUnfold = (dirtyTargets = null) => {
       const d = docOf();
       if (isDestroyed()) {
         clearWorkedForAutoUnfoldAttrs();
-        return;
+        return false;
       }
-      if (!d) return;
+      if (!d) return false;
       const pendingClicks = [];
       if (dirtyTargets && dirtyTargets.size > 0) {
         const outers = new Set();
@@ -363,11 +455,10 @@
           for (const b of qsa(node, '[data-testid="worked-for-collapsible"]')) outers.add(b);
         }
         for (const btn of outers) processOuterWf(btn, pendingClicks);
-        flushPendingUnfoldClicks(pendingClicks);
-        return;
+        return flushPendingUnfoldClicks(pendingClicks);
       }
       for (const btn of qsa(d, '[data-testid="worked-for-collapsible"]')) processOuterWf(btn, pendingClicks);
-      flushPendingUnfoldClicks(pendingClicks);
+      return flushPendingUnfoldClicks(pendingClicks);
     };
 
     function findFormalConvViews() {
@@ -443,7 +534,8 @@
         pruneRunningCidMap(now);
         let minRem = Infinity;
         guardMut(() => {
-          const rows = qsa(d, '[data-testid="conversation-row-sidebar"]');
+          const sbEl = getSidebarContainer();
+          const rows = sbEl ? qsa(sbEl, '[data-testid="conversation-row-sidebar"]') : [];
           for (let i = 0; i < rows.length; i++) {
             const r = rows[i];
             const cid = getSidebarRowCid(r);
@@ -517,7 +609,9 @@
     };
 
     const measureSidebarSelectionSnapshot = () => {
-      const rows = qsa(docOf(), '[data-testid="conversation-row-sidebar"]');
+      const sbEl = getSidebarContainer();
+      if (!sbEl) return { e: true };
+      const rows = qsa(sbEl, '[data-testid="conversation-row-sidebar"]');
       if (!rows.length) return { e: true };
       const now = nowOf();
       pruneRunningCidMap(now);
@@ -526,12 +620,55 @@
       const states = [];
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
-        const run = resolveSidebarRowRunning(r, isSidebarRowRunning(r), now);
-        const attn = !run && Boolean(qs(r, '[data-testid="attention-dot"], .agy-row-status > span.relative'));
-        const unread = !run && !attn && Boolean(qs(r, '[data-testid="status-unread-dot"]'));
-        if (selIdx < 0 && ga(r, 'data-selected') === 'true') {
+        const isSel = ga(r, 'data-selected') === 'true';
+        if (selIdx < 0 && isSel) {
           selIdx = i;
           selRow = r;
+        }
+        let stEl = rowStatusCache.get(r);
+        if (!stEl || stEl[K_IC] === false) {
+          stEl = qs(r, '.agy-row-status') || null;
+          if (stEl) rowStatusCache.set(r, stEl);
+        }
+        let domRunning = false;
+        let attn = false;
+        let unread = false;
+        if (stEl) {
+          const chs = stEl.children;
+          const chLen = chs ? chs.length : 0;
+          if (chLen > 0) {
+            for (let k = 0; k < chLen; k++) {
+              const c = chs[k];
+              const tid = ga(c, 'data-testid');
+              if (tid === 'status-loading-spinner' || tid === 'status-task-running') {
+                domRunning = true;
+                break;
+              }
+              if (tid === 'attention-dot' || clHas(c, 'relative')) attn = true;
+              else if (tid === 'status-unread-dot') unread = true;
+              else if (childCountOf(c) > 0) {
+                if (qs(c, '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]')) {
+                  domRunning = true;
+                  break;
+                }
+                if (!attn && qs(c, '[data-testid="attention-dot"], span.relative')) attn = true;
+                if (!unread && qs(c, '[data-testid="status-unread-dot"]')) unread = true;
+              }
+            }
+          }
+        } else {
+          domRunning = isSidebarRowRunning(r);
+          if (!domRunning) {
+            attn = Boolean(qs(r, '[data-testid="attention-dot"], .agy-row-status > span.relative'));
+            unread = !attn && Boolean(qs(r, '[data-testid="status-unread-dot"]'));
+          }
+        }
+        const run = resolveSidebarRowRunning(r, domRunning, now);
+        if (run) {
+          attn = false;
+          unread = false;
+        } else if (attn) {
+          unread = false;
         }
         states.push([r, run, unread, attn]);
       }
@@ -594,9 +731,11 @@
     };
 
     const measureVisibleChangedHeaders = () => {
+      const d = docOf();
       const out = [];
+      if (!d) return out;
       const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 1080;
-      for (const hdr of qsa(docOf(), '[data-testid="changed-files-card-header"]')) {
+      for (const hdr of qsa(d, '[data-testid="changed-files-card-header"]')) {
         if (seenHeaders.has(hdr)) continue;
         const r = rectOf(hdr);
         if (!r || r.height <= 0 || (r.bottom > 0 && r.top < vh)) out.push(hdr);
@@ -617,9 +756,11 @@
     const syncHeroCCaustics = (measuredHeaders) => {
       const d = docOf();
       const now = nowOf();
+      // Batch all rectOf(hdr) reads BEFORE writing data-ag-cs-hdr-open to prevent layout thrashing
+      const headersToMark = Array.isArray(measuredHeaders) ? measuredHeaders : measureVisibleChangedHeaders();
       syncHeaderOpenStates(d);
       let sawNew = false;
-      for (const hdr of measuredHeaders || measureVisibleChangedHeaders()) {
+      for (const hdr of headersToMark) {
         if (seenHeaders.has(hdr)) continue;
         seenHeaders.add(hdr);
         sawNew = true;
@@ -817,6 +958,8 @@
       sbInit = false;
       sbIndex = -1;
       sbCid = '';
+      cachedSidebarEl = null;
+      rowStatusCache = new WeakMap();
     };
 
     return {

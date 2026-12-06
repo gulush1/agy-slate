@@ -22,6 +22,7 @@
     let cachedEditors = [];
     let lastEditorScanAt = 0;
     const editorMetricsCache = new WeakMap();
+    const blockMetricsCache = new WeakMap();
     let emptyCaretProbeCache = new WeakMap();
     const caretPrevState = new WeakMap();
     const caretNodeCache = new WeakMap();
@@ -41,6 +42,7 @@
       pendingCaretScroll = false;
       cachedEditors = [];
       lastEditorScanAt = 0;
+      bumpMetricsEpoch();
       if (typeof document === 'undefined') return;
       document.querySelectorAll('.ag-cs-smooth-caret').forEach((n) => n.remove());
       document.querySelectorAll('[data-ag-cs-smooth-caret]').forEach((n) => n.removeAttribute('data-ag-cs-smooth-caret'));
@@ -101,6 +103,11 @@
       };
 
       const getBlockMetrics = (el) => {
+        if (!el) return { leftInset: 0, topInset: 0, bottomInset: 0, padTop: 0, padBottom: 0, lineH };
+        const cached = !refreshMetrics ? blockMetricsCache.get(el) : null;
+        if (cached && cached.epoch === editorMetricsEpoch && cached.ed === ed) {
+          return cached.metrics;
+        }
         const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
         const pL = parseFloat(cs?.paddingLeft);
         const pT = parseFloat(cs?.paddingTop);
@@ -111,7 +118,7 @@
         const padTop = Number.isFinite(pT) ? pT : el === ed ? padT : 0;
         const padBottom = Number.isFinite(pB) ? pB : 0;
         const borderBottom = Number.isFinite(bB) ? bB : 0;
-        return {
+        const metrics = {
           leftInset: padLeft + (el.clientLeft || 0),
           topInset: padTop + (el.clientTop || 0),
           bottomInset: padBottom + borderBottom,
@@ -119,6 +126,8 @@
           padBottom,
           lineH: Number.isFinite(lH) && lH > 0 ? lH : lineH,
         };
+        blockMetricsCache.set(el, { epoch: editorMetricsEpoch, ed, metrics });
+        return metrics;
       };
 
       const cacheEmptyProbe = (boxRect) => {

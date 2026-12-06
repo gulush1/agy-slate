@@ -353,7 +353,12 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
 }
 
 html[data-ag-cs-style] {
+  & .surface-composer-card:not(.agy-floating-composer-pill .surface-composer-card) {
+    z-index: auto !important;
+  }
+
   & .agy-composer-footer {
+    contain: style;
     position: static !important;
     min-height: 28px !important;
     height: 28px !important;
@@ -635,10 +640,6 @@ html[data-ag-cs-style] {
     z-index: 25 !important;
   }
 
-  & .surface-composer-card:not(.agy-floating-composer-pill .surface-composer-card) {
-    z-index: auto !important;
-  }
-
   & button[aria-label="Scroll to Bottom"] {
     z-index: 9 !important;
   }
@@ -830,6 +831,10 @@ html[data-ag-cs-style][data-ag-cs-accent="mono"] .ag-cs-model-glyph {
   &[data-tier="xhigh"] .ag-cs-glyph-body {
     fill: var(--foreground) !important;
   }
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"] .ag-cs-model-glyph {
+  filter: none !important;
 }
 
 @keyframes ag-g-pp {
@@ -1117,6 +1122,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="queued-messages-card"] {
+    contain: layout style;
     padding: 9px 12px !important;
 
     & span.rounded-full {
@@ -1361,7 +1367,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       border: 0 !important;
       border-radius: 14px !important;
       box-shadow: 0 4px 20px rgba(0, 0, 0, .14), inset 0 0 0 1px rgba(255, 255, 255, .08) !important;
-      transition: box-shadow 200ms ease !important;
+      transition: none !important;
 
       &:focus-within {
         box-shadow: 0 4px 20px rgba(0, 0, 0, .18), inset 0 0 0 1px rgba(255, 255, 255, .15) !important;

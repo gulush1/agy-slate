@@ -60,18 +60,15 @@
   }
 }
 
-html[data-ag-cs-style][data-ag-lb-open="1"]:not(#_) {
-  & .ag-ov-swm-spin,
+html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_) {
   & [data-testid="status-loading-spinner"]::before,
   & [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after,
   & [data-ag-cs-row-running="1"]::before,
   & [data-ag-cs-row-running="1"] .agy-row-status::after,
-  & [data-ag-cs-row-running="1"] {
-    animation-play-state: paused !important;
-  }
-}
-
-html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_) {
+  & [data-ag-cs-row-running="1"],
+  & [data-ag-spin-host="1"]::before,
+  & .animate-spin,
+  & .ag-ov-swm-spin,
   & [data-testid="status-unread-dot"]::before,
   & :is(
     [data-testid="status-loading-spinner"] [data-agent-state-dot]:first-child,
@@ -89,6 +86,36 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
 }
 
 html[data-ag-cs-style] {
+  & .animate-spin:not(svg) {
+    animation-name: ag-cs-orbit-spin !important;
+    transform-origin: center !important;
+    will-change: transform !important;
+  }
+
+  & [data-ag-spin-host="1"]::before {
+    content: "";
+    display: block;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    border-width: 1.75px;
+    border-style: solid;
+    border-right-color: color-mix(in srgb, currentColor 22%, transparent);
+    border-bottom-color: color-mix(in srgb, currentColor 22%, transparent);
+    border-left-color: color-mix(in srgb, currentColor 22%, transparent);
+    border-top-color: currentColor;
+    opacity: .72;
+    will-change: transform;
+    animation: ag-cs-orbit-spin .85s linear infinite;
+  }
+
+  & [data-ag-spin-host="1"] > svg.animate-spin {
+    display: none !important;
+    animation: none !important;
+    will-change: auto !important;
+  }
+
   &[data-ag-cs-motion="off"] {
     --ag-ease-spring: linear;
     --ag-spring-sidebar: linear;
@@ -130,12 +157,13 @@ html[data-ag-cs-style] {
     & [data-ag-cs-row-running="1"] .agy-row-status::after,
     & [data-testid="status-loading-spinner"]::before,
     & [data-testid="status-unread-dot"]::before,
-    & [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after {
+    & [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after,
+    & [data-ag-spin-host="1"]::before {
       animation: none !important;
       filter: none !important;
     }
 
-    & :is(button, [role="button"], [role="menuitem"], [role="option"], .agy-overlay-item, .surface-composer-card, .ag-cs-model-glyph, [data-testid^="overview-panel-row-"]) {
+    & :is([role="menuitem"], [role="option"], .agy-overlay-item, .surface-composer-card, .ag-cs-model-glyph, [data-testid^="overview-panel-row-"]) {
       transition-property: color, background-color, border-color, opacity !important;
       transition-duration: 120ms !important;
       transition-timing-function: ease-out !important;
@@ -165,20 +193,6 @@ html[data-ag-cs-style] {
     & div[role="dialog"]:not(.agy-overlay) {
       animation: none !important;
     }
-  }
-}
-
-html[data-ag-cs-style][data-ag-cs-resizing="1"] {
-  & [data-testid="sidebar-split"] > div.flex,
-  & .agy-composer-footer,
-  & .agy-composer-footer > div.flex-1,
-  & .agy-composer-footer :is(
-    [data-testid="permissions-selector-trigger"],
-    [data-testid="model-selector-trigger"],
-    [data-testid="model-selector-trigger"] > span,
-    [data-testid="permissions-selector-trigger"] > span
-  ) {
-    transition: none !important;
   }
 }
 
@@ -452,6 +466,7 @@ html[data-ag-cs-style]:is([data-ag-cs-motion="off"], [data-ag-cs-win-blur="1"]) 
   [data-testid="status-loading-spinner"]::before,
   [data-testid="status-unread-dot"]::before,
   [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after,
+  [data-ag-spin-host="1"]::before,
   [data-testid="status-loading-spinner"] [data-agent-state-dot]:first-child,
   :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-cs-row-running="1"],
   [data-ag-cs-row-running="1"] .agy-row-status::after {

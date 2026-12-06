@@ -29,10 +29,10 @@
   const WARN_ATTR = D_PREFIX + 'pv-warn';
   const CARD_MODE_ATTR = P_PREFIX + 'vial-mode';
 
-  const PV_ATTRS = ['mode', 'motion', 'light', 'preset', 'crit', 'pal', 'accent', 'corners'].map(
+  const PV_ATTRS = ['mode', 'motion', 'light', 'preset', 'crit', 'pal', 'accent', 'corners', 'blur'].map(
     (x) => D_PREFIX + 'pv-' + x
   );
-  const [A_MODE, A_MOTION, A_LIGHT, A_PRESET, A_CRIT, A_PAL, A_ACCENT, A_CORNERS] = PV_ATTRS;
+  const [A_MODE, A_MOTION, A_LIGHT, A_PRESET, A_CRIT, A_PAL, A_ACCENT, A_CORNERS, A_BLUR] = PV_ATTRS;
 
   const ROOT_ATTRS = [
     'motion',
@@ -86,6 +86,7 @@
     ':host([data-pv-light="1"][data-pv-preset="alabaster"]){--pg:#f5f2eb;--bg:#faf8f3;--cd:#FFFFFF;--ce:#f6f3ec;--c:#FFFFFF;--b:rgba(42,32,20,.14);--s:0 2px 6px rgba(42,32,20,.07),0 14px 32px -6px rgba(68,52,32,.14),0 0 0 1px rgba(42,32,20,.06);--sh:rgba(42,32,20,.14);--f:#1c1917;--t:rgba(42,32,20,.085);--d:rgba(42,32,20,.1);--ch:#292524;--mu:#57534e;--lb:#44403c;--ct:#f6f4ee;--rt:rgba(42,32,20,.22)}',
     ':host(:not([data-pv-light="1"])[data-pv-pal="warm"]){--pg:#110f0d;--bg:#161412;--cd:#1c1916;--ce:#211d19;--c:linear-gradient(160deg,#1c1916f5,#12100efa);--b:#f5efe616;--d:#f5efe610;--f:#f2ede4;--ch:#e5ddd0db;--mu:#a89f91b8;--lb:#cbbba8;--mn:#171412f8}',
     ':host(:not([data-pv-light="1"])[data-pv-pal="claude"]){--bf:none;--pg:#191919;--bg:#1F1F1F;--cd:#262626;--ce:#262626;--c:#303030;--b:#ffffff14;--sp:transparent;--d:#ffffff14;--f:#EDEDED;--ch:#edededdb;--mu:#a0a0a0;--lb:#d4d4d4;--mn:#303030}',
+    ':host([data-pv-motion="off"]),:host([data-pv-blur="1"]){--bf:none}',
     ':host([data-pv-corners="sharp"]){--cr:6px;--dr:9px}',
     ':host([data-pv-corners="soft"]){--cr:14px;--dr:18px}',
     ':host([data-layout="blocked"]){position:fixed!important;left:-9999px!important;top:-9999px!important;width:0!important;height:0!important;min-width:0!important;max-width:0!important;margin:0!important;padding:0!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important}',
@@ -119,15 +120,16 @@
     '.card::-webkit-scrollbar{width:5px;height:5px}',
     '.card::-webkit-scrollbar-thumb{background:#94a3b83d;border-radius:999px}',
     '#speed-card,#cache-card{width:min(328px,calc(100vw - 24px))}',
-    '@keyframes pv-in{0%{opacity:0;transform:translateX(var(--pv-cx,0px)) scale(0.95);filter:blur(4px)}100%{opacity:1;transform:translateX(var(--pv-cx,0px)) scale(1);filter:blur(0)}}',
+    '@keyframes pv-in{0%{opacity:0;transform:translateX(var(--pv-cx,0px)) scale(0.95)}100%{opacity:1;transform:translateX(var(--pv-cx,0px)) scale(1)}}',
     '@keyframes pv-sub{0%{opacity:0}100%{opacity:1}}',
-    '#context-card[data-ag-pulse-vial-mode]{transform-origin:calc(100% - 28px) 0%;transform:translateX(var(--pv-cx,0px));transition:width .2s var(--ez),padding-left .2s var(--ez),opacity .14s ease-in,transform .14s ease-in,filter .14s ease-in,display .14s allow-discrete}',
+    '#context-card[data-ag-pulse-vial-mode]{transform-origin:calc(100% - 28px) 0%;transform:translateX(var(--pv-cx,0px));transition:opacity .14s ease-in,transform .14s ease-in,display .14s allow-discrete}',
     '#context-card[data-ag-pulse-vial-mode]:not([hidden]){animation:pv-in .22s var(--ls) backwards}',
-    '#context-card[data-ag-pulse-vial-mode][hidden]{opacity:0;transform:translateX(var(--pv-cx,0px)) scale(0.95);filter:blur(4px)}',
-    ':host([data-pv-motion="subtle"]) #context-card[data-ag-pulse-vial-mode]{filter:none;transform:translateX(var(--pv-cx,0px));transition:opacity 120ms ease-out,display 120ms allow-discrete}',
+    '#context-card[data-ag-pulse-vial-mode][hidden]{opacity:0;transform:translateX(var(--pv-cx,0px)) scale(0.95)}',
+    ':host([data-pv-motion="subtle"]) #context-card[data-ag-pulse-vial-mode]{transform:translateX(var(--pv-cx,0px));transition:opacity 120ms ease-out,display 120ms allow-discrete}',
     ':host([data-pv-motion="subtle"]) #context-card[data-ag-pulse-vial-mode]:not([hidden]){animation:pv-sub 120ms ease-out backwards}',
-    ':host([data-pv-motion="subtle"]) #context-card[data-ag-pulse-vial-mode][hidden]{opacity:0;transform:translateX(var(--pv-cx,0px));filter:none}',
+    ':host([data-pv-motion="subtle"]) #context-card[data-ag-pulse-vial-mode][hidden]{opacity:0;transform:translateX(var(--pv-cx,0px))}',
     ':host([data-pv-motion="off"]) #context-card[data-ag-pulse-vial-mode],:host([data-pv-motion="off"]) .pv-seg,:host([data-pv-motion="off"]) .bar .chip{animation:none!important;transition-duration:0ms!important;filter:none!important}',
+    ':host([data-pv-motion="off"]) :is(.card,#context-card[data-ag-pulse-vial-mode],.group-menu,.language-guide,#plugin-update-dialog),:host([data-pv-blur="1"]) :is(.card,#context-card[data-ag-pulse-vial-mode],.group-menu,.language-guide,#plugin-update-dialog){backdrop-filter:none!important}',
     '#context-card[data-ag-pulse-vial-mode="bar"]{width:min(304px,calc(100vw - 24px))!important;padding:12px 13px!important}',
     '#context-card[data-ag-pulse-vial-mode]>.heading:first-of-type{gap:6px}',
     '#context-card>.heading.context-hero{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 8px;padding:0 0 8px;margin-bottom:7px;border-bottom:1px solid var(--d)}',
@@ -190,7 +192,7 @@
     ':is(#usage-dashboard,#plugin-update-dialog){visibility:visible!important;pointer-events:auto!important;border-radius:var(--dr,14px)!important;border:1px solid var(--b)!important;background:var(--bg)!important;color:var(--f)!important;box-shadow:inset 0 1px 0 var(--sp),0 28px 80px #000a,0 0 0 1px #0004!important}',
     ':is(#usage-dashboard,#plugin-update-dialog)::backdrop{background:rgba(5,8,15,.62)!important;backdrop-filter:blur(8px) saturate(125%)}',
     ':host([data-pv-light="1"]) :is(#usage-dashboard,#plugin-update-dialog)::backdrop{background:rgba(15,23,42,.3)!important;backdrop-filter:blur(6px)}',
-    ':host([data-pv-motion="off"]) :is(#usage-dashboard,#plugin-update-dialog)::backdrop{backdrop-filter:none!important}',
+    ':host([data-pv-motion="off"]) :is(#usage-dashboard,#plugin-update-dialog)::backdrop,:host([data-pv-blur="1"]) :is(#usage-dashboard,#plugin-update-dialog)::backdrop{backdrop-filter:none!important}',
     '#plugin-update-dialog{background:var(--c)!important;backdrop-filter:var(--bf)}',
     '#plugin-update-dialog #update-icon{border:1px solid var(--b);background:var(--ct);border-radius:9px}',
     '#plugin-update-dialog #update-progress-fill{background:linear-gradient(90deg,var(--g0),var(--ac),var(--em))}',
@@ -248,6 +250,7 @@
     '.seg{border:1px solid var(--pulse-border);background:var(--pulse-track)!important;border-radius:8px;padding:2.5px}',
     '.seg button[aria-pressed=true]{background:var(--pulse-selected)!important;box-shadow:inset 0 1px 0 #ffffff14}',
     '.year-menu,.tip{backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--pulse-border)!important;box-shadow:inset 0 1px 0 #ffffff12,0 16px 40px var(--pulse-shadow)!important}',
+    ':host-context(html[data-ag-cs-win-blur="1"]) :is(.year-menu,.tip),:host-context(html[data-ag-cs-motion="off"]) :is(.year-menu,.tip){backdrop-filter:none!important}',
     '.heat-wrap,.chart-wrap{padding:11px 12px!important;border-radius:10px;border:1px solid var(--pulse-separator)!important;background:color-mix(in srgb,var(--pulse-card) 58%,transparent)}',
     '.selected{margin-top:4px;padding:10px 12px!important;border:1px solid var(--pulse-separator)!important;border-radius:9px}',
     '.table td:not(:first-child){font-family:var(--pulse-font-mono,var(--pulse-font))}',
@@ -437,8 +440,8 @@
 
     const dc = opts.doc || W.document;
     const de = () => dc?.documentElement;
-    const pollMs = Math.max(250, +opts.pollIntervalMs || 2000);
-    const idlePollMs = Math.max(pollMs, 15000);
+    const pollMs = Math.max(250, +opts.pollIntervalMs || 3000);
+    const idlePollMs = Math.max(pollMs, 20000);
     const ti = (t) => `[${D_PREFIX}testid="${t}"]`;
 
     const H = (tag, attrs, kids) => {
@@ -459,7 +462,8 @@
     const HS = (c, txt, kids) => H('span', { c: 'pv-' + c, _: txt }, kids);
     const HB = (attrs, kids) => H('button', { type: 'button', ...attrs }, kids);
     const gD = (k) => ga(de(), k);
-    const isHidden = () => !!(dc?.hidden || winBlurred || gD(WIN_BLUR_ATTR) === '1');
+    const isWinBlur = () => !!(winBlurred || gD(WIN_BLUR_ATTR) === '1');
+    const isHidden = () => !!(dc?.hidden || isWinBlur());
     const PI = (c, k, attrs) => ({ c: 'pv-' + c, [P_PREFIX + k]: 1, [INJ_ATTR]: 1, ...attrs });
     const HP = (t, k, txt, attrs) => H(t, { [P_PREFIX + k]: 1, _: txt, ...attrs });
     const gE = (k, choices, fb, v = gD(k)) => (choices.includes(v) ? v : fb);
@@ -591,6 +595,7 @@
           [A_PAL]: getPalette(),
           [A_ACCENT]: getAccentTone(),
           [A_CORNERS]: getCorners(),
+          [A_BLUR]: isWinBlur() ? 1 : 0,
         });
         if (st.wn) setAttrs(ho, { [WARN_ATTR]: 1 });
         else rmAttrs(ho, WARN_ATTR);
@@ -613,9 +618,9 @@
     };
 
     const resetCardPos = () => cd && rp(cd, '--pv-cx', 'max-width');
-    const clampCardX = () => {
-      if (!op()) return resetCardPos();
-      safe(() => {
+    const measureClampCardX = () => {
+      if (!op()) return null;
+      return safe(() => {
         const w = +W.innerWidth || de()?.clientWidth || 0;
         const p = gR(convOf(ho));
         const hasPane = Number.isFinite(p?.right) && p.width > 120;
@@ -623,10 +628,18 @@
         const canMeasure = w > 0 || hasPane;
         const cardRect = canMeasure ? gR(cl(ho, '.surface-composer-card,' + ti('agent-input-box'))) : null;
         const s = cd.style;
-        let x = parseFloat(s.left);
+        const x = parseFloat(s.left);
         const r = Number.isFinite(x) ? NaN : parseFloat(s.right);
         const q = !canMeasure || Number.isFinite(x) || Number.isFinite(r) ? null : gR(cd);
         const pvCx = q?.width > 0 ? parseFloat(s.getPropertyValue('--pv-cx')) || 0 : 0;
+        return { w, p, hasPane, maxW, canMeasure, cardRect, x, r, q, pvCx };
+      });
+    };
+    const applyClampCardX = (m) => {
+      if (!m) return resetCardPos();
+      safe(() => {
+        const { w, p, hasPane, maxW, canMeasure, cardRect, r, q, pvCx } = m;
+        let { x } = m;
         if (maxW) sp(cd, 'max-width', `${Math.round(maxW)}px`);
         if (!canMeasure) return;
         const t = Math.min(308, maxW || w - 24);
@@ -649,6 +662,7 @@
         }
       });
     };
+    const clampCardX = () => applyClampCardX(measureClampCardX());
 
     const insertCompactCommand = () => {
       const ed = qs(bodyScope(), ED_SEL) || qs(dc, ED_SEL);
@@ -787,6 +801,7 @@
 
     const paintAll = () => {
       if (destroyed || !ho || !sr || !cd) return;
+      const cardMeasure = op() ? measureClampCardX() : null;
       const isDark = (st.d =
         safe(() => {
           const rt = gD(R_THEME);
@@ -833,7 +848,7 @@
       });
       renderMinibarLegend();
       renderQuotaSection();
-      clampCardX();
+      applyClampCardX(cardMeasure);
     };
 
     const ingestMetrics = (payload) => {
@@ -1041,6 +1056,7 @@
           syncUsageDashStyle();
           if (gD(WIN_BLUR_ATTR) !== '1') winBlurred = false;
           if (isTelemetryOff() || isHidden()) {
+            syncHostAttrs();
             stopPoll();
             wasOff = true;
             return;
@@ -1215,6 +1231,7 @@
     const onVisibility = () => {
       if (destroyed) return;
       if (isHidden()) {
+        syncHostAttrs();
         stopPoll();
       } else if (!isTelemetryOff()) {
         sync({ passive: !op() });

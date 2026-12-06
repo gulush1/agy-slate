@@ -20,6 +20,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="overview-panel"] {
+    contain: layout style;
     flex: 0 1 auto !important;
     height: auto !important;
     padding: 5px 2px 4px !important;
@@ -152,6 +153,7 @@ html[data-ag-cs-style] {
     }
 
     & .ag-ov-embed-body {
+      contain: layout style;
       padding: 2px 9px 6px;
       min-width: 0;
     }
@@ -341,6 +343,7 @@ html[data-ag-cs-style] {
     }
 
     & .ag-ov-swm-agent {
+      contain: layout style;
       display: flex;
       flex-direction: column;
       gap: 1px;
@@ -621,23 +624,21 @@ html[data-ag-cs-style] {
     }
   }
 
-  & :is(
-    .agy-overlay:not([data-testid="model-selector-panel"]),
-    .surface-glass:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip),
-    [role="menu"]:not([data-testid="model-selector-panel"]),
-    [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]),
-    [data-testid="model-selector-panel"]:not(.agy-overlay [data-testid="model-selector-panel"]),
-    [data-testid="permissions-menu"],
-    [data-testid="context-menu-popup"],
-    [data-testid="context-menu-submenu-popup"],
-    [data-hover-card-popup],
-    .ag-cs-diff-ctx-menu,
-    .ag-omni-menu,
-    .aux-drawer-popup,
-    .agy-toast,
-    .toast-root,
-    #context-card
-  ) {
+  & .agy-overlay:not([data-testid="model-selector-panel"]),
+  & .surface-glass:where(:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip)),
+  & [role="menu"]:not([data-testid="model-selector-panel"]),
+  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]),
+  & [data-testid="model-selector-panel"],
+  & [data-testid="permissions-menu"],
+  & [data-testid="context-menu-popup"],
+  & [data-testid="context-menu-submenu-popup"],
+  & [data-hover-card-popup],
+  & .ag-cs-diff-ctx-menu,
+  & .ag-omni-menu,
+  & .aux-drawer-popup,
+  & .agy-toast,
+  & .toast-root,
+  & #context-card {
     border-radius: 12px !important;
     background-color: var(--ag-cs-menu-bg, rgba(14, 16, 22, .94)) !important;
     background-image: none !important;
@@ -1139,34 +1140,41 @@ html[data-ag-cs-style] {
 }
 
 html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
-  & :is(
-    .agy-overlay:not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]),
-    .surface-glass:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip),
-    [role="menu"]:not([data-testid="model-selector-panel"]):not(.agy-overlay [role="menu"]),
-    [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]):not(.agy-overlay [role="listbox"]):not(.agy-fastpick [role="listbox"]):not([data-testid="fastpick"] [role="listbox"]):not([data-testid="slash-command-menu"] [role="listbox"]):not(.quick-input-widget [role="listbox"]),
-    [data-testid="model-selector-panel"]:not(.agy-overlay [data-testid="model-selector-panel"]),
-    [data-testid="permissions-menu"],
-    [data-testid="context-menu-popup"],
-    [data-testid="context-menu-submenu-popup"],
-    [data-hover-card-popup],
-    [data-testid="side-question-panel"],
-    .agy-fastpick,
-    [data-testid="fastpick"],
-    [data-testid="slash-command-menu"],
-    .quick-input-widget,
-    .ag-cs-ctx-menu,
-    .ag-cs-diff-ctx-menu,
-    .ag-omni-menu,
-    .aux-drawer-popup,
-    .agy-toast,
-    .toast-root,
-    #context-card
-  ) {
+  & .agy-overlay:not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]),
+  & .surface-glass:where(:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip)),
+  & [role="menu"]:not([data-testid="model-selector-panel"]),
+  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]),
+  & [data-testid="model-selector-panel"],
+  & [data-testid="permissions-menu"],
+  & [data-testid="context-menu-popup"],
+  & [data-testid="context-menu-submenu-popup"],
+  & [data-hover-card-popup],
+  & [data-testid="side-question-panel"],
+  & .agy-fastpick,
+  & [data-testid="fastpick"],
+  & [data-testid="slash-command-menu"],
+  & .quick-input-widget,
+  & .ag-cs-ctx-menu,
+  & .ag-cs-diff-ctx-menu,
+  & .ag-omni-menu,
+  & .aux-drawer-popup,
+  & .agy-toast,
+  & .toast-root,
+  & #context-card {
     border-radius: 14px !important;
     background-color: #303030 !important;
     background-image: none !important;
     border: 0 !important;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 8px 24px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .20) !important;
+  }
+
+  & .agy-overlay [role="menu"]:not(.agy-overlay):not(.ag-cs-ctx-menu):not(.ag-cs-diff-ctx-menu),
+  & :is(.agy-overlay, .agy-fastpick, [data-testid="fastpick"], [data-testid="slash-command-menu"], .quick-input-widget) [role="listbox"]:not(.agy-overlay),
+  & .agy-overlay [data-testid="model-selector-panel"] {
+    background: transparent !important;
+    backdrop-filter: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
   }
 
   & :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]):not([data-ag-cs-model-overlay="1"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]) {

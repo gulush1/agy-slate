@@ -258,6 +258,14 @@
 
   let pendingCfgToast = null;
 
+  function setSettingsCssEnabled(doc, on) {
+    const el = doc?.getElementById?.(SETTINGS_STYLE_ID);
+    if (!el) return;
+    const off = !on;
+    if (el.disabled !== off) el.disabled = off;
+    if (el.sheet && el.sheet.disabled !== off) el.sheet.disabled = off;
+  }
+
   function mountOrSyncSettingsSection(ctx) {
     const {
       version = '1.0.8-beta.2', getLang, uiText, i18nCore, formatSettingsSummary,
@@ -272,7 +280,11 @@
     if (isFn(syncChrome)) syncChrome(doc, mutate);
 
     const panel = findAppearanceHostPanel(doc);
-    if (!panel) return;
+    if (!panel) {
+      if (!doc.getElementById?.(SETTINGS_SEC_ID)?.isConnected) setSettingsCssEnabled(doc, false);
+      return;
+    }
+    setSettingsCssEnabled(doc, true);
     if (!isFn(syncChrome)) {
       const dlg = panel.closest?.('[role="dialog"]');
       if (dlg && ga(dlg, 'data-ag-cs-settings-dlg') !== '1') mutate(() => sa(dlg, 'data-ag-cs-settings-dlg', '1'));
@@ -354,17 +366,41 @@
       }
     };
 
+    const installDetachObserver = (targetSec) => {
+      if (!targetSec || targetSec.__prismDetachMo) return;
+      const MO = (doc.defaultView || G)?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+      if (!MO) return;
+      const watchTargets = new Set();
+      for (let cur = targetSec.parentNode; cur && cur !== doc; cur = cur.parentNode) {
+        watchTargets.add(cur);
+        if (cur === doc.body) break;
+      }
+      if (!watchTargets.size) return;
+      try {
+        const detachMo = new MO(() => {
+          if (targetSec.isConnected === false) {
+            try { detachMo.disconnect(); } catch {}
+            targetSec.__prismDetachMo = null;
+            setSettingsCssEnabled(doc, false);
+          }
+        });
+        for (const wt of watchTargets) detachMo.observe(wt, { childList: true, subtree: false });
+        targetSec.__prismDetachMo = detachMo;
+      } catch {}
+    };
+
     mutate(() => {
       const hasMainCss = Boolean(doc.getElementById?.('ag-prism-css'));
       try {
         if (doc.head && !doc.getElementById?.(SETTINGS_STYLE_ID)) {
-          const stEl = doc.createElement('style'); stEl.id = SETTINGS_STYLE_ID; stEl.setAttribute('data-ag-fallback', '1'); stEl.textContent = SETTINGS_FALLBACK_CSS; ap(doc.head, stEl);
+          const stEl = doc.createElement('style'); stEl.id = SETTINGS_STYLE_ID; stEl.setAttribute('data-ag-fallback', '1'); stEl.textContent = SETTINGS_FALLBACK_CSS; stEl.disabled = false; ap(doc.head, stEl);
         }
       } catch {}
 
       const existing = doc.getElementById(SETTINGS_SEC_ID);
       if (existing) {
         if (qs(panel, '#' + SETTINGS_SEC_ID) === existing && ga(existing, 'data-ag-cs-lang') === lang) {
+          installDetachObserver(existing);
           syncRootState(existing, lang, ui);
           return;
         }
@@ -374,7 +410,10 @@
 
       const sections = Array.from(qa(panel, 'div.space-y-2')).filter((s) => !s.id.startsWith('ag-cs-') && !s.parentElement?.closest('div.space-y-2'));
       const anchor = sections[sections.length - 1];
-      if (!anchor?.parentElement) return;
+      if (!anchor?.parentElement) {
+        setSettingsCssEnabled(doc, false);
+        return;
+      }
 
       const BTN = 'ag-cs-seg-btn data-[pressed]:bg-secondary data-[pressed]:text-foreground';
       const initOpen = ['1', 'true'].includes(readStore(STORAGE_SETTINGS_OPEN_KEY));
@@ -558,17 +597,6 @@
           ap(groupsWrap, ap(cfgGrp, mkEl('div', 'ag-cs-settings-subhead', U('grpConfig', 'Configuration Backup & Reset')), cfgBox));
           ap(foldBody, groupsWrap);
 
-          const MO = (doc.defaultView || G)?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
-          const watchRoot = sec.closest?.('[role="dialog"]')?.parentNode || sec.parentNode;
-          if (MO && watchRoot) {
-            try {
-              const detachMo = new MO(() => {
-                if (sec.isConnected === false) { try { detachMo.disconnect(); } catch {} sec.__prismDetachMo = null; }
-              });
-              detachMo.observe(watchRoot, { childList: true, subtree: false });
-              sec.__prismDetachMo = detachMo;
-            } catch {}
-          }
           applySubTab(activeSubTab);
           sec.__lastSyncSig = '';
           const lNow = getLang();
@@ -592,6 +620,7 @@
       });
 
       ap(anchor.parentElement, sec);
+      installDetachObserver(sec);
       if (initOpen || ctx.lazyFold === false || !hasMainCss) ensureFoldBodyBuilt();
       else syncRootState(sec, lang, ui);
     });

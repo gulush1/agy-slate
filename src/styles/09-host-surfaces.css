@@ -18,7 +18,7 @@ html[data-ag-cs-style] {
     color: var(--foreground) !important;
     padding-inline: 10px !important;
     outline: 0 !important;
-    transition: box-shadow 140ms ease, border-color 140ms ease !important;
+    transition: border-color 140ms ease !important;
 
     &:focus,
     &:focus-within {
@@ -259,6 +259,10 @@ html[data-ag-cs-style] {
     }
   }
 
+  & [data-testid="title-menu-bar"] {
+    contain: style;
+  }
+
   & [data-testid="title-menu-bar-item"] {
     border-radius: var(--ag-cs-r-sm) !important;
     border: 1px solid transparent !important;
@@ -275,6 +279,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="breadcrumb-segment"] {
+    contain: layout style;
     padding: 2px 6px;
     border-radius: var(--ag-cs-r-sm);
     color: var(--muted-foreground);
@@ -298,6 +303,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="conversation-row-history"] {
+    contain: layout style;
     position: relative;
     border-radius: var(--ag-cs-r-md) !important;
     border: 0 !important;
@@ -419,7 +425,7 @@ html[data-ag-cs-style] {
     border: 1px solid var(--ag-cs-border-1) !important;
     color: var(--foreground) !important;
     outline: none !important;
-    transition: border-color 120ms ease, box-shadow 120ms ease !important;
+    transition: border-color 120ms ease !important;
 
     &:focus,
     &:focus-within {
@@ -435,7 +441,7 @@ html[data-ag-cs-style] {
     border: 1px solid rgba(255, 255, 255, .052) !important;
     color: var(--foreground) !important;
     box-shadow: var(--_kw) !important;
-    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease !important;
+    transition: background-color 120ms ease, border-color 120ms ease !important;
 
     &:hover,
     &:focus {
@@ -464,7 +470,7 @@ html[data-ag-cs-style] {
       padding: 0 10px !important;
       color: var(--secondary-foreground);
       font-weight: 400 !important;
-      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease !important;
+      transition: background-color 140ms ease, color 140ms ease !important;
 
       &:hover:not([data-pressed]) {
         background-color: rgba(255, 255, 255, .045) !important;
@@ -560,6 +566,7 @@ html[data-ag-cs-style] {
   }
 
   & .agy-aux-tab {
+    contain: layout style;
     position: relative;
     color: var(--muted-foreground) !important;
     font-weight: 400 !important;
@@ -860,7 +867,7 @@ html[data-ag-cs-style] {
 
   & .agy-sheet [role="switch"] {
     border-radius: 999px !important;
-    transition: background-color 140ms ease, box-shadow 140ms ease !important;
+    transition: background-color 140ms ease !important;
 
     &:focus-visible {
       box-shadow: var(--_fh2) !important;

@@ -34,7 +34,7 @@
     '& [data-ag-diff-chip="1"]{display:inline-flex !important;align-items:center !important;gap:6px !important;min-height:22px !important;padding:1px 6px !important;margin:0 !important;border-radius:6px !important;background-color:transparent !important;border:0 !important;box-shadow:none !important;cursor:pointer !important;overflow:visible !important;transition:background-color 80ms ease !important;&:hover{background-color:rgba(255,255,255,.065) !important;& [data-ag-diff-chip-file="1"]{text-decoration-color:rgba(255,255,255,.36) !important;}}&[data-ag-inline-diff-open="1"]{background-color:rgba(255,255,255,.08) !important;box-shadow:inset 0 -1px 0 rgba(255,255,255,.22) !important;& [data-ag-diff-chip-file="1"]{text-decoration-color:transparent !important;}}& [data-ag-diff-chip-file="1"],& [data-ag-diff-chip-file="1"]:hover,& [data-ag-diff-chip-file="1"] :is([data-testid="entity-pill"],.inline-pill),& [data-ag-diff-chip-file="1"] :is([data-testid="entity-pill"],.inline-pill):hover{background-color:transparent !important;border:0 !important;box-shadow:none !important;padding:0 !important;margin:0 !important;color:var(--foreground) !important;font-weight:450;}& [data-ag-diff-chip-file="1"]{text-decoration:underline;text-decoration-color:rgba(255,255,255,.16);text-underline-offset:3px;text-decoration-thickness:1px;transition:text-decoration-color 80ms ease;}& [data-testid="diff-line-count"]{background-color:transparent !important;border:0 !important;box-shadow:none !important;padding:0 !important;margin:0 !important;gap:5px !important;font-size:11.5px !important;font-weight:500;&::before{display:none !important;}}}',
     '& [data-testid="diff-line-count"]{display:inline-flex;align-items:center;gap:4px;border-radius:var(--ag-cs-r-sm) !important;border:1px solid transparent;padding:1px 5px !important;font-family:var(--ag-cs-mono-stack);font-size:11px;font-variant-numeric:tabular-nums;transition:background-color 130ms ease,border-color 130ms ease,color 130ms ease !important;& [data-ag-diff-stat="add"]{color:#4FB575 !important;text-shadow:none !important;}& [data-ag-diff-stat="del"]{color:#E56B63 !important;text-shadow:none !important;}& [data-ag-diff-stat="zero"]{color:rgba(255,255,255,.28) !important;text-shadow:none !important;}}',
     '& .ag-cs-inline-diff-box{display:block;box-sizing:border-box;width:100%;max-width:100%;align-self:stretch;margin:0;padding:0;transform-origin:50% 0%;contain:layout style;&[data-ag-diff-anim="1"]{will-change:transform,opacity;animation:ag-cs-diff-unfold 150ms var(--ag-ease-out,cubic-bezier(.16,1,.3,1)) both;}&[data-ag-diff-state="closing"]{will-change:transform,opacity;pointer-events:none;animation:ag-cs-diff-fold 120ms cubic-bezier(.32,0,.67,0) forwards;}}',
-    '& .ag-cs-inline-diff-card{position:relative;margin:6px 0 12px 0;padding:0;border-radius:10px;border:1px solid var(--ag-cs-border-1,rgba(255,255,255,.08));background-color:var(--card,var(--background));background-image:none;box-shadow:none;overflow:hidden;}',
+    '& .ag-cs-inline-diff-card{position:relative;margin:6px 0 12px 0;padding:0;border-radius:10px;border:1px solid var(--ag-cs-border-1,rgba(255,255,255,.08));background-color:var(--card,var(--background));background-image:none;box-shadow:none;overflow:hidden;contain:layout style paint;}',
     '& .ag-cs-inline-diff-body{max-height:320px;overflow:auto;padding:6px 0;font-family:var(--ag-cs-mono-stack);font-size:12px;font-weight:400;line-height:1.64;tab-size:2;}',
     '& .ag-cs-inline-diff-note{padding:4px 14px 6px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.06);font-family:var(--font-sans);font-size:11px;line-height:1.45;color:var(--muted-foreground);opacity:.78;}',
     '& .ag-cs-inline-diff-wrap-tag{display:inline-flex;align-items:center;height:15px;padding:0 5px;margin:auto 12px auto 4px;border-radius:3px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);color:var(--muted-foreground);font-family:var(--font-sans);font-size:10px;line-height:1;flex-shrink:0;}',
@@ -65,7 +65,7 @@
     '@media (prefers-reduced-motion:reduce){.ag-cs-inline-diff-loading::before,.ag-cs-diff-ctx-menu{animation:none !important;}.ag-cs-diff-ctx-menu{backdrop-filter:none !important;}html[data-ag-cs-style]:not([data-ag-cs-motion="ultra"]):not([data-ag-cs-motion="standard"]) .ag-cs-inline-diff-box{animation:none !important;filter:none !important;}}',
     'html[data-ag-cs-style][data-ag-cs-win-blur="1"] .ag-cs-inline-diff-loading::before{animation-play-state:paused !important;}',
     'html[data-ag-cs-style][data-ag-cs-motion="off"] .ag-cs-inline-diff-box,html[data-ag-cs-style][data-ag-cs-motion="off"] .ag-cs-inline-diff-loading::before,html[data-ag-cs-style][data-ag-cs-motion="off"] .ag-cs-diff-ctx-menu{animation:none !important;transition:none !important;}',
-    'html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"],[data-ag-cs-motion="off"]) .ag-cs-diff-ctx-menu{backdrop-filter:none !important;}',
+    'html[data-ag-cs-win-blur="1"] .ag-cs-diff-ctx-menu,html[data-ag-cs-motion="off"] .ag-cs-diff-ctx-menu{backdrop-filter:none !important;}',
   ].join('\n');
 
   const NO_TR_ATTRS = [
@@ -239,12 +239,15 @@
     const inlineDiffCache = new Map();
     const inlineDiffInflight = new Map();
     const inlineDiffAnimTimers = new Set();
+    const hostRowCache = typeof WeakMap === 'function' ? new WeakMap() : null;
     let inlineDiffHoverTimer = 0;
     let chipSyncDebounceTimer = 0;
     let inlineDiffReqSeq = 1;
     let allowNativeDiffClick = false;
     let diffCtxMenuEl = null;
     let styleEl = null;
+    let activeChipCount = 0;
+    let cachedSidebarEl = null;
     let selfApi = null;
 
     const stats = {
@@ -438,10 +441,26 @@
       return svg;
     }
 
+    function setInlineDiffCssEnabled(on) {
+      const st = (typeof doc?.getElementById === 'function' ? doc.getElementById(INLINE_DIFF_STYLE_ID) : null) || styleEl;
+      if (!st) return;
+      const dis = !on;
+      if (st.disabled !== dis) st.disabled = dis;
+      if (st.sheet && st.sheet.disabled !== dis) st.sheet.disabled = dis;
+    }
+
+    function hasActiveInlineDiffUi() {
+      if (diffCtxMenuEl && diffCtxMenuEl.isConnected !== false) return true;
+      if (activeChipCount > 0) return true;
+      if (!doc?.querySelector) return false;
+      return Boolean(qs(doc, '[data-testid="diff-line-count"], [data-ag-diff-chip="1"], .ag-cs-inline-diff-box, .ag-cs-diff-ctx-menu'));
+    }
+
     function ensureStyleMounted() {
       if (isDead() || !doc || typeof doc.createElement !== 'function') return null;
       if (styleEl && styleEl.isConnected !== false) {
         if (typeof doc.getElementById !== 'function' || doc.getElementById(INLINE_DIFF_STYLE_ID) === styleEl) {
+          setInlineDiffCssEnabled(hasActiveInlineDiffUi());
           return styleEl;
         }
       }
@@ -454,6 +473,7 @@
         }
         markNoTrOwned(existing);
         styleEl = existing;
+        setInlineDiffCssEnabled(hasActiveInlineDiffUi());
         return existing;
       }
       const target = doc.head || doc.documentElement || doc.body;
@@ -464,9 +484,11 @@
         created.id = INLINE_DIFF_STYLE_ID;
         markNoTrOwned(created);
         created.textContent = INLINE_DIFF_CSS;
+        created.disabled = !hasActiveInlineDiffUi();
         target.appendChild(created);
       });
       styleEl = created;
+      setInlineDiffCssEnabled(hasActiveInlineDiffUi());
       return created;
     }
 
@@ -596,8 +618,18 @@
 
     function findInlineDiffHostRow(badgeEl) {
       if (!badgeEl) return null;
+      if (hostRowCache) {
+        const cached = hostRowCache.get(badgeEl);
+        if (cached && cached.isConnected !== false && cached.parentNode && (!cached.contains || cached.contains(badgeEl))) {
+          return cached;
+        }
+      }
+      const cacheRow = (row) => {
+        if (row && hostRowCache && row.isConnected !== false) hostRowCache.set(badgeEl, row);
+        return row;
+      };
       const exp = cl(badgeEl, '[data-testid="tool-call-row"], [data-ag-tool-row="1"]');
-      if (exp) return exp;
+      if (exp) return cacheRow(exp);
       let cur = badgeEl,
         spanHost = null;
       const cands = [];
@@ -610,16 +642,39 @@
         if (cur.classList?.contains?.('flex-col') && (cur.children?.length || 0) > 1) break;
         const pt = tagU(p);
         if (pt === 'SPAN' || pt === 'BUTTON' || pt === 'A') continue;
-        let disp = '',
-          dir = '';
-        try {
-          const cs = win?.getComputedStyle?.(p);
-          if (cs) {
-            disp = String(cs.display || cs.getPropertyValue?.('display') || '').toLowerCase();
-            dir = String(cs.flexDirection || cs.getPropertyValue?.('flex-direction') || '').toLowerCase();
+        const pcl = p.classList;
+        const isKnownCol = Boolean(
+          pcl?.contains?.('flex-col') ||
+          pcl?.contains?.('block') ||
+          pcl?.contains?.('grid') ||
+          p.style?.display === 'block' ||
+          p.style?.display === 'grid' ||
+          (p.style?.display === 'flex' && p.style?.flexDirection === 'column') ||
+          ga(p, 'data-testid') === 'tool-call-row' ||
+          ga(p, 'data-ag-tool-row') === '1'
+        );
+        let isColHost = isKnownCol;
+        if (!isKnownCol) {
+          const isKnownNonCol = Boolean(
+            pcl?.contains?.('flex-row') ||
+            pcl?.contains?.('inline-flex') ||
+            pcl?.contains?.('inline-block') ||
+            (pcl?.contains?.('flex') && !pcl?.contains?.('flex-col') && !p.style?.flexDirection)
+          );
+          if (!isKnownNonCol) {
+            let disp = '',
+              dir = '';
+            try {
+              const cs = win?.getComputedStyle?.(p);
+              if (cs) {
+                disp = String(cs.display || cs.getPropertyValue?.('display') || '').toLowerCase();
+                dir = String(cs.flexDirection || cs.getPropertyValue?.('flex-direction') || '').toLowerCase();
+              }
+            } catch {}
+            isColHost = disp ? (disp === 'flex' && dir === 'column') || disp === 'block' || disp === 'grid' : false;
           }
-        } catch {}
-        if (!(disp ? (disp === 'flex' && dir === 'column') || disp === 'block' || disp === 'grid' : Boolean(p.classList?.contains?.('flex-col')))) {
+        }
+        if (!isColHost) {
           continue;
         }
         if (tagU(cur) === 'SPAN') {
@@ -639,9 +694,9 @@
             best = c;
           }
         }
-        return bestW === 0 ? cands.find((c) => c.classList?.contains?.('w-full')) || best : best;
+        return cacheRow(bestW === 0 ? cands.find((c) => c.classList?.contains?.('w-full')) || best : best);
       }
-      return spanHost || cl(badgeEl, 'button, [role="button"]') || badgeEl.parentElement || null;
+      return cacheRow(spanHost || cl(badgeEl, 'button, [role="button"]') || badgeEl.parentElement || null);
     }
 
     function makeInlineDiffCacheKey(uri, hints) {
@@ -847,11 +902,24 @@
 
     function syncInlineDiffChips() {
       if (isDead() || !doc?.querySelectorAll) return;
+      if (!cachedSidebarEl || cachedSidebarEl.isConnected === false) {
+        cachedSidebarEl = qs(doc, '[data-testid="conversation-list-sidebar"]');
+      }
       const badges = qa(doc, '[data-testid="diff-line-count"]');
-      if (!badges.length) return;
+      const validBadges = [];
+      for (let i = 0; i < badges.length; i++) {
+        const b = badges[i];
+        if (b && !cl(b, '[data-testid="changed-files-card"]')) validBadges.push(b);
+      }
+      activeChipCount = validBadges.length;
+      if (!activeChipCount) {
+        const openMenu = Boolean((diffCtxMenuEl && diffCtxMenuEl.isConnected !== false) || qs(doc, '.ag-cs-inline-diff-box, .ag-cs-diff-ctx-menu'));
+        setInlineDiffCssEnabled(Boolean(badges.length > 0 || activeChipCount > 0 || openMenu));
+        return;
+      }
+      setInlineDiffCssEnabled(true);
       mut(() => {
-        for (const b of badges) {
-          if (!b || cl(b, '[data-testid="changed-files-card"]')) continue;
+        for (const b of validBadges) {
           const bTxt = String(b.textContent || '');
           const prevChip = b._agSyncedChip;
           if (
@@ -905,6 +973,9 @@
           el.remove();
         } catch {}
       });
+      const hasUi = Boolean(qs(doc, '[data-ag-diff-chip="1"], .ag-cs-inline-diff-box'));
+      if (!hasUi) activeChipCount = 0;
+      setInlineDiffCssEnabled(hasActiveInlineDiffUi());
       return true;
     }
 
@@ -966,6 +1037,7 @@
         menu.style.left = `${Math.max(8, Math.min(vw - 208, reqX))}px`;
         menu.style.top = `${Math.max(8, Math.min(vh - 124, reqY))}px`;
       }
+      setInlineDiffCssEnabled(true);
       mut(() => {
         doc.body.appendChild(menu);
         if (menu.style && typeof menu.getBoundingClientRect === 'function') {
@@ -1065,6 +1137,10 @@
                 if (nextSib.parentNode) nextSib.remove();
                 if (!rowEl.nextElementSibling?.classList?.contains(BC)) ra(rowEl, AH);
               });
+              if (!diffCtxMenuEl && !qs(doc, '[data-ag-diff-chip="1"], .ag-cs-inline-diff-box')) {
+                activeChipCount = 0;
+                setInlineDiffCssEnabled(hasActiveInlineDiffUi());
+              }
             }
           }, 130);
           nextSib._agCloseTimer = tid;
@@ -1076,6 +1152,10 @@
             if (chipEl) ra(chipEl, AO);
             ra(rowEl, AH);
           });
+          if (!diffCtxMenuEl && !qs(doc, '[data-ag-diff-chip="1"], .ag-cs-inline-diff-box')) {
+            activeChipCount = 0;
+            setInlineDiffCssEnabled(hasActiveInlineDiffUi());
+          }
         }
         stats.inlineDiffToggleCount++;
         return true;
@@ -1126,6 +1206,7 @@
 
       sa(box, AS, 'open');
       if (allowAnim) sa(box, AA, '1');
+      setInlineDiffCssEnabled(true);
       mut(() => {
         if (nextSib?.classList?.contains(BC)) {
           clearBoxAnimTimers(nextSib);
@@ -1243,6 +1324,25 @@
       } catch {}
     }
 
+    function hasNearbyDiffTarget(t) {
+      for (let cur = t, d = 0; cur && d < 8; cur = cur.parentElement, d++) {
+        if (cur.classList?.contains?.('ag-cs-inline-diff-box')) return false;
+        const tid = ga(cur, 'data-testid');
+        if (tid === 'diff-line-count' || ga(cur, 'data-ag-diff-chip') === '1') return true;
+        if (
+          tid === 'conversation-list-sidebar' ||
+          tid === 'changed-files-card' ||
+          tid === 'autoscroll-viewport' ||
+          tid === 'conversation-view' ||
+          cur === doc?.body ||
+          cur === doc?.documentElement
+        ) {
+          return false;
+        }
+      }
+      return false;
+    }
+
     function onWinPointerOver(ev) {
       try {
         const t = ev?.target;
@@ -1251,10 +1351,17 @@
           t === doc?.documentElement ||
           t === doc?.body ||
           typeof win?.__agPrismInlineDiffCall !== 'function' ||
+          (!activeChipCount &&
+            ga(t, 'data-ag-diff-chip') !== '1' &&
+            ga(t.parentElement, 'data-ag-diff-chip') !== '1' &&
+            ga(t, 'data-testid') !== 'diff-line-count' &&
+            ga(t.parentElement, 'data-testid') !== 'diff-line-count') ||
+          (cachedSidebarEl && cachedSidebarEl.isConnected !== false && cachedSidebarEl.contains?.(t)) ||
+          !hasNearbyDiffTarget(t) ||
           !cl(t, '[data-testid="autoscroll-viewport"], [data-testid="conversation-view"], [data-ag-diff-chip="1"]') ||
           cl(t, '.ag-cs-inline-diff-box')
         ) {
-          clearHoverPrefetchTimer();
+          if (inlineDiffHoverTimer) clearHoverPrefetchTimer();
           return;
         }
         const db = resolveDiffBadgeFromTarget(t);
@@ -1431,6 +1538,8 @@
         } catch {}
       });
       styleEl = null;
+      activeChipCount = 0;
+      cachedSidebarEl = null;
       unbindHooks();
       if (win && win.__agPrismInlineDiff === selfApi) {
         try {

@@ -16,6 +16,7 @@ html[data-ag-cs-style] {
   }
 
   & :is([data-testid="user-message-bubble"], .agy-user-bubble) {
+    contain: style;
     border-radius: 14px !important;
     padding: 10px 14px !important;
     background-color: var(--_k0) !important;
@@ -38,6 +39,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="changed-files-card"] {
+    contain: layout style;
     background: transparent !important;
     border: 0 !important;
     box-shadow: none !important;
@@ -58,6 +60,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-ag-coll-body="changed"] > div {
+    contain: layout style;
     border-radius: 10px !important;
     border: 1px solid var(--_kb) !important;
     background-color: var(--_k0) !important;
@@ -239,6 +242,7 @@ html[data-ag-cs-style] {
   }
 
   &[data-ag-cs-style][data-ag-cs-style] [data-ag-coll-body="thought"] {
+    contain: layout style;
     background: transparent !important;
     border: 0 !important;
     border-radius: 0 !important;
@@ -262,18 +266,23 @@ html[data-ag-cs-style] {
     }
 
     & p {
-      margin-top: 0 !important;
+      margin-top: 5px !important;
       margin-bottom: 0 !important;
     }
 
-    & p + p,
-    & :is(ul + p, p + ul, ol + p, p + ol, li + li) {
+    & :is(ul, ol) {
+      margin: 5px 0 4px !important;
+      padding-left: 16px !important;
+    }
+
+    & li {
       margin-top: 5px !important;
     }
 
-    & :is(ul, ol) {
-      margin: 4px 0 !important;
-      padding-left: 16px !important;
+    & > :first-child,
+    & > div > :first-child,
+    & li:first-child {
+      margin-top: 0 !important;
     }
   }
 
@@ -287,6 +296,7 @@ html[data-ag-cs-style] {
   }
 
   & :is([data-ag-coll-body="tool"], [data-ag-coll-body="worked"]) {
+    contain: layout style;
     background: transparent !important;
     border: 0 !important;
     box-shadow: none !important;
@@ -394,6 +404,18 @@ html[data-ag-cs-style] {
     }
   }
 
+  & pre:not([data-ag-cs-rich-pre="1"]) {
+    contain: layout style;
+  }
+
+  & :is([data-testid="planner-response-text"], [data-testid="agent-response"]) {
+    contain: layout style;
+  }
+
+  & [data-testid="artifact-view"] {
+    contain: style;
+  }
+
   & :is([data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]) {
     & pre {
       background: transparent !important;
@@ -421,7 +443,6 @@ html[data-ag-cs-style] {
     }
 
     & :is(
-      pre:not([data-ag-cs-rich-pre="1"]),
       pre > div:is(.border, .bg-muted) > div:not(.border-b):not([data-ag-cs-code-sticky="1"]),
       .agy-md-table.md-table-frame,
       table:not(.md-table-el)
@@ -439,6 +460,7 @@ html[data-ag-cs-style] {
     }
 
     & .md-table-host {
+      contain: layout style;
       width: 100% !important;
       max-width: 100% !important;
       margin-inline-start: 0 !important;
@@ -447,6 +469,7 @@ html[data-ag-cs-style] {
     }
 
     & .md-table-host > .md-table-scroll {
+      contain: layout style paint;
       width: 100% !important;
       border-radius: 10px !important;
       border: 1px solid var(--ag-cs-border-1) !important;
@@ -698,7 +721,7 @@ html[data-ag-cs-style] {
     border-radius: var(--ag-cs-r-sm);
   }
 
-  & :is([data-testid="entity-pill"], .inline-pill):not([data-ag-diff-chip-file="1"]):not([data-ag-diff-chip="1"] *) {
+  & :is([data-testid="entity-pill"], .inline-pill):not([data-ag-diff-chip-file="1"]) {
     text-decoration: none !important;
     color: var(--foreground) !important;
     background-color: rgba(255, 255, 255, .045) !important;
@@ -712,6 +735,13 @@ html[data-ag-cs-style] {
       background-color: rgba(255, 255, 255, .08) !important;
       border-color: rgba(255, 255, 255, .13) !important;
     }
+  }
+
+  & [data-ag-diff-chip="1"] :is([data-testid="entity-pill"], .inline-pill):not([data-ag-diff-chip-file="1"]),
+  & [data-ag-diff-chip="1"] :is([data-testid="entity-pill"], .inline-pill):not([data-ag-diff-chip-file="1"]):hover {
+    border-radius: 0 !important;
+    text-decoration: inherit !important;
+    transition: none !important;
   }
 
   & [data-ag-diff-chip="1"] :is([data-testid="entity-pill"], .inline-pill),
@@ -771,7 +801,7 @@ html[data-ag-cs-style] {
     background-color: var(--_k0) !important;
     border: 1px solid var(--_kb) !important;
     box-shadow: var(--_ks2) !important;
-    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease !important;
+    transition: background-color 140ms ease, border-color 140ms ease !important;
   }
 
   & [data-testid="artifact-card"] {
@@ -907,14 +937,14 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
 
-  & :is(p, li, blockquote, dd, dt, .markdown-alert):not(table *):not([data-testid="step-plan"] *):not([data-testid="artifact-card"] *):not([data-testid="bubble-artifact-card"] *):not([data-testid="plugin-suggestion-card"] *):not([data-testid="artifact-editor-header"] *):not([data-testid="changed-files-card"] *):not(.monaco-editor *):not(.monaco-diff-editor *):not([data-ag-diff-chip="1"] *):not(.ag-cs-inline-diff-box *) {
+  & :is(p, li, blockquote, dd, dt, .markdown-alert) {
     font-family: var(--ag-cs-serif-stack) !important;
     font-size: 14.5px !important;
     line-height: 1.65 !important;
     font-weight: 400;
   }
 
-  & :is(h1, h2, h3, h4, h5, h6):not(table *):not([data-testid="step-plan"] *):not([data-testid="artifact-card"] *):not([data-testid="bubble-artifact-card"] *):not([data-testid="plugin-suggestion-card"] *):not([data-testid="artifact-editor-header"] *):not([data-testid="changed-files-card"] *):not(.monaco-editor *):not(.monaco-diff-editor *) {
+  & :is(h1, h2, h3, h4, h5, h6) {
     font-family: var(--ag-cs-serif-stack) !important;
     letter-spacing: -.015em;
   }
@@ -937,8 +967,8 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
     .monaco-editor,
     .monaco-diff-editor,
     .ag-cs-code-fold-btn,
-    pre > div > .border-b,
-    pre > div > [data-ag-cs-code-sticky="1"],
+    :where(pre > div) > .border-b,
+    :where(pre > div) > [data-ag-cs-code-sticky="1"],
     .md-table-host,
     table,
     th,
@@ -961,13 +991,46 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
     .ag-cs-inline-diff-box,
     .md-table-host,
     table,
-    pre > div > .border-b,
-    pre > div > [data-ag-cs-code-sticky="1"]
-  ) :not(code):not(pre):not(kbd):not(.ag-cs-inline-diff-body):not(.ag-cs-inline-diff-body *):not([data-testid="diff-line-count"]):not([data-testid="diff-line-count"] *) {
-    font-family: var(--font-sans) !important;
+    :where(pre > div) > .border-b,
+    :where(pre > div) > [data-ag-cs-code-sticky="1"]
+  ) {
+    & :where(p, li, blockquote, dd, dt, .markdown-alert, h1, h2, h3, h4, h5, h6, th, td, span, a, button, label) {
+      font-family: var(--font-sans) !important;
+    }
+
+    & :where(p, li, blockquote, dd, dt, .markdown-alert) {
+      font-size: inherit !important;
+      line-height: inherit !important;
+    }
   }
 
-  & :is(code, pre, kbd, .code-block, .code-line) {
+  & :is(.monaco-editor, .monaco-diff-editor) {
+    & :where(p, li, blockquote, dd, dt, .markdown-alert, h1, h2, h3, h4, h5, h6) {
+      font-family: var(--font-sans) !important;
+    }
+
+    & :where(p, li, blockquote, dd, dt, .markdown-alert) {
+      font-size: inherit !important;
+      line-height: inherit !important;
+    }
+  }
+
+  & :is(
+    code,
+    code span,
+    pre,
+    pre span,
+    kbd,
+    kbd span,
+    .code-block,
+    .code-block span,
+    .code-line,
+    .code-line span,
+    .ag-cs-inline-diff-body,
+    .ag-cs-inline-diff-body span,
+    [data-testid="diff-line-count"],
+    [data-testid="diff-line-count"] span
+  ) {
     font-family: var(--ag-cs-mono-stack) !important;
   }
 
@@ -1089,6 +1152,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="step-plan-item"] {
+    contain: layout style;
     gap: 10px !important;
 
     & > .shrink-0 {
@@ -1175,7 +1239,6 @@ html[data-ag-cs-style] {
           -webkit-mask: none;
           mask: none;
           transform-origin: center center;
-          will-change: transform;
           animation: none;
           pointer-events: none;
         }
@@ -1266,6 +1329,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="step-plan"][data-ag-sp-running="1"] [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after {
+    will-change: transform;
     animation: ag-cs-orbit-spin .85s linear infinite !important;
   }
 
@@ -1293,12 +1357,6 @@ html[data-ag-cs-style] {
 }
 
 html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
-  & svg[viewBox="0 0 24 24"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
-    stroke-width: 2.2 !important;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
   & svg[viewBox="0 0 20 20"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic),
   & svg[viewBox="0 0 16 16"][fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic) {
     stroke-width: 1.9 !important;
@@ -1409,8 +1467,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       [aria-label*="Bad" i],
       [aria-label*="Thumb" i],
       [aria-label*="Helpful" i]
-    ),
-    [data-testid="autoscroll-viewport"] button:is([aria-label*="Copy" i], [aria-label*="Копир" i]):not(pre button):not(.ag-md-tbl-copy):not([data-testid="artifact-card"] button):not([data-testid="bubble-artifact-card"] button):not([data-testid="changed-files-card"] button)
+    )
   ) {
     border-radius: 8px !important;
     color: rgba(255, 255, 255, .44) !important;
@@ -1421,5 +1478,17 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       border-color: transparent !important;
       color: rgba(255, 255, 255, .93) !important;
     }
+  }
+}
+
+:where(html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) [data-testid="autoscroll-viewport"]) button:where([aria-label*="Copy" i], [aria-label*="Копир" i]):not(pre button):not([data-testid="changed-files-card"] button):not(.ag-md-tbl-copy) {
+  border-radius: 8px !important;
+  color: rgba(255, 255, 255, .44) !important;
+  transition: background-color 60ms ease, color 60ms ease !important;
+
+  &:hover {
+    background-color: rgba(255, 255, 255, .075) !important;
+    border-color: transparent !important;
+    color: rgba(255, 255, 255, .93) !important;
   }
 }

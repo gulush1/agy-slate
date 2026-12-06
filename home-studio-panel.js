@@ -4,6 +4,7 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : window);
   if (!G) return;
 
+  const HOME_STUDIO_STYLE_ID = 'ag-prism-home-studio-css';
   const STUDIO_STYLE_ID = 'ag-prism-studio-v101-css';
   const isFn = (v) => typeof v === 'function';
   const isFin = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -111,6 +112,23 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
     const isDestroyed = () => disposed || Boolean(isHostDestroyed?.());
     const usageRecords = new Map();
     const replacedGreetings = new Map();
+    const setHomeCssEnabled = (on) => {
+      const d = getDoc();
+      if (!d || !isFn(d.getElementById)) return;
+      const off = !on;
+      for (const id of [HOME_STUDIO_STYLE_ID, STUDIO_STYLE_ID]) {
+        const st = d.getElementById(id);
+        if (!st) continue;
+        if (st.disabled !== off) st.disabled = off;
+        if (st.sheet && st.sheet.disabled !== off) st.sheet.disabled = off;
+      }
+    };
+    const pruneDisconnectedGreetings = () => {
+      if (replacedGreetings.size === 0) return;
+      for (const el of replacedGreetings.keys()) {
+        if (!el || el.isConnected === false) replacedGreetings.delete(el);
+      }
+    };
     let usageLoading = false;
     let quotaLoading = false;
     let usageHasData = false;
@@ -572,6 +590,7 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
     };
 
     const syncGreeting = (inHero) => {
+      pruneDisconnectedGreetings();
       if (inHero && !wasHero) {
         if (!usageHasData) bookPick = Math.random();
         if (getHomeLayout() === 'studio') scheduleUsageRollupRefresh(1800);
@@ -678,12 +697,15 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
 
     const parkPanelSeat = () => {
       hideHeatTip();
+      pruneDisconnectedGreetings();
+      setHomeCssEnabled(false);
       if (panelSeat?.parentElement) panelSeat.parentElement.removeChild(panelSeat);
     };
 
     const unmountPanelSeat = () => {
       if (deferredUsageTimer) { clearTimeout(deferredUsageTimer); deferredUsageTimer = 0; }
       parkPanelSeat();
+      setHomeCssEnabled(false);
       panelSeat = panelEl = heatTipEl = null;
       lastPanelRenderKey = '';
     };
@@ -691,17 +713,18 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
     const ensurePanelSeat = () => {
       if (getHomeLayout() !== 'studio') { unmountPanelSeat(); return null; }
       const d = getDoc();
-      const st = d?.head && d.getElementById(STUDIO_STYLE_ID);
-      if (d?.head && (!st || st.textContent !== STUDIO_EXTRA_CSS)) {
-        runGuardedMut(() => {
-          if (st) st.textContent = STUDIO_EXTRA_CSS;
-          else { const s = mk('style', '', STUDIO_EXTRA_CSS, { 'data-ag-owned': '1' }); s.id = STUDIO_STYLE_ID; ap(d.head, s); }
-        });
-      }
       const home = d?.querySelector('.agy-home');
       if (!home) { parkPanelSeat(); return null; }
       const greeting = home.querySelector('[data-testid="home-greeting"]');
       if (!greeting?.parentElement) return null;
+      const st = d?.head && d.getElementById(STUDIO_STYLE_ID);
+      if (d?.head && (!st || st.textContent !== STUDIO_EXTRA_CSS)) {
+        runGuardedMut(() => {
+          if (st) st.textContent = STUDIO_EXTRA_CSS;
+          else { const s = mk('style', '', STUDIO_EXTRA_CSS, { 'data-ag-owned': '1' }); s.id = STUDIO_STYLE_ID; s.disabled = false; ap(d.head, s); }
+        });
+      }
+      setHomeCssEnabled(true);
       if (!panelSeat || !panelEl) {
         panelSeat = markNoTr(dv(HC + 'panel-seat', { 'data-ag-no-i18n': '', 'data-ag-owned': '1' }));
         panelEl = mk('section', HC + 'panel');
@@ -945,6 +968,7 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
       flushUsageCacheNow();
       disposed = true;
       unmountPanelSeat();
+      setHomeCssEnabled(false);
       restoreGreetings();
       usageRecords.clear();
       cachedAggData = null;

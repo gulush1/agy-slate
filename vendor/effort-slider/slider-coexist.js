@@ -38,7 +38,7 @@
   const isMenu = (doc) => Boolean(qs(doc, '[data-testid="model-selector-panel"], .ces-menu-section, [data-ces-effort-row="true"], [role="dialog"] [data-ces-settings]'));
 
   const IGNORED_CHAT_SEL =
-    '[data-testid="autoscroll-viewport"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-markdown-root],[data-testid="user-message-bubble"],aside,[data-op-thought="1"],.ag-prism-thought-overlay,.ag-cs-crab,.ag-cs-conv-aura-host,.ag-cs-dual-stage,#ag-pulse-status-bar,#ag-prism-pulse-bar,[data-ag-prism-pulse-bar="true"],.ag-cs-panel-row-glyph,.ces-ag-section,.ces-set,[data-ag-owned],[data-testid="orchestrator-effort-bar"],.ag-cs-smooth-caret,.ag-anim-icon,.ag-solar-ic,#ag-prism-md-modal,#ag-prism-img-lightbox,.monaco-editor,.ag-cs-inline-diff-box,[data-agy-hans-ui],#agy-theme-switcher,#agy-theme-menu,#antigravity-quota-widget,#antigravity-translation-audit';
+    '[data-testid="autoscroll-viewport"],[data-testid="conversation-list-sidebar"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-markdown-root],[data-testid="user-message-bubble"],aside,[data-op-thought="1"],.ag-prism-thought-overlay,.ag-cs-crab,.ag-cs-conv-aura-host,.ag-cs-dual-stage,#ag-pulse-status-bar,#ag-prism-pulse-bar,[data-ag-prism-pulse-bar="true"],.ag-cs-panel-row-glyph,.ces-ag-section,.ces-set,[data-ag-owned],[data-testid="orchestrator-effort-bar"],.ag-cs-smooth-caret,.ag-anim-icon,.ag-solar-ic,#ag-prism-md-modal,#ag-prism-img-lightbox,.monaco-editor,.ag-cs-inline-diff-box,[data-agy-hans-ui],#agy-theme-switcher,#agy-theme-menu,#antigravity-quota-widget,#antigravity-translation-audit';
 
   const EFF_MAP = Object.create(null);
   for (const g of 'xhigh:xhigh|extra|extra high|超高|极高|極高|特高|很高|超高思考;high:high|高|高思考|高推理|高强度|高強度;medium:medium|med|中|中等|中思考|中等思考|中推理;low:low|低|低思考|低推理;minimal:minimal|极低|極低|最小|最低|极简|極簡;max:max|最高|最大|极限|極限;off:off|关闭|關閉|关|關|无|無|不推理|none|disabled;auto:auto|自动|自動;adaptive:adaptive|自适应|自適應;thinking:thinking|深度思考|思考中|思考'.split(';')) {
@@ -124,25 +124,59 @@
     }
     return false;
   };
-  const hasModelDesc = (n) => {
+  const isModelOrOverlayNode = (n, sel, menuOpen, isBodyPortal) => {
     if (!n || n.nodeType !== 1) return false;
-    if ((ga(n, 'data-testid') || '').includes('model')) return true;
-    for (const d of qa(n, '[data-testid]')) {
-      if ((ga(d, 'data-testid') || '').includes('model')) return true;
+    const tid = ga(n, 'data-testid') || '';
+    if (tid.includes('model')) return true;
+    if (n.matches?.(sel)) return true;
+    const r = ga(n, 'role') || '';
+    if (menuOpen && (tid === SUB_TID || r === 'menu' || r === 'listbox' || n.classList?.contains?.('agy-overlay'))) return true;
+    if (
+      isBodyPortal ||
+      tid === 'agent-input-box' ||
+      tid === 'input-box-bottom-toolbar' ||
+      tid === 'conversation-view' ||
+      n.classList?.contains?.('agy-composer-footer') ||
+      n.classList?.contains?.('agy-overlay') ||
+      n.hasAttribute?.('data-base-ui-portal') ||
+      n.hasAttribute?.('data-radix-portal') ||
+      n.hasAttribute?.('data-floating-ui-portal') ||
+      r === 'menu' ||
+      r === 'listbox' ||
+      r === 'presentation' ||
+      (n.tagName === 'DIV' && n.firstElementChild !== null)
+    ) {
+      return Boolean(qs(n, sel));
     }
     return false;
   };
-  function touchesModel(recs, menuOpen = false) {
+  function touchesModel(recs, menuOpen = false, isIgnFn = isIgnTarget) {
     if (!Array.isArray(recs) || !recs.length) return true;
     const sel = menuOpen ? OPEN_MDL_SEL : MDL_SEL;
     for (const rec of recs) {
-      if (isIgnRec(rec)) continue;
-      const t = rec?.target, el = t && (t.nodeType === 1 ? t : t.parentElement);
+      const t = rec?.target;
+      if (isIgnFn(t)) {
+        const a = rec?.addedNodes, r = rec?.removedNodes;
+        let allChildIgn = true;
+        for (const l of [a, r]) if (l) for (let i = 0; i < l.length; i++) if (!isIgnFn(l[i])) { allChildIgn = false; break; }
+        if (allChildIgn) continue;
+      }
+      const el = t && (t.nodeType === 1 ? t : t.parentElement);
       if (el?.getAttribute && (hasModelTid(el) || el.closest?.(sel))) return true;
+      const isBodyPortal = Boolean(
+        t &&
+          (t === t.ownerDocument?.body ||
+            t === t.ownerDocument?.documentElement ||
+            t.tagName === 'BODY' ||
+            t.tagName === 'HTML' ||
+            el?.hasAttribute?.('data-base-ui-portal') ||
+            el?.hasAttribute?.('data-radix-portal') ||
+            el?.hasAttribute?.('data-floating-ui-portal'))
+      );
+      const inComposerFooter = Boolean(!isBodyPortal && el && (el.classList?.contains?.('agy-composer-footer') || ga(el, 'data-testid') === 'input-box-bottom-toolbar'));
       for (const n of rec?.addedNodes || []) {
-        if (!n || n.nodeType !== 1 || isIgnTarget(n)) continue;
-        const r = ga(n, 'role') || '', tid = ga(n, 'data-testid') || '';
-        if (hasModelDesc(n) || (menuOpen && (tid === SUB_TID || r === 'menu' || r === 'listbox' || n.classList?.contains?.('agy-overlay'))) || ((n.tagName === 'DIV' || n.tagName === 'BUTTON') && qs(n, sel))) return true;
+        if (!n || n.nodeType !== 1 || isIgnFn(n)) continue;
+        if (isModelOrOverlayNode(n, sel, menuOpen, isBodyPortal || inComposerFooter)) return true;
       }
     }
     return false;
@@ -151,21 +185,55 @@
   function mkThrottledMO(BaseMO, doc, stats) {
     if (typeof BaseMO !== 'function') return null;
     return function TMO(cb) {
-      let tm = null, closeTm = null, lastAt = 0, q = [], disc = false, wasOpen = isMenu(doc), curTrig = null;
-      const syncTrig = () => {
-        if (disc) return;
-        const tr = qs(doc, TR_SEL);
-        if (!tr || tr === curTrig) return;
-        curTrig = tr;
-        try { inner.observe(tr, { characterData: true, subtree: true }); } catch {}
+      let tm = null, closeTm = null, lastAt = 0, q = [], disc = false, wasOpen = isMenu(doc), curTrig = null, trigObs = null;
+      let sbEl = null, chatEl = null, lastCacheAt = 0;
+      const refreshContainers = () => {
+        if (sbEl && sbEl.isConnected === false) sbEl = null;
+        if (chatEl && chatEl.isConnected === false) chatEl = null;
+        if ((!sbEl || !chatEl) && doc?.querySelector) {
+          const now = Date.now();
+          if (now - lastCacheAt >= 250) {
+            lastCacheAt = now;
+            if (!sbEl) sbEl = qs(doc, '[data-testid="conversation-list-sidebar"]') || null;
+            if (!chatEl) chatEl = qs(doc, '[data-testid="autoscroll-viewport"]') || null;
+          }
+        }
       };
+      const isFastIgnNode = (node) => {
+        if (!node) return false;
+        const el = node.nodeType === 1 ? node : node.parentElement;
+        if (!el) return false;
+        if (chatEl && chatEl.isConnected !== false && chatEl.contains?.(el)) return true;
+        if (sbEl && sbEl.isConnected !== false && sbEl.contains?.(el)) return true;
+        if (el.classList?.contains?.('ag-prism-thought-chunk') || el.classList?.contains?.('ag-prism-thought-overlay')) return true;
+        if (typeof el.closest === 'function') {
+          const hit = el.closest(IGNORED_CHAT_SEL);
+          if (hit) {
+            const htid = ga(hit, 'data-testid');
+            if (htid === 'autoscroll-viewport') chatEl = hit;
+            else if (htid === 'conversation-list-sidebar') sbEl = hit;
+            return true;
+          }
+        }
+        return false;
+      };
+      const isFastIgnRec = (rec) => {
+        const t = rec?.target;
+        if (!t) return false;
+        if (isFastIgnNode(t)) return true;
+        const a = rec.addedNodes, r = rec.removedNodes, n = (a?.length || 0) + (r?.length || 0);
+        if (!n) return false;
+        for (const l of [a, r]) if (l) for (let i = 0; i < l.length; i++) if (!isFastIgnNode(l[i])) return false;
+        return true;
+      };
+      const allFastIgn = (recs) => Array.isArray(recs) && recs.length > 0 && recs.every(isFastIgnRec);
       const flush = (fSync) => {
         tm = null;
         if (disc) return;
         const batch = q;
         q = [];
         const open = isMenu(doc), closed = wasOpen && !open;
-        if (!Boolean(fSync || closed) && !touchesModel(batch, open)) {
+        if (!Boolean(fSync || closed) && !touchesModel(batch, open, isFastIgnNode)) {
           wasOpen = open;
           stats.skippedIrrelevant += 1;
           return;
@@ -183,20 +251,42 @@
           closeTm?.unref?.();
         }
       };
-      const inner = new BaseMO((recs) => {
+      const onMut = (recs) => {
         if (disc || doc.hidden) return;
         stats.rawMutations += 1;
-        if (!wasOpen && allIgn(recs)) { stats.skippedIrrelevant += 1; return; }
+        refreshContainers();
+        if (!wasOpen && allFastIgn(recs)) { stats.skippedIrrelevant += 1; return; }
         const open = isMenu(doc), closed = wasOpen && !open;
-        if (!closed && (allIgn(recs) || !touchesModel(recs, open))) { stats.skippedIrrelevant += 1; return; }
+        if (!closed && (allFastIgn(recs) || !touchesModel(recs, open, isFastIgnNode))) { stats.skippedIrrelevant += 1; return; }
         if (Array.isArray(recs)) for (let i = 0; i < recs.length && q.length < 48; i++) q.push(recs[i]);
         const el = Date.now() - lastAt, wMs = open ? MENU_THROTTLE_MS : THROTTLE_MS;
         let subAdded = false;
         if (open && Array.isArray(recs)) {
           for (const rec of recs) {
+            const isBodyPortal =
+              rec?.target === doc?.body ||
+              rec?.target === doc?.documentElement ||
+              Boolean(
+                rec?.target?.hasAttribute?.('data-base-ui-portal') ||
+                  rec?.target?.hasAttribute?.('data-radix-portal') ||
+                  rec?.target?.hasAttribute?.('data-floating-ui-portal')
+              );
             for (const nd of rec?.addedNodes || []) {
               const nr = nd?.nodeType === 1 ? ga(nd, 'role') : '';
-              if (nd?.nodeType === 1 && (nr === 'menu' || nr === 'listbox' || ga(nd, 'data-testid') === SUB_TID || nd.classList?.contains('agy-overlay') || qs(nd, `[role="menu"],[role="listbox"],[role^="menuitem"],${SUB_SEL},.agy-overlay`))) {
+              const ntid = nd?.nodeType === 1 ? ga(nd, 'data-testid') : '';
+              if (
+                nd?.nodeType === 1 &&
+                (nr === 'menu' ||
+                  nr === 'listbox' ||
+                  ntid === SUB_TID ||
+                  nd.classList?.contains('agy-overlay') ||
+                  ((isBodyPortal ||
+                    nr === 'presentation' ||
+                    nd.hasAttribute?.('data-base-ui-portal') ||
+                    nd.hasAttribute?.('data-radix-portal') ||
+                    nd.hasAttribute?.('data-floating-ui-portal')) &&
+                    qs(nd, `[role="menu"],[role="listbox"],[role^="menuitem"],${SUB_SEL},.agy-overlay`)))
+              ) {
                 subAdded = true;
                 break;
               }
@@ -211,7 +301,18 @@
           tm = setTimeout(() => flush(false), Math.max(16, wMs - el));
           tm?.unref?.();
         }
-      });
+      };
+      const inner = new BaseMO(onMut);
+      const syncTrig = () => {
+        if (disc) return;
+        const tr = qs(doc, TR_SEL);
+        if (tr === curTrig) return;
+        if (trigObs) { try { trigObs.disconnect(); } catch {} }
+        curTrig = tr || null;
+        if (!curTrig) return;
+        if (!trigObs) trigObs = new BaseMO(onMut);
+        try { trigObs.observe(curTrig, { characterData: true, subtree: true }); } catch {}
+      };
       const wrap = {
         observe(t, o) {
           disc = false;
@@ -224,7 +325,8 @@
           disc = true;
           if (tm !== null) { clearTimeout(tm); tm = null; }
           if (closeTm !== null) { clearTimeout(closeTm); closeTm = null; }
-          curTrig = null;
+          if (trigObs) { try { trigObs.disconnect(); } catch {} trigObs = null; }
+          curTrig = sbEl = chatEl = null;
           q = [];
           return inner.disconnect();
         },

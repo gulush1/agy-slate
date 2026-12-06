@@ -138,6 +138,7 @@
     let mode = 'auto', waitTm = null, rescTm = null, pollTm = null;
     let hasHost = false, yielded = false, lastSig = '', detAt = 0;
     let docOff = null, popOff = null, winResOff = null, lastSnap = null, mApi = null, mRes = null, seatObs = null, healTm = null, extBarRef = null;
+    let cachedSidebarEl = null, cachedChatScrollEl = null, lastSeatCacheAt = 0;
     let expLang = '', activeHost = null, winBlur = false, pollSusp = false, blurOff = null, blurObs = null, extGuardHeld = false;
     const pend = new Map(), insts = new Map(), instByHost = new WeakMap(), extTiers = new Map(), snapByCid = new Map(), locSnaps = new WeakMap();
 
@@ -359,7 +360,12 @@
     const clrPoll = () => {
       if (pollTm !== null) { clearInterval(pollTm); pollTm = null; }
     };
-    const isBlur = () => { const d = gD(); return Boolean(d?.hidden || d?.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1' || winBlur); };
+    const hasBlurAttr = (d) => {
+      const r = d?.documentElement;
+      if (!r?.hasAttribute?.('data-ag-cs-win-blur')) return false;
+      return r.getAttribute?.('data-ag-cs-win-blur') !== '0';
+    };
+    const isBlur = () => { const d = gD(); return Boolean(d?.hidden || hasBlurAttr(d) || winBlur); };
     const clrBlur = () => { try { blurOff?.(); blurObs?.disconnect?.(); } catch {} blurOff = blurObs = null; winBlur = pollSusp = false; };
     const startPoll = () => {
       clrPoll();
@@ -372,7 +378,10 @@
       if (isBlur()) { pollSusp = true; return; }
       pollSusp = false;
       pollTm = setInterval(() => {
-        if (isBlur()) { pollSusp = true; clrPoll(); return; }
+        if (isBlur()) {
+          if (blurOff || blurObs) { pollSusp = true; clrPoll(); }
+          return;
+        }
         if (mode !== 'on' && (yielded || hasExt(null, true))) {
           yielded = true;
           unmountFb(true);
@@ -406,13 +415,15 @@
         blurOff = () => { w.removeEventListener?.('blur', onB); w.removeEventListener?.('focus', onF); d.removeEventListener?.('visibilitychange', onV); };
       }
       if (!blurObs && typeof w.MutationObserver === 'function' && d.documentElement) {
-        try { blurObs = new w.MutationObserver(() => { const b = gD()?.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1'; if (!b) winBlur = false; syncBlur(!b); }); blurObs.observe(d.documentElement, { attributes: true, attributeFilter: ['data-ag-cs-win-blur'] }); } catch {}
+        try { blurObs = new w.MutationObserver(() => { const b = hasBlurAttr(gD()); if (!b) winBlur = false; syncBlur(!b); }); blurObs.observe(d.documentElement, { attributes: true, attributeFilter: ['data-ag-cs-win-blur'] }); } catch {}
       }
     };
     const clrSeat = () => {
       if (healTm !== null) { clearTimeout(healTm); healTm = null; }
       if (seatObs) { try { seatObs.disconnect(); } catch {} seatObs = null; }
       if (popOff) { try { popOff(); } catch {} popOff = null; }
+      cachedSidebarEl = cachedChatScrollEl = null;
+      lastSeatCacheAt = 0;
       clrTier();
     };
 
@@ -1273,6 +1284,18 @@
         healTm = setTimeout(runHeal, wait);
         healTm?.unref?.();
       };
+      const refreshSeatScrollCache = (d) => {
+        if (cachedSidebarEl && !isConn(d, cachedSidebarEl)) cachedSidebarEl = null;
+        if (cachedChatScrollEl && !isConn(d, cachedChatScrollEl)) cachedChatScrollEl = null;
+        if ((!cachedSidebarEl || !cachedChatScrollEl) && d?.querySelector) {
+          const now = Date.now();
+          if (now - lastSeatCacheAt >= 250) {
+            lastSeatCacheAt = now;
+            if (!cachedSidebarEl) cachedSidebarEl = d.querySelector('[data-testid="conversation-list-sidebar"]') || null;
+            if (!cachedChatScrollEl) cachedChatScrollEl = d.querySelector('[data-testid="autoscroll-viewport"]') || null;
+          }
+        }
+      };
       if (!seatObs && typeof w.MutationObserver === 'function' && (doc.body || doc.documentElement)) {
         seatObs = new w.MutationObserver((recs) => {
           const d = gD() || doc;
@@ -1310,6 +1333,7 @@
           }
           let routeMut = false;
           if (Array.isArray(recs) && recs.length > 0) {
+            refreshSeatScrollCache(d);
             let rel = false;
             for (let i = 0; i < recs.length; i++) {
               if (recs[i]?.type === 'attributes' && recs[i]?.attributeName === 'data-cascade-id') {
@@ -1317,6 +1341,11 @@
                 break;
               }
               const tgt = recs[i]?.target;
+              const el = tgt && (tgt.nodeType === 1 ? tgt : tgt.parentElement);
+              if (el) {
+                if (cachedChatScrollEl && isConn(d, cachedChatScrollEl) && cachedChatScrollEl.contains?.(el)) continue;
+                if (cachedSidebarEl && isConn(d, cachedSidebarEl) && cachedSidebarEl.contains?.(el)) continue;
+              }
               if (isIgnoredStreamNode(tgt)) continue;
               if (tgt === d.body || tgt === d.documentElement) {
                 if (recs[i].addedNodes || recs[i].removedNodes) {
@@ -1326,9 +1355,14 @@
                 }
                 rel = true; break;
               }
-              const el = tgt && (tgt.nodeType === 1 ? tgt : tgt.parentElement);
               if (!el) { rel = true; break; }
-              if (el.closest?.('[data-testid="conversation-list-sidebar"], [data-testid="autoscroll-viewport"], [role="presentation"], [role="tooltip"], [data-hover-card-popup], [data-overlay-scrollbar-track]')) continue;
+              const ignEl = el.closest?.('[data-testid="conversation-list-sidebar"], [data-testid="autoscroll-viewport"], [role="presentation"], [role="tooltip"], [data-hover-card-popup], [data-overlay-scrollbar-track]');
+              if (ignEl) {
+                const itid = ignEl.getAttribute?.('data-testid');
+                if (itid === 'autoscroll-viewport') cachedChatScrollEl = ignEl;
+                else if (itid === 'conversation-list-sidebar') cachedSidebarEl = ignEl;
+                continue;
+              }
               rel = true; break;
             }
             if (!rel) return;

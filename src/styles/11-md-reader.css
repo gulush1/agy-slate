@@ -704,7 +704,7 @@
   font-size: 12.5px;
   line-height: 1;
   outline: none;
-  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease;
 
   &::placeholder {
     color: var(--muted-foreground);
@@ -801,7 +801,7 @@
   justify-content: center;
   white-space: nowrap;
   outline: none;
-  transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease;
 
   &:hover:not([data-active="1"]) {
     color: var(--foreground);
@@ -1613,12 +1613,12 @@
     border-bottom-width: 1px;
     border-bottom-style: solid;
     border-bottom-color: var(--ag-cs-border-1, color-mix(in srgb, var(--foreground) 7.5%, transparent));
+  }
 
-    & + :is(th, td) {
-      border-left-width: 1px;
-      border-left-style: solid;
-      border-left-color: color-mix(in srgb, var(--foreground) 5.5%, transparent);
-    }
+  & :is(th, td):not(:first-child) {
+    border-left-width: 1px;
+    border-left-style: solid;
+    border-left-color: color-mix(in srgb, var(--foreground) 5.5%, transparent);
   }
 
   & tr:last-child td {

@@ -8,7 +8,7 @@ html[data-ag-cs-style] {
     border-radius: 999px !important;
     background-color: var(--_nd) !important;
     opacity: .58;
-    transition: background-color 150ms ease, box-shadow 150ms ease, opacity 150ms ease, transform 150ms var(--ag-ease-spring) !important;
+    transition: background-color 150ms ease, opacity 150ms ease, transform 150ms var(--ag-ease-spring) !important;
   }
 
   & [data-testid="conversation-navigator-group"] > span {
@@ -257,6 +257,10 @@ html[data-ag-cs-style] {
     caret-color: transparent !important;
   }
 
+  & [data-testid="sidebar-sash"] {
+    transition: background-color 120ms ease !important;
+  }
+
   &[data-ag-cs-sidebar="on"] {
     & [data-testid="app-icon-new-conversation-button"] {
       width: 28px !important;
@@ -288,7 +292,11 @@ html[data-ag-cs-style] {
       contain: layout style;
       background-color: var(--sidebar, var(--ag-cs-sidebar)) !important;
       border-right: 1px solid color-mix(in srgb, var(--foreground) 6%, transparent) !important;
-      transition: width 180ms cubic-bezier(.2, 0, 0, 1);
+      transition: none !important;
+    }
+
+    & [data-testid="sidebar-navigation-items"] {
+      contain: layout style;
     }
 
     & [data-testid="new-conversation-button"] {
@@ -453,7 +461,6 @@ html[data-ag-cs-style] {
     }
 
     & [data-testid="conversation-row-sidebar"] {
-      contain: layout style paint;
       min-height: 29px !important;
       height: auto !important;
       padding: 3.5px 3.5px 3.5px 8px !important;
@@ -554,14 +561,14 @@ html[data-ag-cs-style] {
 
       &:hover .agy-row-status {
         opacity: 0 !important;
-
-        &::after {
-          animation-play-state: paused !important;
-        }
       }
 
       & .agy-row-status > :is(svg, [data-testid="status-loading-spinner"], [data-testid="status-task-running"], [data-testid="status-unread-dot"], span.relative, span[data-screenshot-volatile="true"]) {
         display: none !important;
+      }
+
+      & .agy-row-status > [data-testid="status-unread-dot"]::before {
+        animation: none !important;
       }
 
       &:hover:not([data-selected="true"]) {
@@ -630,6 +637,7 @@ html[data-ag-cs-style] {
     }
 
     & :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
+      contain: layout style paint;
       font-weight: 400 !important;
 
       & .truncate,
@@ -679,8 +687,13 @@ html[data-ag-cs-style] {
           -webkit-mask: none !important;
           mask: none !important;
           transform-origin: center center !important;
-          will-change: transform !important;
+          will-change: transform;
           animation: ag-cs-orbit-spin .8s linear infinite !important;
+        }
+
+        &:hover .agy-row-status::after {
+          animation-play-state: paused !important;
+          will-change: auto !important;
         }
 
         & .truncate {
@@ -690,6 +703,7 @@ html[data-ag-cs-style] {
     }
 
     & button[data-testid="project-header"] {
+      contain: layout style;
       min-height: 27px !important;
       height: 27px !important;
       border: 0 !important;
@@ -708,6 +722,7 @@ html[data-ag-cs-style] {
     }
 
     & :is([data-testid="section-header"], [data-testid="pinned-section-header"], [data-testid="coordinator-section-header"]) {
+      contain: layout style;
       opacity: 1 !important;
       color: color-mix(in srgb, var(--muted-foreground) 72%, transparent) !important;
 
@@ -831,7 +846,12 @@ html[data-ag-cs-style] {
     }
 
     & [data-ag-cs-row-running="1"] .agy-row-status::after {
-      animation-play-state: paused !important;
+      animation: none !important;
+      will-change: auto !important;
+    }
+
+    & [data-testid="status-unread-dot"]::before {
+      animation: none !important;
     }
   }
 
@@ -922,7 +942,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     --color-sidebar: #1F1F1F !important;
     background-color: #1F1F1F !important;
     border-right: 1px solid rgba(255, 255, 255, .08) !important;
-    transition: width 180ms cubic-bezier(.32, .72, 0, 1);
+    transition: none !important;
   }
 
   & [data-testid="sidebar-split"] :is(div, aside).bg-sidebar,

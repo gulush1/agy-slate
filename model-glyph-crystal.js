@@ -86,7 +86,9 @@
       mOv = null,
       mBar = null,
       mTrk = null,
-      mWasOrch = false;
+      mWasOrch = false,
+      hadOpenModelOverlay = false,
+      hasPanelRowGlyphs = false;
 
     const svgProto = new Map();
     const K_IC = 'isConnected', K_PE = 'parentElement', K_CL = 'classList';
@@ -117,17 +119,25 @@
 
     const getRootHtml = () => docOf()?.documentElement || null;
 
-    const syncModelMenuAttrs = (panel) => {
+    const syncModelMenuAttrs = (panel, forceCleanup = false) => {
       const h = getRootHtml(), ov = cl(panel, '.agy-overlay');
       if (h && ha(h, 'data-ag-cs-model-menu')) ra(h, 'data-ag-cs-model-menu');
       if (panel) {
-        mOv && mOv !== ov && ra(mOv, 'data-ag-cs-model-overlay');
-        ov && setAttrIfChanged(ov, 'data-ag-cs-model-overlay', '1');
+        if (mOv && mOv !== ov) ra(mOv, 'data-ag-cs-model-overlay');
+        if (ov) {
+          setAttrIfChanged(ov, 'data-ag-cs-model-overlay', '1');
+          hadOpenModelOverlay = true;
+        } else {
+          hadOpenModelOverlay = false;
+        }
         mOv = ov;
       } else {
         if (mOv) { ra(mOv, 'data-ag-cs-model-overlay'); mOv = null; }
-        const leftover = qa(docOf(), '[data-ag-cs-model-overlay]');
-        if (leftover.length) leftover.forEach((e) => ra(e, 'data-ag-cs-model-overlay'));
+        if (hadOpenModelOverlay || forceCleanup) {
+          const leftover = qa(docOf(), '[data-ag-cs-model-overlay]');
+          if (leftover.length) leftover.forEach((e) => ra(e, 'data-ag-cs-model-overlay'));
+          hadOpenModelOverlay = false;
+        }
       }
     };
 
@@ -137,15 +147,13 @@
       ga(getRootHtml(), 'data-ag-cs-effort-slider') === 'off' || getCfg?.()?.effortSliderModule === 'off';
 
     const cloneCachedSvgElement = (cacheKey, htmlStr) => {
+      let proto = typeof HTMLTemplateElement !== 'undefined' ? svgProto.get(cacheKey) : null;
+      if (proto?.cloneNode) return proto.cloneNode(true);
       if (!htmlStr) return null;
       if (typeof HTMLTemplateElement !== 'undefined' && typeof docOf()?.createElement === 'function') {
-        let proto = svgProto.get(cacheKey);
-        if (!proto) {
-          const tpl = mk('template'); tpl.innerHTML = htmlStr;
-          proto = tpl.content ? tpl.content.firstElementChild || tpl.content.firstChild : null;
-          if (proto?.cloneNode) { if (svgProto.size > 64) svgProto.clear(); svgProto.set(cacheKey, proto); }
-        }
-        if (proto?.cloneNode) return proto.cloneNode(true);
+        const tpl = mk('template'); tpl.innerHTML = htmlStr;
+        proto = tpl.content ? tpl.content.firstElementChild || tpl.content.firstChild : null;
+        if (proto?.cloneNode) { if (svgProto.size > 64) svgProto.clear(); svgProto.set(cacheKey, proto); return proto.cloneNode(true); }
       }
       const tmp = mk('span'); tmp.innerHTML = htmlStr;
       return tmp.firstElementChild || tmp.firstChild || null;
@@ -201,8 +209,13 @@
       return svgW('ag-cs-model-glyph-svg', 15, '0 0 24 24', `<path d="${BRAND_PATHS[brand] || BRAND_PATHS.gemini}" ${fillAttr} fill-rule="evenodd"/>`);
     };
 
-    const clearPanelRowGlyphs = (rootNode = docOf()) => {
-      qa(rootNode, '.ag-cs-panel-row-glyph').forEach((n) => n.remove());
+    const clearPanelRowGlyphs = (rootNode = docOf(), force = false) => {
+      const d = docOf();
+      const target = rootNode || d;
+      if (!target) return;
+      if (target === d && !force && !hasPanelRowGlyphs) return;
+      qa(target, '.ag-cs-panel-row-glyph').forEach((n) => n.remove());
+      if (target === d) hasPanelRowGlyphs = false;
     };
 
     const isPanelRowSelected = (row) => {
@@ -232,10 +245,15 @@
         const selStr = isSelected ? 'true' : 'false', isMono = readRootAccentTone() === 'mono', monoStr = isMono ? '1' : '0';
         if (created || ga(glyph, 'data-brand') !== info.brand || ga(glyph, 'data-tier') !== info.tier || ga(glyph, 'data-selected') !== selStr || ga(glyph, 'data-mono') !== monoStr) {
           sa(glyph, 'data-brand', info.brand); sa(glyph, 'data-tier', info.tier); sa(glyph, 'data-selected', selStr); sa(glyph, 'data-mono', monoStr);
-          glyph.innerHTML = buildPanelRowGlyphSvg(info.brand, info.tier, isSelected, isMono);
+          const svgKey = `panel:${info.brand}:${info.brand === 'antigravity' && isSelected ? info.tier : ''}:${selStr}:${monoStr}`;
+          const svgStr = svgProto.has(svgKey) ? '' : buildPanelRowGlyphSvg(info.brand, info.tier, isSelected, isMono);
+          const cloned = cloneCachedSvgElement(svgKey, svgStr);
+          if (cloned && typeof glyph.replaceChildren === 'function') glyph.replaceChildren(cloned);
+          else glyph.innerHTML = svgStr || buildPanelRowGlyphSvg(info.brand, info.tier, isSelected, isMono);
           sp(glyph, 'opacity', isSelected ? '1' : '0.78');
           sp(glyph, 'filter', 'none');
         }
+        hasPanelRowGlyphs = true;
       }
     };
 
@@ -268,8 +286,8 @@
 
     const teardownCrystalMount = () => {
       const p = mPanel?.[K_IC] ? mPanel : null;
-      if (p) clearPanelRowGlyphs(p);
-      stopCrystalOnPanel(p); clearPanelRowGlyphs(); syncModelMenuAttrs(null); mOv = null;
+      if (p) clearPanelRowGlyphs(p, true);
+      stopCrystalOnPanel(p); clearPanelRowGlyphs(docOf(), true); syncModelMenuAttrs(null, true); mOv = null;
     };
 
     const ORCH_LBL_RE = /\borchestrator\b|编排|调度器/i;

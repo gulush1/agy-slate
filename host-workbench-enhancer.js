@@ -325,6 +325,7 @@
 
     const codeLineCache = new WeakMap();
     const preSyncCache = new WeakMap();
+    let sealedCodePres = new WeakSet();
     let cachedConvView = null;
     let lastOutlineStreamSyncAt = 0;
 
@@ -805,7 +806,45 @@
       if (sub && sub.length > 1) {
         return `s:${sub.length}:${String(sub[sub.length - 1]?.textContent || '').length}`;
       }
+      if (target.childNodes?.length === 1 && target.firstChild?.nodeType === 3) {
+        return `t:${target.firstChild.length}`;
+      }
       return `t:${String(target.textContent || '').length}`;
+    }
+
+    function getFastPreCodeLen(pre) {
+      const card = pre?.firstElementChild;
+      const body = card?.children?.[1];
+      if (!body) return -1;
+      const ch = body.children;
+      const cLen = ch ? ch.length : 0;
+      if (cLen > 1) {
+        const last = ch[cLen - 1];
+        const lastSub = last?.children;
+        const lastSig =
+          lastSub && lastSub.length > 0
+            ? lastSub.length
+            : last?.firstChild?.nodeType === 3
+            ? last.firstChild.length
+            : 0;
+        return cLen * 131072 + lastSig;
+      }
+      const target = cLen === 1 ? ch[0] : body;
+      const sub = target?.children;
+      if (sub && sub.length > 0) {
+        const last = sub[sub.length - 1];
+        const lastLen = last?.firstChild?.nodeType === 3 ? last.firstChild.length : last?.children?.length || 0;
+        return sub.length * 131072 + lastLen;
+      }
+      if (target?.childNodes?.length === 1 && target.firstChild?.nodeType === 3) {
+        return target.firstChild.length;
+      }
+      const cnLen = target?.childNodes?.length || 0;
+      if (cnLen > 1) {
+        const lastCn = target.lastChild;
+        return cnLen * 131072 + (lastCn?.nodeType === 3 ? lastCn.length : 0);
+      }
+      return 0;
     }
 
     function hasFollowingSiblingInResp(pre, resp) {
@@ -818,8 +857,54 @@
       return false;
     }
 
-    function syncCodeBlocks() {
+    function syncCodeBlocks(scope = null) {
       if (isDead() || !doc?.querySelectorAll) return;
+      const queryRoot = scope && scope !== doc && typeof scope.querySelectorAll === 'function' ? scope : doc;
+      const PRE_SEL = '[data-testid="planner-response-text"] pre, [data-testid="agent-response"] pre, [data-testid="artifact-view"] pre';
+      let pres;
+      if (queryRoot !== doc) {
+        if (tagU(queryRoot) === 'PRE') {
+          pres = cl(queryRoot, '[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]')
+            ? [queryRoot]
+            : [];
+        } else if (queryRoot.matches?.('[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]')) {
+          pres = qa(queryRoot, 'pre');
+        } else {
+          pres = qa(queryRoot, PRE_SEL);
+        }
+      } else {
+        pres = qa(doc, PRE_SEL);
+      }
+      if (!pres.length) return;
+
+      const curLang = lastSyncedLang || String(getLang() || '');
+      const AF = 'data-ag-cs-code-folded',
+        AS = 'data-ag-cs-code-sticky',
+        AR = 'data-ag-cs-rich-pre';
+
+      const pendingPres = [];
+      for (let i = 0; i < pres.length; i++) {
+        const pre = pres[i];
+        if (sealedCodePres.has(pre)) {
+          const prevRec = preSyncCache.get(pre);
+          const codeLen = prevRec ? getFastPreCodeLen(pre) : -1;
+          if (
+            prevRec &&
+            codeLen >= 0 &&
+            pre.__agCodeLen === codeLen &&
+            prevRec.lang === curLang &&
+            ga(prevRec.header, AS) === '1' &&
+            (prevRec.lineCount < MIN_CODE_FOLD_LINES || (prevRec.btn && prevRec.btn.isConnected !== false && prevRec.btn.parentElement))
+          ) {
+            continue;
+          }
+          sealedCodePres.delete(pre);
+          if (prevRec) prevRec.sealed = false;
+        }
+        pendingPres.push(pre);
+      }
+      if (!pendingPres.length) return;
+
       const views = findAllConvViews();
       const convScopes = views.length > 0 ? views : [findPrimaryConvView()].filter(Boolean);
       const streamingPres = new Set();
@@ -840,16 +925,9 @@
         }
       }
 
-      const pres = qa(doc, '[data-testid="planner-response-text"] pre, [data-testid="agent-response"] pre, [data-testid="artifact-view"] pre');
-      if (!pres.length) return;
-      const curLang = lastSyncedLang || String(getLang() || '');
-      const AF = 'data-ag-cs-code-folded',
-        AS = 'data-ag-cs-code-sticky',
-        AR = 'data-ag-cs-rich-pre';
-
       mut(() => {
-        for (let i = 0; i < pres.length; i++) {
-          const pre = pres[i];
+        for (let i = 0; i < pendingPres.length; i++) {
+          const pre = pendingPres[i];
           if (streamingPres.has(pre)) {
             if (ga(pre, AR) !== '1' && tagU(pre.firstElementChild) === 'DIV') {
               setA(pre, AR, '1');
@@ -862,7 +940,14 @@
             prevRec.lang === curLang &&
             ga(prevRec.header, AS) === '1' &&
             (prevRec.lineCount < MIN_CODE_FOLD_LINES || (prevRec.btn && prevRec.btn.isConnected !== false && prevRec.btn.parentElement));
-          if (recValid && prevRec.sealed) continue;
+          if (recValid && prevRec.sealed) {
+            const codeLen = getFastPreCodeLen(pre);
+            if (codeLen >= 0) {
+              pre.__agCodeLen = codeLen;
+              sealedCodePres.add(pre);
+            }
+            continue;
+          }
 
           let hasDirectDiv = false;
           for (const c of pre.children || []) {
@@ -882,7 +967,14 @@
               (!lastResp.contains?.(pre) || hasFollowingSiblingInResp(pre, lastResp))
           );
           if (recValid && prevRec.stamp === getPreBodyStamp(prevRec.body)) {
-            if (canSeal) prevRec.sealed = true;
+            if (canSeal) {
+              prevRec.sealed = true;
+              const codeLen = getFastPreCodeLen(pre);
+              if (codeLen >= 0) {
+                pre.__agCodeLen = codeLen;
+                sealedCodePres.add(pre);
+              }
+            }
             continue;
           }
 
@@ -910,6 +1002,13 @@
               stamp: getPreBodyStamp(body),
               sealed: canSeal,
             });
+            if (canSeal) {
+              const codeLen = getFastPreCodeLen(pre);
+              if (codeLen >= 0) {
+                pre.__agCodeLen = codeLen;
+                sealedCodePres.add(pre);
+              }
+            }
             continue;
           }
 
@@ -945,6 +1044,13 @@
             stamp: getPreBodyStamp(body),
             sealed: canSeal,
           });
+          if (canSeal) {
+            const codeLen = getFastPreCodeLen(pre);
+            if (codeLen >= 0) {
+              pre.__agCodeLen = codeLen;
+              sealedCodePres.add(pre);
+            }
+          }
         }
       });
     }
@@ -1625,8 +1731,24 @@
     let ovStealthTimer = 0;
     let ovStealthRaf = 0;
     let ovPollTimer = 0;
+    let ovPollDelayMs = 0;
+    let ovPollResumeTimer = 0;
     let lastSubagentChatSyncAt = 0;
     let subagentChatTrailingTimer = 0;
+
+    function isOvHiddenOrBlurred() {
+      return Boolean(doc?.hidden || ha(doc?.documentElement, 'data-ag-cs-win-blur'));
+    }
+
+    function isOverviewActiveRunning() {
+      if (isConvRunning()) return true;
+      if (ovNativeCache.swm?.swarm?.anyWorking) return true;
+      const ovPanel = qs(doc, '[data-testid="overview-panel"]');
+      if (!ovPanel) return false;
+      const ovShell = cl(ovPanel, '[data-ag-cs-overview-shell="1"]') || ovPanel.parentElement;
+      if (ovShell && ha(ovShell, 'data-ag-overview-running')) return true;
+      return Boolean(qs(ovPanel, '.ag-ov-swm-pill[data-live="1"], [data-testid="status-loading-spinner"], [data-testid="status-task-running"]'));
+    }
 
     function clearOvStealth() {
       if (ovStealthTimer) {
@@ -1646,8 +1768,13 @@
 
     function stopOvPoll() {
       if (ovPollTimer) {
-        clearInterval(ovPollTimer);
+        clearTimeout(ovPollTimer);
         ovPollTimer = 0;
+      }
+      ovPollDelayMs = 0;
+      if (ovPollResumeTimer) {
+        clearTimeout(ovPollResumeTimer);
+        ovPollResumeTimer = 0;
       }
     }
 
@@ -2058,6 +2185,7 @@
 
     async function refreshOverviewNativeData(force = false) {
       if (isDead() || ovNativeCache.inflight) return;
+      if (!force && isOvHiddenOrBlurred()) return;
       const ovPanels = qa(doc, '[data-testid="overview-panel"]');
       if (!ovPanels.length) {
         stopOvPoll();
@@ -2075,8 +2203,11 @@
         ovNativeCache.lastCtxAt = 0;
         ovNativeCache.lastSwmAt = 0;
       }
-      const wantCtx = force || cidChanged || !ovNativeCache.ctx || (ovEmbedOpenState.context && now - ovNativeCache.lastCtxAt >= 5000);
-      const wantSwm = force || cidChanged || !ovNativeCache.swm || (ovEmbedOpenState.swarm && now - ovNativeCache.lastSwmAt >= 2500);
+      const activeRun = isOverviewActiveRunning();
+      const swmTtl = activeRun ? 2350 : 5800;
+      const ctxTtl = activeRun ? 4800 : 5800;
+      const wantCtx = force || cidChanged || !ovNativeCache.ctx || (ovEmbedOpenState.context && now - ovNativeCache.lastCtxAt >= ctxTtl);
+      const wantSwm = force || cidChanged || !ovNativeCache.swm || (ovEmbedOpenState.swarm && now - ovNativeCache.lastSwmAt >= swmTtl);
       if (!wantCtx && !wantSwm) return;
       const ep = getContextSidecarEndpoint();
       if (!ep || typeof win?.fetch !== 'function') return;
@@ -2130,16 +2261,66 @@
     }
 
     function ensureOvPoll() {
-      if (ovPollTimer || isDead()) return;
-      ovPollTimer = setInterval(() => {
+      if (isDead()) return;
+      if (isOvHiddenOrBlurred()) {
+        stopOvPoll();
+        return;
+      }
+      const nextDelay = isOverviewActiveRunning() ? 2500 : 6000;
+      if (ovPollTimer) {
+        if (ovPollDelayMs > nextDelay) {
+          clearTimeout(ovPollTimer);
+          ovPollTimer = 0;
+        } else {
+          return;
+        }
+      }
+      ovPollDelayMs = nextDelay;
+      ovPollTimer = setTimeout(() => {
+        ovPollTimer = 0;
+        ovPollDelayMs = 0;
         if (isDead() || !qs(doc, '[data-testid="overview-panel"]')) {
           stopOvPoll();
           return;
         }
-        if (doc?.hidden || ga(doc?.documentElement, 'data-ag-cs-win-blur') === '1') return;
-        if (!ovEmbedOpenState.context && !ovEmbedOpenState.swarm && ovNativeCache.ctx && ovNativeCache.swm) return;
+        if (isOvHiddenOrBlurred()) {
+          stopOvPoll();
+          return;
+        }
+        if (ovEmbedOpenState.context || ovEmbedOpenState.swarm || !ovNativeCache.ctx || !ovNativeCache.swm) {
+          refreshOverviewNativeData(false);
+        }
+        if (!isDead() && qs(doc, '[data-testid="overview-panel"]')) {
+          ensureOvPoll();
+        }
+      }, nextDelay);
+      if (ovPollTimer && typeof ovPollTimer.unref === 'function') ovPollTimer.unref();
+    }
+
+    function resumeOvPollIfOpen() {
+      if (isDead() || isOvHiddenOrBlurred() || !qs(doc, '[data-testid="overview-panel"]')) return;
+      ensureOvPoll();
+      if (ovEmbedOpenState.context || ovEmbedOpenState.swarm || !ovNativeCache.ctx || !ovNativeCache.swm) {
         refreshOverviewNativeData(false);
-      }, 2500);
+      }
+    }
+
+    function onWinOvFocus() {
+      if (isDead() || ovPollResumeTimer) return;
+      ovPollResumeTimer = setTimeout(() => {
+        ovPollResumeTimer = 0;
+        resumeOvPollIfOpen();
+      }, 30);
+      if (ovPollResumeTimer && typeof ovPollResumeTimer.unref === 'function') ovPollResumeTimer.unref();
+    }
+
+    function onDocOvVisibility() {
+      if (isDead()) return;
+      if (doc?.hidden) {
+        stopOvPoll();
+        return;
+      }
+      onWinOvFocus();
     }
 
     function syncOverviewEmbeddedSections(ovPanel) {
@@ -2594,6 +2775,10 @@
     if (win && typeof win.addEventListener === 'function') {
       win.addEventListener('click', onDocClickCapture, true);
       win.addEventListener('keydown', onWinKeyDown);
+      win.addEventListener('focus', onWinOvFocus, false);
+    }
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', onDocOvVisibility, false);
     }
 
     // ── Public Lifecycle API ───────────────────────────────────────────────
@@ -2610,7 +2795,7 @@
       if (isFull || flags.l || flags.r || flags.s) syncCascadeChange(true);
       if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
       if (isFull || flags.l || flags.r || flags.t || langChanged || (flags.c && !isConvRunning())) {
-        syncCodeBlocks();
+        syncCodeBlocks(hasFlags ? flags.scope || null : null);
         syncNavRails();
       }
       const needOvLayout = isFull || flags.l || flags.r || flags.t || langChanged || flags.o;
@@ -2706,8 +2891,15 @@
         try {
           win.removeEventListener('click', onDocClickCapture, true);
           win.removeEventListener('keydown', onWinKeyDown);
+          win.removeEventListener('focus', onWinOvFocus, false);
         } catch {}
       }
+      if (doc && typeof doc.removeEventListener === 'function') {
+        try {
+          doc.removeEventListener('visibilitychange', onDocOvVisibility, false);
+        } catch {}
+      }
+      sealedCodePres = new WeakSet();
       pruneUnsubs(iframeUnsubscribers, true, boundIframes);
       iframeSizeCache = new WeakMap();
       try {

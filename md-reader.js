@@ -1414,6 +1414,16 @@
       return 0;
     };
 
+    const MD_READER_STYLE_ID = 'ag-prism-md-reader-css';
+    const setMdReaderCssEnabled = (on) => {
+      if (!D) return;
+      const st = (isFn(D.getElementById) ? D.getElementById(MD_READER_STYLE_ID) : null) || qs(D, `#${MD_READER_STYLE_ID}`);
+      if (!st) return;
+      const off = !on;
+      if (st.disabled !== off) st.disabled = off;
+      if (st.sheet && st.sheet.disabled !== off) st.sheet.disabled = off;
+    };
+
     const cancelRaf = (id) => {
       if (!id) return;
       const caf = W?.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
@@ -1803,8 +1813,11 @@
       applyLbTransform();
     };
 
-    const closeLightbox = (restoreFocus = true) => {
-      if (!lbEl) return;
+    const teardownLightbox = (restoreFocus = true, disableCssIfIdle = true) => {
+      if (!lbEl) {
+        if (disableCssIfIdle && !mdEl) setMdReaderCssEnabled(false);
+        return;
+      }
       cancelRaf(lbDragRaf);
       cancelRaf(lbOpenRaf);
       lbDragRaf = 0;
@@ -1816,30 +1829,41 @@
       curItems = [];
       dragging = false;
       syncLbRootAttr();
+      if (disableCssIfIdle && !mdEl) setMdReaderCssEnabled(false);
       if (restoreFocus) restoreModalFocus(prev);
     };
+
+    const closeLightbox = (restoreFocus = true) => teardownLightbox(restoreFocus, true);
 
     const syncLbStripActive = () => {
       if (!lbEl) return;
       const strip = lbEl.__refs?.strip;
-      syncLbHasStripAttr(lbEl, strip);
-      if (!strip) return;
+      if (!strip) {
+        syncLbHasStripAttr(lbEl, strip);
+        return;
+      }
       const thumbs = AF(qa(strip, '.ag-prism-lb-thumb'));
+      const activeBtn = thumbs[curIdx] || null;
+      // Batch layout reads BEFORE any attribute/DOM mutations (zero forced synchronous layout)
+      const stripW = strip.clientWidth;
+      const needsScroll = Boolean(activeBtn && strip.scrollWidth > stripW);
+      const targetLeft = needsScroll
+        ? Math.max(0, activeBtn.offsetLeft - stripW / 2 + activeBtn.offsetWidth / 2)
+        : 0;
+
+      // Batch DOM writes
+      syncLbHasStripAttr(lbEl, strip);
       thumbs.forEach((btn, idx) => {
-        if (idx === curIdx) {
-          sa(btn, 'data-active', '1');
-          if (strip.scrollWidth > strip.clientWidth) {
-            const targetLeft = btn.offsetLeft - strip.clientWidth / 2 + btn.offsetWidth / 2;
-            try {
-              strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-            } catch {
-              strip.scrollLeft = Math.max(0, targetLeft);
-            }
-          }
-        } else {
-          ra(btn, 'data-active');
-        }
+        if (idx === curIdx) sa(btn, 'data-active', '1');
+        else if (ha(btn, 'data-active')) ra(btn, 'data-active');
       });
+      if (needsScroll) {
+        try {
+          strip.scrollTo({ left: targetLeft, behavior: 'smooth' });
+        } catch {
+          strip.scrollLeft = targetLeft;
+        }
+      }
     };
 
     const showLbIndex = async (nextIdx) => {
@@ -1920,9 +1944,10 @@
 
     const openLightbox = (items, startIdx = 0) => {
       if (!D?.body || !Array.isArray(items) || !items.length) return;
+      setMdReaderCssEnabled(true);
       const ui = getUi(getLang());
       const existingPrev = lbPrevFocus;
-      closeLightbox(false);
+      teardownLightbox(false, false);
       removeOrphanEl('ag-prism-img-lightbox');
       lbPrevFocus = existingPrev || (D.activeElement && D.activeElement !== D.body ? D.activeElement : null);
       curItems = items;
@@ -2169,12 +2194,30 @@
     };
 
     // ── Flagship Markdown Reader (`openMarkdown` / `closeMarkdown`) ──────────
-    const closeMarkdown = (restoreFocus = true) => {
-      if (!mdEl) return;
+    const teardownMarkdown = (restoreFocus = true, disableCssIfIdle = true) => {
+      if (!mdEl) {
+        if (disableCssIfIdle && !lbEl) setMdReaderCssEnabled(false);
+        return;
+      }
       cancelRaf(mdScrollRaf);
       cancelRaf(mdOpenRaf);
       mdScrollRaf = 0;
       mdOpenRaf = 0;
+      const ctx = mdEl.__ctx;
+      if (ctx) {
+        if (ctx.resizeObs) {
+          try { ctx.resizeObs.disconnect(); } catch {}
+          ctx.resizeObs = null;
+        }
+        if (ctx.onWinResize && isFn(W?.removeEventListener)) {
+          try { W.removeEventListener('resize', ctx.onWinResize); } catch {}
+          ctx.onWinResize = null;
+        }
+        ctx.tocBtnById?.clear?.();
+        ctx.activeTocBtn = null;
+        ctx.headingEls = [];
+        ctx.headingOffsets = [];
+      }
       lastActiveCarousel = null;
       historyStack = [];
       historyIdx = -1;
@@ -2183,8 +2226,11 @@
       mdEl.remove();
       mdEl = null;
       syncLbRootAttr();
+      if (disableCssIfIdle && !lbEl) setMdReaderCssEnabled(false);
       if (restoreFocus) restoreModalFocus(prev);
     };
+
+    const closeMarkdown = (restoreFocus = true) => teardownMarkdown(restoreFocus, true);
 
     const setCarouselSlide = (carEl, nextIdx) => {
       if (!carEl) return;
@@ -2192,13 +2238,23 @@
       const total = slides.length || Number(carEl.getAttribute('data-car-total')) || 0;
       if (!total) return;
       const idx = ((nextIdx % total) + total) % total;
+
+      const thumbsWrap = qs(carEl, '.ag-md-car-thumbs');
+      const thumbs = thumbsWrap ? AF(qa(thumbsWrap, '.ag-md-car-thumb')) : [];
+      const activeTb = thumbs[idx] || null;
+      // Batch geometry reads BEFORE any DOM/attribute mutations (zero forced synchronous layout)
+      const wrapW = thumbsWrap ? thumbsWrap.clientWidth : 0;
+      const needsScroll = Boolean(thumbsWrap && activeTb && thumbsWrap.scrollWidth > wrapW);
+      const targetLeft = needsScroll ? Math.max(0, activeTb.offsetLeft - wrapW / 2 + activeTb.offsetWidth / 2) : 0;
+
+      // Batch DOM writes
       sa(carEl, 'data-car-idx', String(idx));
       let activeCap = '';
       slides.forEach((sl, i) => {
         if (i === idx) {
           sa(sl, 'data-active', '1');
           activeCap = sl.getAttribute('data-slide-cap') || '';
-        } else {
+        } else if (ha(sl, 'data-active')) {
           ra(sl, 'data-active');
         }
       });
@@ -2207,24 +2263,18 @@
       const capEl = qs(carEl, '.ag-md-car-cap');
       if (capEl) capEl.textContent = activeCap;
 
-      const thumbsWrap = qs(carEl, '.ag-md-car-thumbs');
       if (thumbsWrap) {
-        const thumbs = AF(qa(thumbsWrap, '.ag-md-car-thumb'));
         thumbs.forEach((tb, i) => {
-          if (i === idx) {
-            sa(tb, 'data-active', '1');
-            if (thumbsWrap.scrollWidth > thumbsWrap.clientWidth) {
-              const targetLeft = tb.offsetLeft - thumbsWrap.clientWidth / 2 + tb.offsetWidth / 2;
-              try {
-                thumbsWrap.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-              } catch {
-                thumbsWrap.scrollLeft = Math.max(0, targetLeft);
-              }
-            }
-          } else {
-            ra(tb, 'data-active');
-          }
+          if (i === idx) sa(tb, 'data-active', '1');
+          else if (ha(tb, 'data-active')) ra(tb, 'data-active');
         });
+        if (needsScroll) {
+          try {
+            thumbsWrap.scrollTo({ left: targetLeft, behavior: 'smooth' });
+          } catch {
+            thumbsWrap.scrollLeft = targetLeft;
+          }
+        }
       }
       lastActiveCarousel = carEl;
     };
@@ -2381,7 +2431,7 @@
 
     const ensureMdShell = () => {
       if (mdEl && mdEl.isConnected) return mdEl;
-      if (mdEl) closeMarkdown(false);
+      if (mdEl) teardownMarkdown(false, false);
       if (!D?.body) return null;
       removeOrphanEl('ag-prism-md-modal');
 
@@ -2616,7 +2666,15 @@
         hideSide: false,
         headings: [],
         headingEls: [],
+        headingOffsets: [],
+        headingOffsetsDirty: false,
+        activeHeadingIdx: -1,
         activeHeadingId: '',
+        tocBtnById: new Map(),
+        activeTocBtn: null,
+        lastProgressStr: '',
+        resizeObs: null,
+        onWinResize: null,
         findHits: [],
         findIdx: -1,
       };
@@ -2627,6 +2685,7 @@
         sa(shell, 'data-width', prefs.width);
         sa(shell, 'data-size', prefs.size);
         sa(shell, 'data-font', prefs.font);
+        ctx.headingOffsetsDirty = true;
         const isFull = prefs.width === 'full';
         if (isFull) sa(expandBtn, 'data-active', '1');
         else ra(expandBtn, 'data-active');
@@ -2694,6 +2753,7 @@
         sa(shell, 'data-toc', allowed ? '1' : '0');
         if (allowed) sa(tocBtn, 'data-active', '1');
         else ra(tocBtn, 'data-active');
+        ctx.headingOffsetsDirty = true;
         if (persistChoice) {
           prefs.tocOpen = Boolean(open);
           savePrefs();
@@ -2718,6 +2778,7 @@
         }
         bodyEl.hidden = ctx.sourceOpen;
         sourceViewEl.hidden = !ctx.sourceOpen;
+        if (!ctx.sourceOpen) ctx.headingOffsetsDirty = true;
       };
       ctx.setSourceMode = setSourceMode;
 
@@ -2869,30 +2930,115 @@
         }
       });
 
-      const syncScrollProgressAndSpy = () => {
-        const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
-        const ratio = maxScroll > 2 ? Math.max(0, Math.min(1, scrollEl.scrollTop / maxScroll)) : 0;
-        progressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      const computeOffsetTopInScroll = (el) => {
+        let top = 0;
+        let cur = el;
+        const stopParent = scrollEl.offsetParent || null;
+        let guard = 0;
+        while (cur && cur !== scrollEl && cur !== stopParent && guard++ < 24) {
+          top += Number(cur.offsetTop) || 0;
+          const op = cur.offsetParent;
+          if (!op || op === cur) break;
+          cur = op;
+        }
+        if (cur === stopParent && stopParent) {
+          top -= Number(scrollEl.offsetTop) || 0;
+        }
+        return top;
+      };
 
-        if (!tocEl.hidden && ctx.headingEls.length && !ctx.sourceOpen) {
-          const scrollRect = scrollEl.getBoundingClientRect?.();
-          const threshold = (scrollRect ? scrollRect.top : 0) + 76;
-          let activeId = ctx.headingEls[0].id;
-          for (const hEl of ctx.headingEls) {
-            const hr = hEl.getBoundingClientRect?.();
-            if (hr && hr.top <= threshold) activeId = hEl.id;
-            else break;
-          }
-          if (activeId && activeId !== ctx.activeHeadingId) {
-            ctx.activeHeadingId = activeId;
-            for (const itemBtn of AF(qa(tocList, '.ag-prism-md-toc-item'))) {
-              if (itemBtn.getAttribute('data-toc-id') === activeId) sa(itemBtn, 'data-active', '1');
-              else ra(itemBtn, 'data-active');
-            }
+      const rebuildHeadingOffsets = () => {
+        ctx.headingOffsetsDirty = false;
+        if (!ctx.headingEls.length || ctx.sourceOpen) {
+          ctx.headingOffsets = [];
+          return;
+        }
+        let lastTop = 0;
+        ctx.headingOffsets = ctx.headingEls.map((hEl) => {
+          const top = Math.max(lastTop, computeOffsetTopInScroll(hEl));
+          lastTop = top;
+          return top;
+        });
+      };
+      ctx.rebuildHeadingOffsets = rebuildHeadingOffsets;
+
+      const findActiveHeadingIndex = (offsets, targetTop) => {
+        const n = offsets.length;
+        if (!n) return -1;
+        let lo = 0;
+        let hi = n - 1;
+        let best = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (offsets[mid] <= targetTop) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
           }
         }
+        return best;
+      };
+
+      const setActiveTocHeading = (activeIdx, activeId) => {
+        if (activeIdx === ctx.activeHeadingIdx && activeId === ctx.activeHeadingId) return;
+        ctx.activeHeadingIdx = activeIdx;
+        ctx.activeHeadingId = activeId || '';
+        if (ctx.activeTocBtn) {
+          ra(ctx.activeTocBtn, 'data-active');
+          ctx.activeTocBtn = null;
+        }
+        if (!activeId) return;
+        const nextBtn = ctx.tocBtnById.get(activeId) || null;
+        if (nextBtn) {
+          sa(nextBtn, 'data-active', '1');
+          ctx.activeTocBtn = nextBtn;
+        }
+      };
+
+      const syncScrollProgressAndSpy = () => {
+        const scrollTop = scrollEl.scrollTop;
+        const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
+        const ratio = maxScroll > 2 ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0;
+        const ratioStr = ratio.toFixed(4);
+
+        let nextIdx = ctx.activeHeadingIdx;
+        let nextId = ctx.activeHeadingId;
+        const spyActive = !tocEl.hidden && ctx.headingEls.length > 0 && !ctx.sourceOpen;
+        if (spyActive) {
+          if (ctx.headingOffsetsDirty || ctx.headingOffsets.length !== ctx.headingEls.length) {
+            rebuildHeadingOffsets();
+          }
+          nextIdx = findActiveHeadingIndex(ctx.headingOffsets, scrollTop + 76);
+          nextId = nextIdx >= 0 ? ctx.headingEls[nextIdx]?.id || '' : '';
+        }
+
+        if (ctx.lastProgressStr !== ratioStr) {
+          ctx.lastProgressStr = ratioStr;
+          progressFill.style.transform = `scaleX(${ratioStr})`;
+        }
+        if (spyActive) setActiveTocHeading(nextIdx, nextId);
       };
       ctx.syncScrollProgressAndSpy = syncScrollProgressAndSpy;
+
+      const handleModalResize = () => {
+        if (mdEl !== wrap) return;
+        rebuildHeadingOffsets();
+        if (!tocEl.hidden && !ctx.sourceOpen && ctx.headingEls.length) syncScrollProgressAndSpy();
+      };
+
+      const RO = W?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+      if (RO) {
+        try {
+          const ro = new RO(handleModalResize);
+          ro.observe(scrollEl);
+          ro.observe(bodyEl);
+          ctx.resizeObs = ro;
+        } catch {}
+      } else if (isFn(W?.addEventListener)) {
+        W.addEventListener('resize', handleModalResize);
+        ctx.onWinResize = handleModalResize;
+      }
 
       scrollEl.addEventListener(
         'scroll',
@@ -2923,11 +3069,8 @@
         try {
           hEl.scrollIntoView({ block: 'start', behavior: 'smooth' });
         } catch {}
-        ctx.activeHeadingId = targetId;
-        for (const itemBtn of AF(qa(tocList, '.ag-prism-md-toc-item'))) {
-          if (itemBtn.getAttribute('data-toc-id') === targetId) sa(itemBtn, 'data-active', '1');
-          else ra(itemBtn, 'data-active');
-        }
+        const idx = ctx.headingEls.indexOf(hEl);
+        setActiveTocHeading(idx, targetId);
       };
       ctx.scrollToAnchorId = scrollToAnchorId;
 
@@ -3282,8 +3425,17 @@
         : '';
 
       ctx.bodyEl.innerHTML = parsed.html;
-      ctx.headingEls = AF(qa(ctx.bodyEl, '[data-md-heading="1"]'));
+      const tocIdSet = parsed.headings.length ? new Set(parsed.headings.map((h) => h.id)) : null;
+      ctx.headingEls = tocIdSet
+        ? AF(qa(ctx.bodyEl, '[data-md-heading="1"]')).filter((el) => tocIdSet.has(el.id))
+        : [];
+      ctx.headingOffsets = [];
+      ctx.headingOffsetsDirty = false;
+      ctx.activeHeadingIdx = -1;
       ctx.activeHeadingId = '';
+      ctx.activeTocBtn = null;
+      ctx.tocBtnById.clear();
+      ctx.lastProgressStr = '';
       lastActiveCarousel = qs(ctx.bodyEl, '.ag-md-carousel');
 
       // Populate TOC
@@ -3298,6 +3450,7 @@
           sa(btn, 'data-lv', String(Math.min(4, Math.max(1, h.level))));
           btn.textContent = h.text;
           btn.title = h.text;
+          ctx.tocBtnById.set(h.id, btn);
           ctx.tocList.appendChild(btn);
         }
         const shouldOpenToc =
@@ -3320,6 +3473,7 @@
       } else {
         ctx.scrollEl.scrollTop = 0;
       }
+      ctx.rebuildHeadingOffsets();
       ctx.syncScrollProgressAndSpy();
     };
 
@@ -3387,6 +3541,7 @@
 
     const openMarkdown = (elOrOpts, title, rawPath, fiberUri, hideSide = false) => {
       if (!D?.body) return Promise.resolve();
+      setMdReaderCssEnabled(true);
       const existingPrev = mdPrevFocus;
       if (!mdEl) {
         mdPrevFocus = existingPrev || (D.activeElement && D.activeElement !== D.body ? D.activeElement : null);
@@ -3609,6 +3764,7 @@
         removeOrphanEl('ag-prism-img-lightbox');
         removeOrphanEl('ag-prism-md-modal');
         syncLbRootAttr();
+        setMdReaderCssEnabled(false);
         inflightLoads.clear();
         for (const u of urlCache.values()) {
           if (String(u).startsWith('blob:')) {
