@@ -677,30 +677,37 @@ html[data-ag-cs-style] {
   }
 
   & [data-sash-handle] {
+    --ag-sash-w: 1px;
+    --ag-sash-h: 1px;
+    --ag-sash-o: 0;
     background: transparent !important;
     box-shadow: none !important;
 
+    &:is(:hover, :active) {
+      --ag-sash-w: 1.5px;
+      --ag-sash-o: .72;
+    }
+
+    &:is([data-orientation="horizontal"], [aria-orientation="horizontal"]) {
+      --ag-sash-w: 100%;
+      --ag-sash-h: 1px;
+
+      &:is(:hover, :active) {
+        --ag-sash-w: 100%;
+        --ag-sash-h: 1.5px;
+      }
+    }
+
     & .bg-border {
-      width: 1px !important;
-      opacity: 0 !important;
+      width: var(--ag-sash-w, 1px) !important;
+      opacity: var(--ag-sash-o, 0) !important;
       background-color: var(--sash-glow, color-mix(in srgb, var(--primary) 42%, transparent)) !important;
+      box-shadow: none !important;
       transition: opacity 140ms ease !important;
     }
 
-    &:is(:hover, :active) .bg-border {
-      width: 1.5px !important;
-      opacity: .72 !important;
-      box-shadow: none !important;
-    }
-
     &:is([data-orientation="horizontal"], [aria-orientation="horizontal"]) .bg-border {
-      width: 100% !important;
-      height: 1px !important;
-    }
-
-    &:is([data-orientation="horizontal"], [aria-orientation="horizontal"]):is(:hover, :active) .bg-border {
-      width: 100% !important;
-      height: 1.5px !important;
+      height: var(--ag-sash-h, 1px) !important;
     }
   }
 

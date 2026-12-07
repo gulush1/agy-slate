@@ -302,7 +302,7 @@ html[data-ag-cs-style] {
     }
   }
 
-  &[data-ag-cs-home="studio"][data-ag-cs-has-crab="1"] .agy-home > div > div.flex {
+  &[data-ag-cs-home="studio"] .agy-home > div > div.flex {
     padding-bottom: 16px !important;
   }
 

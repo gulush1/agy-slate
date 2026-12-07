@@ -100,12 +100,17 @@ html[data-ag-cs-style] {
     transition: background-color 140ms ease, opacity 140ms ease !important;
   }
 
-  & :is(
-    [data-testid="overlay-scrollbar"]:hover [data-testid="overlay-scrollbar-thumb"],
-    [data-testid="overlay-scrollbar"][data-expanded="true"] [data-testid="overlay-scrollbar-thumb"],
-    [data-testid="vertical-scrollbar-thumb"]:hover,
-    [data-testid="horizontal-scrollbar-thumb"]:hover
-  ) {
+  & [data-testid="overlay-scrollbar-thumb"] {
+    background-color: var(--ag-sb-bg, var(--_s8)) !important;
+  }
+
+  & [data-testid="overlay-scrollbar"]:hover,
+  & [data-testid="overlay-scrollbar"][data-expanded="true"] {
+    --ag-sb-bg: var(--_s9);
+  }
+
+  & [data-testid="vertical-scrollbar-thumb"]:hover,
+  & [data-testid="horizontal-scrollbar-thumb"]:hover {
     background-color: var(--_s9) !important;
   }
 
@@ -130,16 +135,19 @@ html[data-ag-cs-style] {
 
   & [data-testid="overlay-scrollbar"].fixed[data-orientation="vertical"] {
     width: 9px !important;
+    --ag-sb-w: 3.5px;
+    --ag-sb-o: .38;
 
-    &:not(:hover):not([data-hovered="true"]):not([data-dragging="true"]):not([data-expanded="true"]) [data-testid="overlay-scrollbar-thumb"] {
-      width: 3.5px !important;
-      opacity: .38 !important;
+    &:is(:hover, [data-hovered="true"], [data-dragging="true"], [data-expanded="true"]) {
+      --ag-sb-w: 4.5px;
+      --ag-sb-o: .95;
+      --ag-sb-bg: var(--_s9);
     }
 
-    &:is(:hover, [data-hovered="true"], [data-dragging="true"], [data-expanded="true"]) [data-testid="overlay-scrollbar-thumb"] {
-      width: 4.5px !important;
-      opacity: .95 !important;
-      background-color: var(--_s9) !important;
+    & [data-testid="overlay-scrollbar-thumb"] {
+      width: var(--ag-sb-w, 3.5px) !important;
+      opacity: var(--ag-sb-o, .38) !important;
+      background-color: var(--ag-sb-bg, var(--_s8)) !important;
     }
   }
 

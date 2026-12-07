@@ -816,6 +816,13 @@
         cloneCachedSvgElement: (k, s) => modelGlyphCtl.cloneCachedSvgElement?.(k, s) || null,
         buildBrandMarkSvg: (b, sz, tr, m) => modelGlyphCtl.buildBrandMarkSvg?.(b, sz, tr, m) || '',
         notifyMascot,
+        onAsyncUnfold: (nodes) => {
+          if (destroyed || !nodes || !nodes.length) return;
+          runGuardedMut(() => {
+            stampCollapsibleBodies(nodes);
+            streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+          });
+        },
       })
     : noopStub({
         heroState: {
@@ -1180,6 +1187,27 @@
     run(() => ctxMenu?.sync?.({ enabled: ctxEnabled, lang: curLang, motionLevel: motionLv }));
   }
 
+  const SB_COLLAPSED_ATTR = 'data-ag-cs-sidebar-collapsed';
+  let cachedSidebarSplitEl = null;
+  const resolveSidebarSplitEl = () => {
+    if (cachedSidebarSplitEl && cachedSidebarSplitEl[K_IC] !== false && tidOf(cachedSidebarSplitEl) === 'sidebar-split') {
+      return cachedSidebarSplitEl;
+    }
+    cachedSidebarSplitEl = qs(D, '[data-testid="sidebar-split"]');
+    return cachedSidebarSplitEl;
+  };
+  const syncSidebarCollapsedAttr = (collapsed) => {
+    const html = de();
+    const sbSplit = resolveSidebarSplitEl();
+    if (collapsed) {
+      if (html) setAttrIfChanged(html, SB_COLLAPSED_ATTR, '1');
+      if (sbSplit) setAttrIfChanged(sbSplit, SB_COLLAPSED_ATTR, '1');
+    } else {
+      if (html && ha(html, SB_COLLAPSED_ATTR)) ra(html, SB_COLLAPSED_ATTR);
+      if (sbSplit && ha(sbSplit, SB_COLLAPSED_ATTR)) ra(sbSplit, SB_COLLAPSED_ATTR);
+    }
+  };
+
   function applyRootAttrs(forceAbsorbed = false) {
     const html = D.documentElement;
     if (!html) return;
@@ -1209,8 +1237,10 @@
         setAttrIfChanged(html, 'data-ag-prism' + k, v);
       }
       if (cfg.sidebarRestyle === false) {
-        if (ha(html, 'data-ag-cs-sidebar-collapsed')) ra(html, 'data-ag-cs-sidebar-collapsed');
+        syncSidebarCollapsedAttr(false);
         clearSidebarDateGroups();
+      } else {
+        syncSidebarCollapsedAttr(ga(html, SB_COLLAPSED_ATTR) === '1');
       }
       if (isFn(i18nCore?.isCjkLanguage) && i18nCore.isCjkLanguage(lang)) setAttrIfChanged(html, 'data-ag-cs-cjk', '1');
       else if (ha(html, 'data-ag-cs-cjk')) ra(html, 'data-ag-cs-cjk');
@@ -2645,6 +2675,150 @@
   const cleanAlertCss = (raw) => String(raw || '')
     .replace(/table\.md-table-el:not\(:has\(>\s*thead\)\)\s*>\s*tbody:first-of-type/g, 'table.md-table-el > tbody:first-child')
     .replace(/\[data-markdown-root\][^{]*:has\([^{]*\{[^}]*\}/g, '');
+  const hasBalancedNoTopComma = (s, allowComb = true) => {
+    if (!s) return false;
+    let pDepth = 0;
+    let bDepth = 0;
+    let quote = '';
+    for (let idx = 0; idx < s.length; idx++) {
+      const ch = s[idx];
+      if (ch === '\\') {
+        idx++;
+        continue;
+      }
+      if (quote) {
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === '(') pDepth++;
+      else if (ch === ')') {
+        pDepth--;
+        if (pDepth < 0) return false;
+      } else if (ch === '[') bDepth++;
+      else if (ch === ']') {
+        bDepth--;
+        if (bDepth < 0) return false;
+      } else if (pDepth === 0 && bDepth === 0) {
+        if (ch === ',') return false;
+        if (!allowComb && (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '>' || ch === '+' || ch === '~')) {
+          return false;
+        }
+      }
+    }
+    return !quote && pDepth === 0 && bDepth === 0;
+  };
+  const atRuleHeaderOf = (node) => {
+    if (!node) return '';
+    if (node.type === 4) {
+      const cond = String(node.conditionText || node.media?.mediaText || '').trim();
+      return cond ? `@media ${cond}` : '';
+    }
+    if (node.type === 12) {
+      const cond = String(node.conditionText || '').trim();
+      return cond ? `@supports ${cond}` : '';
+    }
+    const raw = String(node.cssText || '').trim();
+    if (raw.startsWith('@media ') || raw.startsWith('@supports ')) {
+      const b = raw.indexOf('{');
+      if (b > 0) return raw.slice(0, b).trim();
+    }
+    return '';
+  };
+  const extractTwRuleBody = (node) => {
+    if (!node) return null;
+    const parts = [];
+    const ownStyle = String(node.style?.cssText || '').trim();
+    if (ownStyle) parts.push(ownStyle);
+    const kids = node.cssRules;
+    if (kids && kids.length) {
+      for (let idx = 0; idx < kids.length; idx++) {
+        const ch = kids[idx];
+        if (!ch) continue;
+        const hdr = atRuleHeaderOf(ch);
+        if (hdr) {
+          const sub = extractTwRuleBody(ch);
+          if (sub === null) return null;
+          if (sub) parts.push(`${hdr} { ${sub} }`);
+          continue;
+        }
+        if (ch.type === 1 || typeof ch.selectorText === 'string') {
+          if (String(ch.cssText || '').includes(' *)')) return null;
+          const cSel = String(ch.selectorText || '').trim();
+          if (cSel === '&') {
+            const sub = extractTwRuleBody(ch);
+            if (sub === null) return null;
+            if (sub) parts.push(sub);
+            continue;
+          }
+          if (!cSel.startsWith('&')) return null;
+          const sub = extractTwRuleBody(ch);
+          if (sub === null) return null;
+          if (sub) parts.push(`${cSel} { ${sub} }`);
+          continue;
+        }
+        if (!ch.cssRules) {
+          let decl = String(ch.style?.cssText || ch.cssText || '').trim();
+          if (decl.startsWith('&')) {
+            const m = /^&\s*\{([\s\S]*)\}$/.exec(decl);
+            if (!m) return null;
+            decl = m[1].trim();
+          }
+          if (decl.startsWith('@')) return null;
+          if (decl) parts.push(decl);
+          continue;
+        }
+        return null;
+      }
+    }
+    return parts.join(' ').trim();
+  };
+  const flattenTwStarRule = (r, parent) => {
+    if (!r || r.type !== 1 || !r.cssRules || r.cssRules.length !== 1) return null;
+    if (String(r.style?.cssText || '').trim()) return null;
+    const outerSel = String(r.selectorText || '').trim();
+    if (!hasBalancedNoTopComma(outerSel, false)) return null;
+    if (parent?.type === 1 && !outerSel.startsWith('&')) return null;
+    const wrappers = [];
+    const addWrap = (h) => {
+      const norm = h.replace(/\s+/g, ' ').trim();
+      if (norm && !wrappers.includes(norm)) wrappers.push(norm);
+    };
+    let cur = r.cssRules[0];
+    while (cur && cur.type !== 1 && typeof cur.selectorText !== 'string') {
+      const hdr = atRuleHeaderOf(cur);
+      if (!hdr || !cur.cssRules || cur.cssRules.length !== 1) return null;
+      addWrap(hdr);
+      cur = cur.cssRules[0];
+    }
+    if (!cur || (cur.type !== 1 && typeof cur.selectorText !== 'string')) return null;
+    const innerSel = String(cur.selectorText || '').trim();
+    const m = /^&?:is\((.+?)\s+\*\)$/.exec(innerSel);
+    if (!m) return null;
+    const prefix = m[1].trim();
+    if (!hasBalancedNoTopComma(prefix) || prefix.includes('*)')) return null;
+    while (
+      cur &&
+      !String(cur.style?.cssText || '').trim() &&
+      cur.cssRules &&
+      cur.cssRules.length === 1
+    ) {
+      const nextHdr = atRuleHeaderOf(cur.cssRules[0]);
+      if (!nextHdr) break;
+      addWrap(nextHdr);
+      cur = cur.cssRules[0];
+    }
+    const body = extractTwRuleBody(cur);
+    if (!body) return null;
+    let out = `${prefix} ${outerSel} { ${body} }`;
+    for (let w = wrappers.length - 1; w >= 0; w--) {
+      out = `${wrappers[w]} { ${out} }`;
+    }
+    return out;
+  };
   const patchHostTailwindHas = () => {
     try {
       const sheets = D.styleSheets;
@@ -2663,11 +2837,15 @@
             '.react-tooltip__place-$1'
           );
           if (nextCss !== origCss) {
+            let deleted = false;
             try {
               parent.deleteRule(i);
+              deleted = true;
               parent.insertRule(nextCss, i);
-              twHasPatches.push({ parent, i, origCss, replaced: true });
-            } catch {}
+              twHasPatches.push({ parent, i, origCss, replaced: 1 });
+            } catch {
+              if (deleted) try { parent.insertRule(origCss, i); } catch {}
+            }
           }
         }
       };
@@ -2686,23 +2864,104 @@
             if (peerMatch && innerCss) {
               const peerPrefix = peerMatch[1].replace(/:where\(([^()]+)\)/g, '$1').trim();
               const nextCss = `${peerPrefix} ~ ${sel} { ${innerCss} }`;
+              let deleted = false;
               try {
                 parent.deleteRule(i);
+                deleted = true;
                 parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: true });
+                twHasPatches.push({ parent, i, origCss, replaced: 1 });
                 continue;
-              } catch {}
+              } catch {
+                if (deleted) try { parent.insertRule(origCss, i); } catch {}
+              }
+            }
+          }
+          if (r.type === 1 && origCss.includes(' *)') && r.cssRules && r.cssRules.length === 1) {
+            const nextCss = flattenTwStarRule(r, parent);
+            if (nextCss && nextCss !== origCss) {
+              let deleted = false;
+              try {
+                parent.deleteRule(i);
+                deleted = true;
+                parent.insertRule(nextCss, i);
+                twHasPatches.push({ parent, i, origCss, replaced: 1 });
+                continue;
+              } catch {
+                if (deleted) try { parent.insertRule(origCss, i); } catch {}
+              }
+            }
+          }
+          if (!sel.includes(':has(') && sel.includes('[data-split-sash]:hover ~ *')) {
+            const nextCss = origCss.replace(/\[data-split-sash\]:hover\s*~\s*\*/g, '[data-split-sash]:hover ~ [data-split-fill-edge]');
+            if (nextCss !== origCss) {
+              let deleted = false;
+              try {
+                parent.deleteRule(i);
+                deleted = true;
+                parent.insertRule(nextCss, i);
+                twHasPatches.push({ parent, i, origCss, replaced: 1 });
+                continue;
+              } catch {
+                if (deleted) try { parent.insertRule(origCss, i); } catch {}
+              }
+            }
+          }
+          if (!sel.includes(':has(') && sel.includes('.agy-hover-row:is(:hover, :focus-visible, :focus-within)')) {
+            let rulesToInsert = null;
+            if (sel.includes('.ml-auto.shrink-0')) {
+              rulesToInsert = [
+                'body[data-agy-theme] .agy-hover-row { --ag-hr-trail-o: 1; }',
+                'body[data-agy-theme] .agy-hover-row:is(:hover, :focus-visible, :focus-within) { --ag-hr-trail-o: 0; }',
+                'body[data-agy-theme] .agy-hover-row .agy-hover-label ~ .ml-auto.shrink-0 { opacity: var(--ag-hr-trail-o, 1); }',
+              ];
+            } else if (sel.includes('span.basis-0')) {
+              let maskVal = String(r.style?.getPropertyValue?.('mask-image') || r.style?.getPropertyValue?.('-webkit-mask-image') || '').trim();
+              if (!maskVal) {
+                const mm = /(?:^|[;{]\s*)(?:-webkit-)?mask-image\s*:\s*([^;!{}]+)/i.exec(origCss);
+                if (mm) maskVal = mm[1].trim();
+              }
+              if (maskVal) {
+                rulesToInsert = [
+                  'body[data-agy-theme] .agy-hover-row { --ag-hr-mask: none; }',
+                  `body[data-agy-theme] .agy-hover-row:is(:hover, :focus-visible, :focus-within) { --ag-hr-mask: ${maskVal}; }`,
+                  'body[data-agy-theme] .agy-hover-row :is(.agy-hover-label.flex-1, .agy-hover-label ~ span.basis-0) { mask-image: var(--ag-hr-mask, none); -webkit-mask-image: var(--ag-hr-mask, none); }',
+                ];
+              }
+            }
+            if (rulesToInsert) {
+              let deleted = false;
+              let inserted = 0;
+              try {
+                parent.deleteRule(i);
+                deleted = true;
+                for (let rIdx = 0; rIdx < rulesToInsert.length; rIdx++) {
+                  parent.insertRule(rulesToInsert[rIdx], i + rIdx);
+                  inserted++;
+                }
+                twHasPatches.push({ parent, i, origCss, replaced: rulesToInsert.length });
+                continue;
+              } catch {
+                while (inserted > 0) {
+                  try { parent.deleteRule(i); } catch {}
+                  inserted--;
+                }
+                if (deleted) try { parent.insertRule(origCss, i); } catch {}
+              }
             }
           }
           if (r.cssRules && r.cssRules.length) walkTw(r);
           if (sel.includes('hr + *') || sel.includes('hr+*')) {
             const nextCss = origCss.replace(/\.md-divider-spacing\s+hr\s*\+\s*\*/g, '.md-divider-spacing hr + p');
             if (nextCss !== origCss) {
+              let deleted = false;
               try {
                 parent.deleteRule(i);
+                deleted = true;
                 parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: true });
-              } catch {}
+                twHasPatches.push({ parent, i, origCss, replaced: 1 });
+              } catch {
+                if (deleted) try { parent.insertRule(origCss, i); } catch {}
+              }
             }
             continue;
           }
@@ -2719,11 +2978,15 @@
           }
           if (!nextCss.includes(':has(')) {
             if (nextCss !== origCss) {
+              let deleted = false;
               try {
                 parent.deleteRule(i);
+                deleted = true;
                 parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: true });
-              } catch {}
+                twHasPatches.push({ parent, i, origCss, replaced: 1 });
+              } catch {
+                if (deleted) try { parent.insertRule(origCss, i); } catch {}
+              }
             }
             continue;
           }
@@ -2751,7 +3014,7 @@
           ) {
             try {
               parent.deleteRule(i);
-              twHasPatches.push({ parent, i, origCss, replaced: false });
+              twHasPatches.push({ parent, i, origCss, replaced: 0 });
             } catch {}
           }
         }
@@ -2778,8 +3041,11 @@
     for (let k = twHasPatches.length - 1; k >= 0; k--) {
       const p = twHasPatches[k];
       try {
-        if (p.replaced && p.parent?.cssRules && p.i < p.parent.cssRules.length) {
-          p.parent.deleteRule(p.i);
+        const count = Number(p.replaced) || (p.replaced ? 1 : 0);
+        for (let c = 0; c < count; c++) {
+          if (p.parent?.cssRules && p.i < p.parent.cssRules.length) {
+            p.parent.deleteRule(p.i);
+          }
         }
         if (p.parent?.cssRules && p.i <= p.parent.cssRules.length) {
           p.parent.insertRule(p.origCss, p.i);
@@ -3084,12 +3350,13 @@
       }
 
       if (
+        tid === 'sidebar-split' ||
         tid === 'conversation-row-sidebar' ||
         tid === 'breadcrumb-segment' ||
         tid === 'conversation-row-history' ||
         cls.includes('agy-row-status') ||
         (ancSide && (tid === 'status-loading-spinner' || tid === 'status-task-running' || tid === 'status-unread-dot' || tid === 'attention-dot' || q('[data-testid="status-loading-spinner"],[data-testid="status-task-running"],[data-testid="status-unread-dot"],[data-testid="attention-dot"]'))) ||
-        (!ancSide && q('[data-testid="conversation-row-sidebar"],[data-testid="breadcrumb-segment"],[data-testid="conversation-row-history"]'))
+        (!ancSide && q('[data-testid="sidebar-split"],[data-testid="conversation-row-sidebar"],[data-testid="breadcrumb-segment"],[data-testid="conversation-row-history"]'))
       ) {
         dirtyFlags.s = true;
       }
@@ -3468,9 +3735,10 @@
           140,
           () => {
             if (!verifyTargetConv()) return;
-            if (streamChoreoCtl.syncWorkedForAutoUnfold?.()) {
+            const unfolded = streamChoreoCtl.syncWorkedForAutoUnfold?.();
+            if (unfolded) {
               runGuardedMut(() => {
-                stampCollapsibleBodies(D);
+                stampCollapsibleBodies(Array.isArray(unfolded) ? unfolded : D);
                 streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
               });
             }
@@ -3497,10 +3765,10 @@
         ? streamChoreoCtl.syncWorkedForAutoUnfold?.()
         : flags.l
         ? streamChoreoCtl.syncWorkedForAutoUnfold?.(collapsibleScope)
-        : false;
+        : null;
       if (unfolded) {
         runGuardedMut(() => {
-          stampCollapsibleBodies(D);
+          stampCollapsibleBodies(Array.isArray(unfolded) ? unfolded : D);
           streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
         });
       }
@@ -3562,6 +3830,7 @@
 
   // ── Event Handlers ─────────────────────────────────────────────────────
   let blurTm = 0;
+  let blurWakeTm = 0;
   const clearWinBlur = () => {
     try {
       if (blurTm) { CT(blurTm); blurTm = 0; }
@@ -3569,8 +3838,14 @@
       if (ha(h, BLUR_ATTR)) {
         runGuardedMut(() => ra(h, BLUR_ATTR));
         try { msRig?.syncPowerState?.(); } catch {}
-        try { W.__agPrismTelemetry?.refresh?.(); } catch {}
-        runPollCheck();
+        if (!destroyed && !blurWakeTm) {
+          blurWakeTm = ST(() => {
+            blurWakeTm = 0;
+            if (destroyed || D.hidden || ha(de(), BLUR_ATTR)) return;
+            try { W.__agPrismTelemetry?.refresh?.(); } catch {}
+            runPollCheck();
+          }, 0);
+        }
       }
     } catch {}
   };
@@ -3582,6 +3857,7 @@
   };
   function onWinBlur() {
     try {
+      if (blurWakeTm) { CT(blurWakeTm); blurWakeTm = 0; }
       if (splitDragActive) {
         splitDragActive = false;
         scheduleResizingEnd();
@@ -3743,9 +4019,10 @@
         return;
       }
       if (ev.key === '[' && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !isEditableTarget(ev.target) && !cl(ev.target, '[role="dialog"], .monaco-editor')) {
-        const html = de(), k = 'data-ag-cs-sidebar-collapsed';
+        const html = de();
         if (!html || cfg.sidebarRestyle === false) return;
-        ga(html, k) === '1' ? ra(html, k) : sa(html, k, '1');
+        const nextCollapsed = ga(html, SB_COLLAPSED_ATTR) !== '1';
+        runGuardedMut(() => syncSidebarCollapsedAttr(nextCollapsed));
       }
     } catch {}
   };
@@ -3833,7 +4110,7 @@
         }
       }
       const isTyping = type === 'input' || type === 'compositionupdate' || type === 'compositionend';
-      const immediate = type === 'focusin' || type === 'mouseup';
+      const immediate = type === 'mouseup';
       smoothCaretCtl.queue(isTyping, immediate, type === 'focusin', type === 'scroll');
       if (type === 'input' && cl(ev?.target, S_IB)) {
         try { msRig?.onUserType?.(typeof ev?.data === 'string' ? ev.data : ''); } catch {}
@@ -4101,7 +4378,14 @@
     streamChoreoCtl.clearTransientTimers?.();
     for (const s of [dirtyCollapsibleTargets, dirtyBgCmds, dirtyTurboRoots, trackedPopupEls]) s.clear();
     if (modelLockRetryTm) { CT(modelLockRetryTm); modelLockRetryTm = 0; }
+    if (blurWakeTm) { CT(blurWakeTm); blurWakeTm = 0; }
     clearWinBlur();
+    safe(() => {
+      cachedSidebarSplitEl = null;
+      const htmlEl = de();
+      if (htmlEl && ha(htmlEl, SB_COLLAPSED_ATTR)) ra(htmlEl, SB_COLLAPSED_ATTR);
+      qa(D, `[${SB_COLLAPSED_ATTR}]`).forEach((e) => ra(e, SB_COLLAPSED_ATTR));
+    });
     finishResizing(false);
     unmountCrab();
     if (crabRemoveAttrTimer) { CT(crabRemoveAttrTimer); crabRemoveAttrTimer = 0; }
@@ -4535,7 +4819,7 @@
       qa(D, '[data-ag-row-stagger]').forEach((e) => { ra(e, 'data-ag-row-stagger'); rp(e, '--ag-row-i'); });
       qa(D, '.agy-overlay,.agy-fastpick,[data-testid="context-menu-popup"],[data-testid="context-menu-submenu-popup"],[data-ag-cs-overview-shell]').forEach((e) => { rp(e, '--ag-origin-x'); rp(e, '--ag-origin-y'); });
       clearModelPosLock();
-      for (const s of 'placeholder|orch-active|model-overlay|model-pos|aux-dual|overview-shell|prism-mirror|prism-reflect|settings-dlg|settings-nav|nav-active|conv-seat|vp-wrap|home-sheet|row-running|row-unread|row-attn|menu-open|auto-unfolded|outer-open|caustic|fiber-camp|pane-camp|sonar|stage-glide|liftoff-bubble|thought-streaming|spark-streaming|prism-cv|code-folded|bg-cmd-wrap|input-layer|hdr-open|rich-pre|glide-item|crab-anchor|bleed'.split('|')) {
+      for (const s of 'placeholder|orch-active|model-overlay|model-pos|aux-dual|overview-shell|prism-mirror|prism-reflect|settings-dlg|settings-nav|nav-active|conv-seat|vp-wrap|home-sheet|row-running|row-unread|row-attn|menu-open|auto-unfolded|outer-open|caustic|fiber-camp|pane-camp|sonar|stage-glide|liftoff-bubble|thought-streaming|spark-streaming|prism-cv|code-folded|bg-cmd-wrap|input-layer|hdr-open|rich-pre|glide-item|crab-anchor|bleed|sidebar-collapsed'.split('|')) {
         const a = 'data-ag-cs-' + s;
         qa(D, `[${a}]`).forEach((e) => ra(e, a));
       }

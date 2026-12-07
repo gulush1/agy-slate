@@ -439,7 +439,7 @@
         const btn = sa(mk('button'), { role: 'menuitem', 'data-ctx-action': id, type: 'button' });
         const idx = items.length;
         btn.className = id === 'btw' ? 'ag-cs-ctx-item is-primary' : 'ag-cs-ctx-item';
-        const svg = sa(mkS('svg'), { width: '16', height: '16', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+        const svg = sa(mkS('svg'), { class: 'ag-cs-ctx-ico', width: '16', height: '16', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
         svg.appendChild(sa(mkS('path'), { d: ICONS[ii] }));
         btn.appendChild(svg);
         btn.appendChild(mk('span', p[li]));

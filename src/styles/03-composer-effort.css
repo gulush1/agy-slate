@@ -295,10 +295,6 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     &:hover {
       background-color: var(--ag-cs-hover-wash) !important;
     }
-
-    &:hover > :is(div, span) {
-      background-color: var(--foreground) !important;
-    }
   }
 
   & [data-testid="holiday-frost-overlay"] {
@@ -1084,7 +1080,7 @@ html[data-ag-cs-takeover-open="1"] .ag-cs-crab {
 }
 
 html[data-ag-cs-style] {
-  &[data-ag-cs-has-crab="1"] :is([data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]) {
+  & :is([data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]) {
     position: relative !important;
     z-index: 12 !important;
   }

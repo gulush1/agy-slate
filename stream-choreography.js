@@ -46,6 +46,7 @@
     cloneCachedSvgElement,
     buildBrandMarkSvg,
     notifyMascot,
+    onAsyncUnfold,
   }) => {
     let hydrateRaf = 0;
     let sparkQueue = [];
@@ -353,6 +354,41 @@
       for (const el of qsa(d, '[data-ag-cs-outer-open]')) ra(el, 'data-ag-cs-outer-open');
     };
 
+    const unfoldScopeOf = (cb) => {
+      const p = peOf(cb);
+      if (!p) return cb;
+      if (cb.nextElementSibling && clHas(cb.nextElementSibling, 'bleed-contain')) return p;
+      const gp = !clHas(p, 'relative') ? peOf(p) : null;
+      return gp && (clHas(gp, 'relative') || (p.nextElementSibling && clHas(p.nextElementSibling, 'bleed-contain'))) ? gp : p;
+    };
+
+    const tryClickUnfoldBtn = (cb, unfoldedNodes, seenScopes) => {
+      if (!cb || !isConn(cb) || clHas(cb, 'hidden') || ga(cb, 'aria-expanded') !== 'false' || typeof cb.click !== 'function') {
+        return false;
+      }
+      const now = Date.now();
+      const st = cb.__agWfSt || (cb.__agWfSt = { n: 0, t: 0 });
+      if (now - st.t > 2000) st.n = 0;
+      if (st.n >= 3) return false;
+      st.n += 1;
+      st.t = now;
+      if (typeof runGuardedMut === 'function') runGuardedMut(() => sa(cb, 'data-ag-cs-auto-unfolded', '1'));
+      else sa(cb, 'data-ag-cs-auto-unfolded', '1');
+      let ok = false;
+      try {
+        cb.click();
+        cb.blur?.();
+        ok = true;
+      } catch {}
+      if (!ok) return false;
+      const scope = unfoldScopeOf(cb);
+      if (scope && !seenScopes.has(scope)) {
+        seenScopes.add(scope);
+        unfoldedNodes.push(scope);
+      }
+      return true;
+    };
+
     const pumpUnfoldQueue = () => {
       unfoldRaf = 0;
       if (isDestroyed() || unfoldQueue.length === 0) {
@@ -360,18 +396,20 @@
         queuedSet = new WeakSet();
         return;
       }
-      let budget = 4;
+      let budget = 2;
+      const clickedParents = [];
+      const seenScopes = new Set();
       while (unfoldQueue.length > 0 && budget > 0) {
         const cb = unfoldQueue.pop();
         if (cb) queuedSet.delete(cb);
-        if (!cb || !isConn(cb)) continue;
-        if (ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden') && typeof cb.click === 'function') {
-          try {
-            cb.click();
-            cb.blur?.();
-          } catch {}
+        if (tryClickUnfoldBtn(cb, clickedParents, seenScopes)) {
           budget--;
         }
+      }
+      if (clickedParents.length > 0 && !isDestroyed() && typeof onAsyncUnfold === 'function') {
+        try {
+          onAsyncUnfold(clickedParents);
+        } catch {}
       }
       if (unfoldQueue.length > 0 && !isDestroyed()) {
         unfoldRaf = rAF(pumpUnfoldQueue);
@@ -388,41 +426,22 @@
       }
       if (exp === 'false') {
         if (queuedSet.has(btn)) return;
-        const now = Date.now();
-        const st = btn.__agWfSt || (btn.__agWfSt = { n: 0, t: 0 });
-        if (now - st.t > 2000) st.n = 0;
-        if (st.n >= 3) return;
-        st.n += 1;
-        st.t = now;
-        sa(btn, 'data-ag-cs-auto-unfolded', '1');
+        const st = btn.__agWfSt;
+        if (st && st.n >= 3 && Date.now() - st.t <= 2000) return;
         if (typeof btn.click === 'function') pendingClicks.push(btn);
       }
     };
 
     const flushPendingUnfoldClicks = (pendingClicks) => {
-      if (!pendingClicks.length) return false;
+      if (!pendingClicks.length) return null;
+      const syncCap = typeof requestAnimationFrame === 'function' ? 2 : pendingClicks.length;
       let clicked = 0;
-      if (pendingClicks.length <= 24 || typeof requestAnimationFrame !== 'function') {
-        for (let i = 0; i < pendingClicks.length; i++) {
-          const cb = pendingClicks[i];
-          if (isConn(cb) && ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden')) {
-            try {
-              cb.click();
-              cb.blur?.();
-              clicked++;
-            } catch {}
-          }
-        }
-        return clicked > 0;
-      }
-      for (let k = 0; k < 24 && pendingClicks.length > 0; k++) {
+      const unfoldedNodes = [];
+      const seenScopes = new Set();
+      while (clicked < syncCap && pendingClicks.length > 0) {
         const cb = pendingClicks.pop();
-        if (isConn(cb) && ga(cb, 'aria-expanded') === 'false' && !clHas(cb, 'hidden')) {
-          try {
-            cb.click();
-            cb.blur?.();
-            clicked++;
-          } catch {}
+        if (tryClickUnfoldBtn(cb, unfoldedNodes, seenScopes)) {
+          clicked++;
         }
       }
       for (let i = 0; i < pendingClicks.length; i++) {
@@ -433,16 +452,16 @@
         }
       }
       if (!unfoldRaf && unfoldQueue.length > 0) unfoldRaf = rAF(pumpUnfoldQueue);
-      return clicked > 0;
+      return unfoldedNodes.length > 0 ? unfoldedNodes : null;
     };
 
     const syncWorkedForAutoUnfold = (dirtyTargets = null) => {
       const d = docOf();
       if (isDestroyed()) {
         clearWorkedForAutoUnfoldAttrs();
-        return false;
+        return null;
       }
-      if (!d) return false;
+      if (!d) return null;
       const pendingClicks = [];
       if (dirtyTargets && dirtyTargets.size > 0) {
         const outers = new Set();

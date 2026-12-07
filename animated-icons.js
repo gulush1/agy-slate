@@ -288,28 +288,153 @@
     svg.__agSolarSkip = false;
     applyWhenReady(svg, sk, d);
   }
-  function scanRoot(root) {
+  const ANIM_MARK_ATTR = "data-ag-cs-anim";
+  const SB_ANIM_SEL = '[data-testid="status-loading-spinner"],[data-testid="status-unread-dot"]';
+  const ANIM_MARK_SEL = SB_ANIM_SEL + ',[data-testid="step-plan-item"]';
+  const ANIM_SKIP_CLOSEST = ".ces-ag-section,.ag-cs-model-glyph,#ag-prism-pulse-bar,[data-ag-owned],.ag-cs-dual-stage,#ag-prism-md-modal,#ag-prism-img-lightbox,.monaco-editor,.monaco-diff-editor,.ag-cs-inline-diff-box";
+  const SVG_SKIP_CLOSEST = ANIM_SKIP_CLOSEST + ',[data-testid="step-plan"],[data-testid="conversation-row-sidebar"]';
+  const LEAF_SKIP_TAGS = new Set(["P", "CODE", "PRE", "BR", "HR", "LI", "TR", "TD", "TH", "STRONG", "EM", "B", "I"]);
+  const trackedStepItems = new Set();
+  let stepStatusObs = null, observedStepItems = new WeakSet();
+  function stampAnimEl(el) {
+    if (el && el.getAttribute && el.getAttribute(ANIM_MARK_ATTR) !== "1") el.setAttribute(ANIM_MARK_ATTR, "1");
+  }
+  function isAnimHostTid(tid) {
+    return tid === "status-loading-spinner" || tid === "status-unread-dot";
+  }
+  function getStepItemFromShrink(el) {
+    if (!el || !el.classList || !el.classList.contains("shrink-0")) return null;
+    const p = el.parentElement;
+    return p && p.getAttribute && p.getAttribute("data-testid") === "step-plan-item" ? p : null;
+  }
+  function disconnectStepStatusObs() {
+    if (stepStatusObs) {
+      try { stepStatusObs.disconnect(); } catch {}
+    }
+    observedStepItems = new WeakSet();
+  }
+  function findStepShrinkChild(item) {
+    if (!item || !item.children) return null;
+    const kids = item.children;
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (ch && ch.classList && ch.classList.contains("shrink-0")) return ch;
+    }
+    return null;
+  }
+  function observeStepItem(item) {
+    if (typeof MutationObserver !== "function" || !item) return;
+    if (!stepStatusObs) {
+      stepStatusObs = new MutationObserver((muts) => {
+        for (let i = 0; i < muts.length; i++) {
+          const t = muts[i] && muts[i].target;
+          if (t && t.nodeType === 1) syncStepPlanItem(t);
+        }
+        pruneStepItems();
+      });
+    }
+    if (!observedStepItems.has(item)) {
+      observedStepItems.add(item);
+      stepStatusObs.observe(item, { attributes: true, attributeFilter: ["data-status"] });
+    }
+  }
+  function syncStepPlanItem(item) {
+    if (!item || !item.getAttribute || item.getAttribute("data-testid") !== "step-plan-item") return;
+    const shrink = findStepShrinkChild(item);
+    if (item.getAttribute("data-status") === "in_progress") {
+      stampAnimEl(shrink);
+    } else if (shrink && shrink.hasAttribute && shrink.hasAttribute(ANIM_MARK_ATTR)) {
+      shrink.removeAttribute(ANIM_MARK_ATTR);
+    }
+    if (item.isConnected !== false) {
+      trackedStepItems.add(item);
+      observeStepItem(item);
+    } else {
+      trackedStepItems.delete(item);
+    }
+  }
+  function pruneStepItems() {
+    if (!trackedStepItems.size) {
+      disconnectStepStatusObs();
+      return;
+    }
+    for (const item of trackedStepItems) {
+      if (!item || item.isConnected === false) {
+        const shrink = findStepShrinkChild(item);
+        try { if (shrink && shrink.hasAttribute && shrink.hasAttribute(ANIM_MARK_ATTR)) shrink.removeAttribute(ANIM_MARK_ATTR); } catch {}
+        trackedStepItems.delete(item);
+      }
+    }
+    if (!trackedStepItems.size) disconnectStepStatusObs();
+  }
+  function syncSbAnimMark(el) {
+    if (!el || el.nodeType !== 1 || !el.getAttribute) return;
+    if (isAnimHostTid(el.getAttribute("data-testid"))) {
+      stampAnimEl(el);
+      return;
+    }
+    if (el.childElementCount > 0 && el.querySelectorAll && !LEAF_SKIP_TAGS.has(el.tagName)) {
+      const list = el.querySelectorAll(SB_ANIM_SEL);
+      for (let i = 0; i < list.length; i++) stampAnimEl(list[i]);
+    }
+  }
+  function syncAnimMarks(root) {
+    if (!root) return;
+    if (root.nodeType === 1 && root.getAttribute) {
+      const tid = root.getAttribute("data-testid");
+      if (isAnimHostTid(tid)) {
+        stampAnimEl(root);
+      } else if (tid === "step-plan-item") {
+        syncStepPlanItem(root);
+      } else {
+        const p = getStepItemFromShrink(root);
+        if (p) syncStepPlanItem(p);
+      }
+    }
+    if (root.querySelectorAll && (root.nodeType === 9 || root.childElementCount === undefined || root.childElementCount > 0)) {
+      const list = root.querySelectorAll(ANIM_MARK_SEL);
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (!el || !el.getAttribute) continue;
+        if (el.getAttribute("data-testid") === "step-plan-item") syncStepPlanItem(el);
+        else stampAnimEl(el);
+      }
+    }
+  }
+  function scanSvgRoot(root) {
     if (!root || !root.querySelectorAll) return;
     if (root.tagName === "svg" || root.tagName === "SVG") { patchSvg(root); return; }
     if (root.getElementsByTagName && root.getElementsByTagName("svg").length === 0) return;
     const list = root.querySelectorAll("svg[viewBox=\"0 -960 960 960\"],svg.animate-spin,[data-testid=overview-panel-row-terminal] svg,[data-testid=sidebar-add-project-button] svg,[data-testid=toggle-maximize-pane] svg,[role=menuitem] svg");
     for (let i = 0; i < list.length; i++) patchSvg(list[i]);
   }
-  const LEAF_SKIP_TAGS = new Set(["P", "CODE", "PRE", "BR", "HR", "LI", "TR", "TD", "TH", "STRONG", "EM", "B", "I"]);
+  function scanRoot(root) {
+    if (!root || !root.querySelectorAll) return;
+    if (root.tagName === "svg" || root.tagName === "SVG") { patchSvg(root); return; }
+    syncAnimMarks(root);
+    scanSvgRoot(root);
+  }
   let obs = null, rafId = 0, pending = new Set(), cachedSbEl = null;
   function getSidebarEl() {
     if (cachedSbEl && cachedSbEl.isConnected) return cachedSbEl;
     cachedSbEl = typeof document !== "undefined" ? document.querySelector("[data-testid=\"conversation-list-sidebar\"]") : null;
     return cachedSbEl;
   }
-  function isFastSkippedEl(el, sbEl) {
+  function isOwnSkippedEl(el) {
     if (!el || el.nodeType !== 1) return true;
     const cl = el.classList;
     if (cl && (cl.contains("ag-cs-smooth-caret") || cl.contains("ag-v2-mascot-actor"))) return true;
-    if (el.getAttribute) {
-      if (el.getAttribute("data-ag-owned") === "1" || el.hasAttribute("data-ag-owned")) return true;
-      if (el.getAttribute("data-testid") === "conversation-row-sidebar") return true;
+    if (el.getAttribute && (el.getAttribute("data-ag-owned") === "1" || el.hasAttribute("data-ag-owned"))) return true;
+    for (let p = el.parentElement, d = 0; p && d < 6; p = p.parentElement, d++) {
+      const pcl = p.classList;
+      if (pcl && (pcl.contains("ag-cs-smooth-caret") || pcl.contains("ag-v2-mascot-actor"))) return true;
+      if (p.hasAttribute?.("data-ag-owned")) return true;
     }
+    return false;
+  }
+  function isSidebarSkippedEl(el, sbEl) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.getAttribute && el.getAttribute("data-testid") === "conversation-row-sidebar") return true;
     if (sbEl && sbEl !== el && sbEl.contains && sbEl.contains(el)) {
       let cur = el;
       while (cur && cur !== sbEl) {
@@ -321,12 +446,10 @@
         cur = cur.parentElement;
       }
     }
-    for (let p = el.parentElement, d = 0; p && d < 6; p = p.parentElement, d++) {
-      const pcl = p.classList;
-      if (pcl && (pcl.contains("ag-cs-smooth-caret") || pcl.contains("ag-v2-mascot-actor"))) return true;
-      if (p.hasAttribute?.("data-ag-owned")) return true;
-    }
     return false;
+  }
+  function isFastSkippedEl(el, sbEl) {
+    return isOwnSkippedEl(el) || isSidebarSkippedEl(el, sbEl);
   }
   function isLeafTextWithoutChildren(node) {
     const tag = node.tagName;
@@ -336,11 +459,12 @@
   function flush() {
     rafId = 0;
     pruneSpinHosts();
+    if (trackedStepItems.size) pruneStepItems();
     const items = Array.from(pending);
     pending.clear();
     for (let i = 0; i < items.length; i++) {
       const n = items[i];
-      if (n && n.isConnected) scanRoot(n);
+      if (n && n.isConnected) scanSvgRoot(n);
     }
   }
   function queue(node, sbEl = getSidebarEl()) {
@@ -348,7 +472,7 @@
     if (isLeafTextWithoutChildren(node)) return;
     if (isFastSkippedEl(node, sbEl)) return;
     if (node.tagName !== "svg" && node.tagName !== "SVG" && node.getElementsByTagName && node.getElementsByTagName("svg").length === 0) return;
-    if (node.closest && node.closest(".ces-ag-section,.ag-cs-model-glyph,#ag-prism-pulse-bar,[data-testid=step-plan],[data-testid=\"conversation-row-sidebar\"],[data-ag-owned],.ag-cs-dual-stage,#ag-prism-md-modal,#ag-prism-img-lightbox,.monaco-editor,.monaco-diff-editor,.ag-cs-inline-diff-box")) return;
+    if (node.closest && node.closest(SVG_SKIP_CLOSEST)) return;
     pending.add(node);
     if (!rafId && typeof requestAnimationFrame === "function") rafId = requestAnimationFrame(flush);
   }
@@ -362,13 +486,37 @@
         const m = muts[i];
         if (m.type === "childList") {
           if (spinHosts.size && m.removedNodes && m.removedNodes.length > 0) pruneSpinHosts();
+          if (trackedStepItems.size && m.removedNodes && m.removedNodes.length > 0) pruneStepItems();
           const added = m.addedNodes;
           if (!added || added.length === 0) continue;
           const mt = m.target;
-          if (mt && mt.nodeType === 1 && isFastSkippedEl(mt, sbEl)) continue;
+          if (mt && mt.nodeType === 1) {
+            if (isOwnSkippedEl(mt)) continue;
+            if (isSidebarSkippedEl(mt, sbEl)) {
+              for (let j = 0; j < added.length; j++) syncSbAnimMark(added[j]);
+              continue;
+            }
+          }
+          const mtStepItem = mt && mt.nodeType === 1 ? (mt.getAttribute?.("data-testid") === "step-plan-item" ? mt : getStepItemFromShrink(mt)) : null;
+          if (mtStepItem) syncStepPlanItem(mtStepItem);
+          const mtAnimSkip = Boolean(mt && mt.nodeType === 1 && mt.closest && mt.closest(ANIM_SKIP_CLOSEST));
           for (let j = 0; j < added.length; j++) {
             const n = added[j];
             if (!n || n.nodeType !== 1) continue;
+            if (isOwnSkippedEl(n)) continue;
+            if (isSidebarSkippedEl(n, sbEl)) {
+              syncSbAnimMark(n);
+              continue;
+            }
+            if (!mtAnimSkip) {
+              if (n.tagName === "svg" || n.tagName === "SVG") {
+                if (isAnimHostTid(n.getAttribute?.("data-testid"))) stampAnimEl(n);
+              } else if (n.childElementCount === 0) {
+                if (!LEAF_SKIP_TAGS.has(n.tagName)) syncAnimMarks(n);
+              } else if (n.tagName !== "PRE" && n.tagName !== "CODE" && !(n.matches ? n.matches(ANIM_SKIP_CLOSEST) : n.closest?.(ANIM_SKIP_CLOSEST))) {
+                syncAnimMarks(n);
+              }
+            }
             if (isLeafTextWithoutChildren(n)) continue;
             queue(n, sbEl);
           }
@@ -394,16 +542,27 @@
     if (obs) { try { obs.disconnect(); } catch {} obs = null; }
     if (spinClassObs) { try { spinClassObs.disconnect(); } catch {} spinClassObs = null; }
     observedSpinSvgs = new WeakSet();
+    if (stepStatusObs) { try { stepStatusObs.disconnect(); } catch {} stepStatusObs = null; }
+    observedStepItems = new WeakSet();
     if (rafId && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(rafId); rafId = 0; }
     pending.clear();
     waiters.clear();
     decodedSet.clear();
     for (const h of spinHosts) { try { h.removeAttribute("data-ag-spin-host"); } catch {} }
     spinHosts.clear();
+    for (const item of trackedStepItems) {
+      try {
+        const shrink = findStepShrinkChild(item);
+        if (shrink && shrink.hasAttribute && shrink.hasAttribute(ANIM_MARK_ATTR)) shrink.removeAttribute(ANIM_MARK_ATTR);
+      } catch {}
+    }
+    trackedStepItems.clear();
     cachedSbEl = null;
     if (typeof document !== "undefined" && document.querySelectorAll) {
       const staleHosts = document.querySelectorAll("[data-ag-spin-host]");
       for (let i = 0; i < staleHosts.length; i++) staleHosts[i].removeAttribute("data-ag-spin-host");
+      const staleAnim = document.querySelectorAll("[" + ANIM_MARK_ATTR + "]");
+      for (let i = 0; i < staleAnim.length; i++) staleAnim[i].removeAttribute(ANIM_MARK_ATTR);
       const list = document.querySelectorAll("svg.ag-solar-ic,svg[style*='--ag-si']");
       for (let i = 0; i < list.length; i++) {
         const el = list[i];

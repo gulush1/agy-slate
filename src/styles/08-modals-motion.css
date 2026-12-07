@@ -61,17 +61,15 @@
 }
 
 html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_) {
-  & [data-testid="status-loading-spinner"]::before,
-  & [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after,
+  & [data-ag-cs-anim="1"]::before,
+  & [data-ag-cs-anim="1"]::after,
   & [data-ag-cs-row-running="1"]::before,
   & [data-ag-cs-row-running="1"] .agy-row-status::after,
   & [data-ag-cs-row-running="1"],
   & [data-ag-spin-host="1"]::before,
   & .animate-spin,
   & .ag-ov-swm-spin,
-  & [data-testid="status-unread-dot"]::before,
   & :is(
-    [data-testid="status-loading-spinner"] [data-agent-state-dot]:first-child,
     [data-agent-state-dot],
     .shimmer-text-mask,
     .shimmer-text-track,
@@ -357,6 +355,8 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
       background: var(--ag-cs-hover-wash, rgba(255, 255, 255, .08)) !important;
       box-shadow: none !important;
       color: var(--foreground) !important;
+      --ag-ctx-ico-c: var(--foreground);
+      --ag-ctx-ico-o: .94;
     }
 
     &:focus,
@@ -374,11 +374,6 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
         box-shadow: none !important;
       }
     }
-
-    &:is(:hover, [data-active="1"]) svg {
-      color: var(--foreground) !important;
-      opacity: .94;
-    }
   }
 
   & svg {
@@ -387,8 +382,8 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
     flex: none;
     fill: currentColor;
     stroke: none;
-    color: color-mix(in srgb, var(--foreground) 78%, transparent);
-    opacity: .82;
+    color: var(--ag-ctx-ico-c, color-mix(in srgb, var(--foreground) 78%, transparent)) !important;
+    opacity: var(--ag-ctx-ico-o, .82);
     transition: color .08s ease, opacity .08s ease;
   }
 
@@ -443,7 +438,7 @@ html[data-ag-cs-style] .ag-cs-ctx-menu kbd {
   }
 }
 
-html[data-ag-cs-style]:is([data-ag-cs-motion="off"], [data-ag-cs-win-blur="1"]) :is(.ag-cs-ctx-menu, .ag-cs-ctx-toast, .ag-cs-ctx-menu :is(button, svg)) {
+html[data-ag-cs-style]:is([data-ag-cs-motion="off"], [data-ag-cs-win-blur="1"]) :is(.ag-cs-ctx-menu, .ag-cs-ctx-toast, .ag-cs-ctx-item, .ag-cs-ctx-ico) {
   animation: none !important;
   transition: none !important;
   backdrop-filter: none !important;
