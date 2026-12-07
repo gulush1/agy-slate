@@ -659,6 +659,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-ag-prism-hidden="1"],
+  & [data-testid="context-usage-indicator"],
   & .agy-home:not(#_) :is(#ag-prism-pulse-bar, [data-ag-prism-pulse-bar], [data-ag-prism-fallback="1"], #ag-pulse-status-bar, [data-ag-pulse-bar]) {
     display: none !important;
   }
