@@ -1329,6 +1329,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="step-plan"][data-ag-sp-running="1"] [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after {
+    contain: strict;
     will-change: transform;
     animation: ag-cs-orbit-spin .85s linear infinite !important;
   }

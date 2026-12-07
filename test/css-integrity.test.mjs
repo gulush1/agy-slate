@@ -234,6 +234,11 @@ test('style.css preserves key visual invariants and excludes removed regressions
     'Must not hide non-empty conversation-view pointer-events-none wrappers (hides 2.38 conversation-navigator rail)'
   );
   assert.equal(/:has\s*\(/i.test(diskCss), false, 'style.css must never contain :has() selectors');
+  assert.doesNotMatch(
+    diskCss,
+    /\[data-testid="tiling-splitter"\]\{[^}]*position\s*:\s*relative/i,
+    'tiling-splitter must preserve native position:absolute so multi-pane splitters do not stack offscreen'
+  );
 });
 
 function extractCssBlock(css, marker) {
@@ -383,8 +388,8 @@ test('bridge, omni-viewer, light-theme, token weight, and claude toggle regressi
   );
   const claudeSidebarGated = extractCssBlock(claudeSidebar, '&[data-ag-cs-sidebar="on"]');
   assert.ok(
-    claudeSidebar.includes('[data-testid="sidebar-split"] > div.flex') &&
-      !claudeSidebarGated.includes('[data-testid="sidebar-split"] > div.flex'),
+    claudeSidebar.includes('[data-testid="sidebar-split"] > div.flex {') &&
+      !claudeSidebarGated.includes('[data-testid="sidebar-split"] > div.flex {'),
     '05-sidebar-nav.css must keep #1F1F1F sidebar surface rule outside [data-ag-cs-sidebar="on"]'
   );
   assert.ok(claudeSidebarGated.includes('[data-testid="new-conversation-button"]'));

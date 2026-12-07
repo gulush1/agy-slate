@@ -629,7 +629,6 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="tiling-splitter"] {
-    position: relative !important;
     background-color: transparent !important;
     background-image: none !important;
     box-shadow: none !important;

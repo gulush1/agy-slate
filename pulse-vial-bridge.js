@@ -484,6 +484,7 @@
     let pendingPoll = null;
     let pollTimer = null;
     let compactResetTimer = null;
+    let interactSwitchTimer = 0;
     let curPollIntervalMs = 0;
 
     let ho = null;
@@ -576,6 +577,12 @@
       if (compactResetTimer !== null) {
         clearTimeout(compactResetTimer);
         compactResetTimer = null;
+      }
+    };
+    const cancelInteractSwitch = () => {
+      if (interactSwitchTimer) {
+        clearTimeout(interactSwitchTimer);
+        interactSwitchTimer = 0;
       }
     };
 
@@ -949,6 +956,7 @@
     };
 
     const detachHost = () => {
+      cancelInteractSwitch();
       stopCompactReset();
       ob?.disconnect();
       textObs?.disconnect();
@@ -1220,6 +1228,7 @@
     const setActiveHost = (t) => {
       const h = !destroyed && resolveTargetHost(t);
       if (!h) return ho || null;
+      cancelInteractSwitch();
       pf = h;
       if (h !== ho) {
         attachHost(h);
@@ -1243,9 +1252,20 @@
       const h = !isInactive() && resolveTargetHost(t);
       if (h && h !== ho) {
         pf = h;
-        if (!op() || h === t || h.contains?.(t)) {
+        const directHit = h === t || Boolean(h.contains?.(t));
+        if (directHit) {
+          cancelInteractSwitch();
           attachHost(h);
           sync();
+        } else if (!op()) {
+          cancelInteractSwitch();
+          interactSwitchTimer = setTimeout(() => {
+            interactSwitchTimer = 0;
+            if (isInactive() || pf !== h || h === ho || op() || !isOkHost(h)) return;
+            attachHost(h);
+            sync({ passive: true });
+          }, 0);
+          interactSwitchTimer?.unref?.();
         }
       }
     };
@@ -1319,6 +1339,7 @@
       if (destroyed) return;
       destroyed = true;
       stopPoll();
+      cancelInteractSwitch();
       runCleanups(globalCleanups);
       safe(() => {
         if (W[EXT_BRIDGE_KEY] === extBridgeHandler) {

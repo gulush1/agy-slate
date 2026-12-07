@@ -1670,6 +1670,7 @@
 
     function syncOverviewChatCenter() {
       if (isDead() || !doc?.querySelectorAll) return;
+      if (!qs(doc, '[data-testid="overview-panel-host-gutter"]') && !qs(doc, '[data-ag-ov-pad]')) return;
       const hosts = qa(doc, '[data-testid="overview-panel-host"]');
       if (!hosts.length) return;
       const plans = [];
@@ -2388,6 +2389,33 @@
       refreshOverviewNativeData(false);
     }
 
+    const pendingSpChipClicks = [];
+    let spChipClickTimer = 0;
+
+    function pumpSpChipClicks() {
+      if (spChipClickTimer) {
+        clearTimeout(spChipClickTimer);
+        spChipClickTimer = 0;
+      }
+      if (isDead()) {
+        pendingSpChipClicks.length = 0;
+        return;
+      }
+      while (pendingSpChipClicks.length) {
+        const ch = pendingSpChipClicks.shift();
+        if (!ch || ch.isConnected === false || ga(ch, 'aria-expanded') !== 'false') continue;
+        try {
+          if (ch.dataset) ch.dataset.agSpAutoExp = String(Date.now());
+          ch.click?.();
+        } catch {}
+        break;
+      }
+      if (pendingSpChipClicks.length && !isDead()) {
+        spChipClickTimer = setTimeout(pumpSpChipClicks, 0);
+        spChipClickTimer?.unref?.();
+      }
+    }
+
     function syncSubagentRunningAmbient(syncLayout = true) {
       if (isDead() || !doc?.querySelectorAll) return;
       if (syncLayout) syncOverviewChatCenter();
@@ -2398,12 +2426,56 @@
       if (collapsedChips.length) {
         const nowTs = Date.now();
         for (const ch of collapsedChips) {
+          if (!ch || ch.isConnected === false) continue;
           const prevTs = Number(ch.dataset?.agSpAutoExp || 0);
           if (nowTs - prevTs < 1500) continue;
-          try {
-            if (ch.dataset) ch.dataset.agSpAutoExp = String(nowTs);
-            ch.click();
-          } catch {}
+          if (!pendingSpChipClicks.includes(ch)) pendingSpChipClicks.push(ch);
+        }
+        if (!spChipClickTimer && pendingSpChipClicks.length) {
+          spChipClickTimer = setTimeout(pumpSpChipClicks, 0);
+          spChipClickTimer?.unref?.();
+        }
+      }
+      const spPlans = [];
+      if (sps.length) {
+        const lastSpByCv = new Map();
+        const spEntries = [];
+        for (let spi = 0; spi < sps.length; spi++) {
+          const sp = sps[spi];
+          const spCv = cl(sp, S_CV);
+          lastSpByCv.set(spCv || doc, sp);
+          spEntries.push({ sp, spCv });
+        }
+        const vh = win?.innerHeight || 1080;
+        let docLiveCached;
+        for (let spi = 0; spi < spEntries.length; spi++) {
+          const { sp, spCv } = spEntries[spi];
+          let spRunning = false;
+          if (qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"]')) {
+            const hasDirectSpinner = Boolean(
+              qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]') ||
+                qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-task-running"]') ||
+                qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] svg.animate-spin')
+            );
+            let eligible = hasDirectSpinner;
+            if (!eligible && lastSpByCv.get(spCv || doc) === sp) {
+              if (docLiveCached === undefined) {
+                docLiveCached = Boolean(
+                  qs(doc, '[data-testid="conversation-row-sidebar"][data-selected="true"][data-ag-cs-row-running="1"]') ||
+                    qs(doc, '.ag-ov-swm-pill[data-live="1"], .ag-ov-swm-spin')
+                );
+              }
+              eligible = Boolean(
+                qs(spCv || doc, '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="agent-loading"], .animate-shimmer-text') ||
+                  docLiveCached
+              );
+            }
+            if (eligible) {
+              const r = sp.getBoundingClientRect?.();
+              spRunning = !(r && (r.width <= 0 || r.height <= 0 || r.bottom < -160 || r.top > vh + 160));
+            }
+          }
+          spPlans.push({ sp, spRunning });
         }
       }
       const ovPanels = qa(doc, '[data-testid="overview-panel"]');
@@ -2418,21 +2490,8 @@
           if (qs(r, SP)) setA(r, 'data-ag-sub-running', '1');
           else if (ha(r, 'data-ag-sub-running')) ra(r, 'data-ag-sub-running');
         }
-        for (let spi = 0; spi < sps.length; spi++) {
-          const sp = sps[spi];
-          const hasInProg = Boolean(qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"]'));
-          const spCv = cl(sp, S_CV);
-          const spRunning =
-            hasInProg &&
-            Boolean(
-              qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]') ||
-                qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-task-running"]') ||
-                qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] svg.animate-spin') ||
-                (spi === sps.length - 1 &&
-                  (qs(spCv || doc, '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="agent-loading"], .shimmer-text-mask') ||
-                    qs(doc, '[data-testid="conversation-row-sidebar"][data-selected="true"][data-ag-cs-row-running="1"]') ||
-                    qs(doc, '.ag-ov-swm-pill[data-live="1"], .ag-ov-swm-spin')))
-            );
+        for (let spi = 0; spi < spPlans.length; spi++) {
+          const { sp, spRunning } = spPlans[spi];
           if (spRunning) setA(sp, 'data-ag-sp-running', '1');
           else if (ha(sp, 'data-ag-sp-running')) ra(sp, 'data-ag-sp-running');
         }
@@ -2863,6 +2922,11 @@
         clearTimeout(subagentChatTrailingTimer);
         subagentChatTrailingTimer = 0;
       }
+      if (spChipClickTimer) {
+        clearTimeout(spChipClickTimer);
+        spChipClickTimer = 0;
+      }
+      pendingSpChipClicks.length = 0;
       cancelFoldRaf();
       cancelHideOutlineTimer();
       cancelScrollGlide();

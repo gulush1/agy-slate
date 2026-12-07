@@ -671,6 +671,7 @@ html[data-ag-cs-style] {
         & .agy-row-status::after {
           content: "" !important;
           display: block !important;
+          contain: strict;
           box-sizing: border-box !important;
           width: 12px !important;
           height: 12px !important;
@@ -781,14 +782,12 @@ html[data-ag-cs-style] {
     }
   }
 
-  &[data-ag-cs-sidebar="on"] [data-testid="sidebar-split"][data-ag-cs-sidebar-collapsed="1"] {
-    & > div.flex {
-      width: 52px !important;
-      min-width: 52px !important;
-      max-width: 52px !important;
-      flex: 0 0 52px !important;
-      overflow-x: hidden !important;
-    }
+  &[data-ag-cs-sidebar="on"] [data-testid="sidebar-split"] > div.flex[data-ag-cs-sidebar-collapsed="1"] {
+    width: 52px !important;
+    min-width: 52px !important;
+    max-width: 52px !important;
+    flex: 0 0 52px !important;
+    overflow-x: hidden !important;
 
     & :is([data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="sidebar-navigation-items"] :is(button, a, .ag-cs-sb-more-btn)) {
       display: flex !important;
@@ -990,7 +989,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       }
     }
 
-    & [data-testid="sidebar-split"]:not([data-ag-cs-sidebar-collapsed="1"]) :is([data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="plugins-button"], [data-testid="settings-button"], [data-testid="sidebar-navigation-items"] > button, [data-testid="sidebar-navigation-items"] > a, [data-testid="sidebar-navigation-items"] > div > :is(a, button), .ag-cs-sb-more-btn) {
+    & [data-testid="sidebar-split"] > div.flex:not([data-ag-cs-sidebar-collapsed="1"]) :is([data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="plugins-button"], [data-testid="settings-button"], [data-testid="sidebar-navigation-items"] > button, [data-testid="sidebar-navigation-items"] > a, [data-testid="sidebar-navigation-items"] > div > :is(a, button), .ag-cs-sb-more-btn) {
       height: 32px !important;
       min-height: 32px !important;
       padding: 0 10px !important;
@@ -1177,7 +1176,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       border-top: 1px solid rgba(255, 255, 255, .08) !important;
     }
 
-    & [data-testid="sidebar-split"]:not([data-ag-cs-sidebar-collapsed="1"]) [data-testid="settings-button"] {
+    & [data-testid="sidebar-split"] > div.flex:not([data-ag-cs-sidebar-collapsed="1"]) [data-testid="settings-button"] {
       height: 34px !important;
       min-height: 34px !important;
       color: rgba(255, 255, 255, .84) !important;

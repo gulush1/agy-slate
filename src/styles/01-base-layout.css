@@ -60,6 +60,11 @@ html[data-ag-cs-style] {
     opacity: .82;
   }
 
+  & :is([data-testid="pointer-drag-shield"], [data-testid="sash-drag-shield"]) {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+
   & :is(
     pre,
     aside,
