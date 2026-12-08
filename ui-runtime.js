@@ -4581,7 +4581,6 @@
   const STEPPED_ANIM_PACER = {
     'ag-cs-row-text-shimmer': { duration: 1500, easing: 'steps(45)', syncPhase: true },
     'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true },
-    'ag-cs-shimmer-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
     'ag-cs-caret-blink': { easing: 'steps(2)', syncPhase: false },
     'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true },
   };

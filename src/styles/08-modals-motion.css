@@ -60,17 +60,6 @@
   }
 }
 
-@keyframes ag-cs-shimmer-pulse {
-  0%,
-  100% {
-    opacity: .45;
-  }
-
-  50% {
-    opacity: 1;
-  }
-}
-
 @keyframes ag-cs-row-text-shimmer {
   0% {
     transform: translate3d(-66.6667%, 0, 0);
@@ -82,7 +71,8 @@
 }
 
 html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_) {
-  & [data-ag-cs-row-running="1"] {
+  & [data-ag-cs-row-running="1"],
+  & .animate-shimmer-text {
     --ag-row-shimmer-play: paused;
   }
 
@@ -137,8 +127,35 @@ html[data-ag-cs-style] {
   }
 
   & .animate-shimmer-text {
-    animation: ag-cs-shimmer-pulse 1.5s ease-in-out infinite !important;
-    will-change: opacity;
+    position: relative !important;
+    overflow: hidden !important;
+    animation: none !important;
+    will-change: auto !important;
+    color: var(--foreground) !important;
+
+    &::before {
+      content: "" !important;
+      display: block !important;
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 300%;
+      z-index: 1;
+      pointer-events: none;
+      contain: strict;
+      background-color: transparent;
+      background-image: linear-gradient(
+        100deg,
+        color-mix(in srgb, var(--background) 56%, transparent) 35%,
+        transparent 43%,
+        transparent 57%,
+        color-mix(in srgb, var(--background) 56%, transparent) 65%
+      );
+      will-change: transform;
+      animation: ag-cs-row-text-shimmer 1.5s linear infinite !important;
+      animation-play-state: var(--ag-row-shimmer-play, running) !important;
+    }
   }
 
   & .animate-shimmer-text > .shimmer-text-mask,
@@ -165,9 +182,11 @@ html[data-ag-cs-style] {
       animation: none !important;
       opacity: 1 !important;
       will-change: auto !important;
+      color: var(--muted-foreground) !important;
     }
 
-    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before {
+    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before,
+    &:not(#_) .animate-shimmer-text::before {
       content: none !important;
       display: none !important;
       animation: none !important;
@@ -210,11 +229,16 @@ html[data-ag-cs-style] {
       filter: none !important;
     }
 
-    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before {
+    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before,
+    &:not(#_) .animate-shimmer-text::before {
       content: none !important;
       display: none !important;
       animation: none !important;
       will-change: auto !important;
+    }
+
+    & .animate-shimmer-text {
+      color: var(--muted-foreground) !important;
     }
 
     & :is([role="menuitem"], [role="option"], .agy-overlay-item, .surface-composer-card, .ag-cs-model-glyph, [data-testid^="overview-panel-row-"]) {
@@ -523,11 +547,16 @@ html[data-ag-cs-style]:is([data-ag-cs-motion="off"], [data-ag-cs-win-blur="1"]) 
     animation: none !important;
   }
 
-  html[data-ag-cs-style]:not(#_) [data-ag-cs-row-running="1"] > div.grow::before {
+  html[data-ag-cs-style]:not(#_) [data-ag-cs-row-running="1"] > div.grow::before,
+  html[data-ag-cs-style]:not(#_) .animate-shimmer-text::before {
     content: none !important;
     display: none !important;
     animation: none !important;
     will-change: auto !important;
+  }
+
+  html[data-ag-cs-style]:not(#_) .animate-shimmer-text {
+    color: var(--muted-foreground) !important;
   }
 
   .ag-cs-ctx-menu,
