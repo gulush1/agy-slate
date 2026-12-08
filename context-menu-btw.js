@@ -7,6 +7,7 @@
   const NS = 'http://www.w3.org/2000/svg';
   const NO_TR_S = 'translate=no,data-no-translate=true,data-ag-localization-skip=true,data-agy-no-translate=true,data-antigravity-zh-skip=1';
   const CMDS = new Set(['/compact', '/learn', '/grill-me', '/plan']);
+  const AUTO_SUBMIT_CMDS = new Set(['/compact', '/learn']);
   const CONV = '[data-testid="conversation-view"]';
   const BOX = '[data-testid="agent-input-box"]';
   const CE = '[contenteditable="true"]';
@@ -17,7 +18,7 @@
   const EDIT = BOX + ',' + CE + ',input,textarea,select,[role="textbox"],.monaco-editor,.cm-editor';
   const EXCL = EDIT + ',a[href],button,[role="button"],aside,[data-testid="conversation-row-sidebar"],[data-testid="diff-line-count"],[data-ag-diff-chip="1"],' + SIDE + ',[role="dialog"],[role="menu"],.ag-cs-ctx-menu,.ag-cs-diff-ctx-menu,.ag-omni-menu,#ag-prism-settings-sec,#ag-cs-settings-sec,.ces-set,.agy-overlay,img,video,audio,canvas,iframe,.agy-selection-pill,pre,code,.monaco-tokenized-source';
   const SLASH = '[id^="typeahead-item-"][role="option"],[role="listbox"] [role="option"],[data-testid="slash-command-menu"] [role="option"]';
-  const SEND = '[data-testid="input-send-button"],[data-testid="send-button"],' + BOX + ' button[type="submit"]';
+  const SEND = 'button.agy-send-button,[data-testid="input-send-button"],[data-testid="send-button"],' + BOX + ' button[type="submit"]';
 
   // [copy, btw, plan, compact, learn, grill-me] (24x24 solid Solar-style monochrome icons)
   const ICONS = [
@@ -91,6 +92,7 @@
     let toastEl = null;
     let toastTid = null;
     let curSel = '';
+    let curConv = null;
     let items = [];
     let activeIdx = -1;
     let lastPos = null;
@@ -172,8 +174,10 @@
 
     const edTxt = (ed) => String(isFld(ed) ? (ed.value ?? '') : (ed.textContent ?? '')).replace(/\u200B/g, '').trim();
 
-    const findEmptyComposer = (ex) => {
+    const findEmptyComposer = (ex, originConv = null) => {
+      const scoped = originConv && originConv.isConnected !== false ? qs(BOX + ' ' + CE + ',' + BOX + ' textarea', originConv) : null;
       const ed = [
+        scoped,
         qs(BOX + ' ' + CE + ',' + BOX + ' textarea'),
         qs(CE, doc?.getElementById?.('antigravity.agentSidePanelInputBox')),
         safe(() => qs('#antigravity\\.agentSidePanelInputBox ' + CE)),
@@ -257,7 +261,7 @@
       return fail('no-btw-button', { mode: 'no-btw' });
     };
 
-    const triggerSlashCommand = async (cmd, selectedText = '') => {
+    const triggerSlashCommand = async (cmd, selectedText = '', originConv = null) => {
       if (destroyed) return fail('destroyed');
       const raw = String(cmd || '').trim().toLowerCase();
       const norm = raw.startsWith('/') ? raw : '/' + raw;
@@ -267,7 +271,7 @@
       if (slashBusy) return fail('busy', cx);
       slashBusy = true;
       try {
-        const { ed, err } = findEmptyComposer(cx);
+        const { ed, err } = findEmptyComposer(cx, originConv);
         if (err) return err;
         const startCid = getCascadeId();
         const guard = () => (destroyed ? fail('destroyed', cx) : ed.isConnected === false || (startCid && getCascadeId() !== startCid) ? fail('session-changed', cx) : null);
@@ -318,16 +322,40 @@
         if (ab) return ab;
 
         let submitMethod = 'prefill-only';
-        if (norm === '/compact') {
-          let sendBtn = null;
-          for (const sc of [ed.closest?.(BOX), doc]) {
-            for (const b of qa(SEND, sc)) {
-              if (!inSide(b) && !b.disabled && b.getAttribute?.('aria-disabled') !== 'true' && !b.hasAttribute?.('disabled')) { sendBtn = b; break; }
+        if (AUTO_SUBMIT_CMDS.has(norm)) {
+          const boxScope = ed.closest?.(BOX) || null;
+          const scopes = boxScope ? [boxScope] : [doc];
+          const findReadySend = () => {
+            for (const sc of scopes) {
+              for (const b of qa(SEND, sc)) {
+                if (!inSide(b) && !b.disabled && b.getAttribute?.('aria-disabled') !== 'true' && !b.hasAttribute?.('disabled')) return b;
+              }
             }
-            if (sendBtn) break;
+            return null;
+          };
+          const hasEdContent = () => Boolean(edTxt(ed) || qs('[data-lexical-decorator]', ed));
+          let sendBtn = findReadySend();
+          for (let s = 0; s < 10 && !sendBtn; s++) {
+            if (pickedFromMenu && !hasEdContent()) {
+              submitMethod = 'menu-executed';
+              break;
+            }
+            await waitStep();
+            const ab2 = guard();
+            if (ab2) return ab2;
+            sendBtn = findReadySend();
           }
-          if (sendBtn?.click) { safe(() => sendBtn.click()); submitMethod = 'click-send-button'; }
-          else { fireEvt(ed, 'KeyboardEvent', 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }); submitMethod = 'enter-key'; }
+          if (submitMethod !== 'menu-executed') {
+            if (sendBtn?.click) {
+              safe(() => sendBtn.click());
+              submitMethod = 'click-send-button';
+            } else if (hasEdContent()) {
+              fireEvt(ed, 'KeyboardEvent', 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true });
+              submitMethod = 'enter-key';
+            } else {
+              submitMethod = 'menu-executed';
+            }
+          }
         }
         return { ok: true, command: norm, pickedFromMenu, hasQuote: !!quote, submitMethod };
       } finally {
@@ -361,8 +389,9 @@
 
     const runAction = (id) => {
       const sel = curSel;
+      const originConv = curConv;
       close();
-      const r = safe(() => (id === 'copy' ? copySelection(sel) : id === 'btw' ? triggerBtw(sel) : triggerSlashCommand('/' + id, id === 'compact' ? '' : sel)));
+      const r = safe(() => (id === 'copy' ? copySelection(sel) : id === 'btw' ? triggerBtw(sel) : triggerSlashCommand('/' + id, id === 'compact' ? '' : sel, originConv)));
       if (typeof r?.catch === 'function') r.catch(() => {});
       return r;
     };
@@ -400,6 +429,7 @@
       items = [];
       activeIdx = -1;
       curSel = '';
+      curConv = null;
       lastPos = null;
       rawPos = null;
     };
@@ -415,6 +445,7 @@
       const hasSel = !!sel;
       const p = P();
       curSel = sel;
+      curConv = opts.originConv || null;
       rawPos = [x, y];
       const mk = (t, txt) => { const n = doc.createElement(t); if (txt != null) n.textContent = txt; return n; };
       const mkS = (t) => (doc.createElementNS ? doc.createElementNS(NS, t) : doc.createElement(t));
@@ -478,7 +509,7 @@
           if (!selTxt) return;
         }
         stop(ev);
-        openAt(ev.clientX, ev.clientY);
+        openAt(ev.clientX, ev.clientY, { originConv: el.closest?.(CONV) || null });
       } catch {}
     };
     const onOutside = (ev) => { safe(() => { const t = ev?.target; if (menuEl && !(t && (menuEl.contains?.(t) || toEl(t)?.closest?.('.ag-cs-ctx-menu') === menuEl))) close(); }); };

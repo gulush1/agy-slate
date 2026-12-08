@@ -438,3 +438,93 @@ test('usage-core.js, pulse-vial-bridge.js, context-menu-btw.js, stream-choreogra
   assert.equal(typeof glyphCtl.syncModelGlyphOnButton, 'function');
   assert.doesNotThrow(() => glyphCtl.teardownCrystalMount());
 });
+
+test('context-menu-btw.js auto-submits /compact and /learn via delayed send button and respects split-pane origin', async () => {
+  const makePane = (id) => {
+    let sendMounted = false;
+    let clicks = 0;
+    const sendBtn = {
+      tagName: 'BUTTON',
+      disabled: false,
+      getAttribute: (k) => (k === 'data-testid' ? 'send-button' : null),
+      hasAttribute: () => false,
+      closest: () => null,
+      click: () => { clicks += 1; },
+    };
+    const ed = {
+      tagName: 'DIV',
+      textContent: '',
+      isConnected: true,
+      focus: () => {},
+      dispatchEvent: () => true,
+      getAttribute: () => null,
+      querySelector: () => null,
+      closest: (sel) => (sel.includes('agent-input-box') ? box : null),
+    };
+    const box = {
+      id,
+      isConnected: true,
+      querySelector: (sel) => (sel.includes('contenteditable') ? ed : null),
+      querySelectorAll: (sel) => (sendMounted && sel.includes('agy-send-button') ? [sendBtn] : []),
+    };
+    const conv = {
+      isConnected: true,
+      querySelector: (sel) => (sel.includes('contenteditable') ? ed : null),
+    };
+    return { conv, box, ed, mountSend: () => { sendMounted = true; }, reset: () => { ed.textContent = ''; sendMounted = false; clicks = 0; }, getClicks: () => clicks };
+  };
+
+  const p1 = makePane('pane1');
+  const p2 = makePane('pane2');
+  const docMock = {
+    documentElement: { lang: 'en', getAttribute: () => 'en' },
+    body: { appendChild: () => {} },
+    querySelector: (sel) => (sel.includes('contenteditable') ? p1.ed : null),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const winMock = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+    getSelection: () => ({ isCollapsed: true, toString: () => '' }),
+    setTimeout,
+    clearTimeout,
+  };
+  const ctrl = contextMenuBtw.createContextMenuController({
+    doc: docMock,
+    win: winMock,
+    enabled: true,
+    lang: 'en',
+    stepDelayMs: 5,
+  });
+  try {
+    setTimeout(() => p2.mountSend(), 18);
+    const rLearn = await ctrl.triggerSlashCommand('/learn', '', p2.conv);
+    assert.equal(rLearn.ok, true);
+    assert.equal(rLearn.submitMethod, 'click-send-button');
+    assert.equal(p2.getClicks(), 1);
+    assert.equal(p1.getClicks(), 0);
+    assert.equal(p2.ed.textContent, '/learn');
+
+    p2.reset();
+    setTimeout(() => p2.mountSend(), 18);
+    const rCompact = await ctrl.triggerSlashCommand('/compact', '', p2.conv);
+    assert.equal(rCompact.ok, true);
+    assert.equal(rCompact.submitMethod, 'click-send-button');
+    assert.equal(p2.getClicks(), 1);
+    assert.equal(p2.ed.textContent, '/compact');
+
+    p2.reset();
+    p2.mountSend();
+    const rGrill = await ctrl.triggerSlashCommand('/grill-me', '', p2.conv);
+    assert.equal(rGrill.ok, true);
+    assert.equal(rGrill.submitMethod, 'prefill-only');
+    assert.equal(p2.getClicks(), 0);
+  } finally {
+    ctrl.destroy();
+  }
+});
