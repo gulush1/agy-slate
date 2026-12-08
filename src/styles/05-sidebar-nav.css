@@ -535,6 +535,7 @@ html[data-ag-cs-style] {
           right: 0;
           bottom: 0;
           width: 34px;
+          z-index: 2;
           background: linear-gradient(90deg, transparent, var(--ag-row-fade-bg, var(--ag-row-solid)) var(--ag-row-fade-stop, 82%));
           pointer-events: none;
         }
@@ -674,25 +675,37 @@ html[data-ag-cs-style] {
           animation: none !important;
         }
 
+        & > div.grow {
+          overflow: hidden !important;
+
+          &::before {
+            content: "" !important;
+            display: block !important;
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            width: 300%;
+            z-index: 1;
+            pointer-events: none;
+            contain: strict;
+            background-color: transparent;
+            background-image: linear-gradient(
+              100deg,
+              color-mix(in srgb, var(--ag-row-fade-bg, var(--ag-row-solid)) 58%, transparent) 35%,
+              transparent 42%,
+              transparent 58%,
+              color-mix(in srgb, var(--ag-row-fade-bg, var(--ag-row-solid)) 58%, transparent) 65%
+            );
+            will-change: transform;
+            animation: ag-cs-row-text-shimmer 1.5s linear infinite !important;
+            animation-play-state: var(--ag-row-shimmer-play, running) !important;
+          }
+        }
+
         & .truncate,
         & span.truncate {
-          background-color: transparent !important;
-          background-image: linear-gradient(
-            100deg,
-            color-mix(in srgb, var(--foreground) 42%, transparent) 35%,
-            var(--foreground) 42%,
-            var(--foreground) 58%,
-            color-mix(in srgb, var(--foreground) 42%, transparent) 65%
-          ) !important;
-          background-size: 300% 100% !important;
-          background-repeat: no-repeat !important;
-          background-position: 100% 0;
-          -webkit-background-clip: text !important;
-          background-clip: text !important;
-          -webkit-text-fill-color: transparent !important;
-          color: transparent !important;
-          animation: ag-cs-row-text-shimmer 1.5s linear infinite !important;
-          animation-play-state: var(--ag-row-shimmer-play, running) !important;
+          color: var(--foreground) !important;
         }
       }
     }
@@ -1057,25 +1070,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       }
 
       &[data-ag-cs-row-running="1"] {
-        color: rgba(255, 255, 255, .96) !important;
-
-        & .truncate,
-        & span.truncate {
-          background-color: transparent !important;
-          background-image: linear-gradient(
-            100deg,
-            rgba(255, 255, 255, .42) 35%,
-            #ffffff 42%,
-            #ffffff 58%,
-            rgba(255, 255, 255, .42) 65%
-          ) !important;
-          background-size: 300% 100% !important;
-          background-repeat: no-repeat !important;
-          -webkit-background-clip: text !important;
-          background-clip: text !important;
-          -webkit-text-fill-color: transparent !important;
-          color: transparent !important;
-        }
+        color: #ffffff !important;
       }
 
       & > div.grow::after {

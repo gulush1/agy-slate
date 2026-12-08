@@ -52,7 +52,7 @@
     let sparkQueue = [];
     let unfoldQueue = [];
     let queuedSet = new WeakSet();
-    let unfoldRaf = 0;
+    let unfoldTimer = 0;
     let convEntryTimer = 0;
     let convEntryRaf = 0;
     let convEntrySeq = 0;
@@ -141,8 +141,10 @@
       }
       cAF(hydrateRaf);
       hydrateRaf = 0;
-      cAF(unfoldRaf);
-      unfoldRaf = 0;
+      if (unfoldTimer) {
+        CT(unfoldTimer);
+        unfoldTimer = 0;
+      }
       sparkQueue = [];
       unfoldQueue = [];
       queuedSet = new WeakSet();
@@ -390,13 +392,13 @@
     };
 
     const pumpUnfoldQueue = () => {
-      unfoldRaf = 0;
+      unfoldTimer = 0;
       if (isDestroyed() || unfoldQueue.length === 0) {
         unfoldQueue = [];
         queuedSet = new WeakSet();
         return;
       }
-      let budget = 2;
+      let budget = 1;
       const clickedParents = [];
       const seenScopes = new Set();
       while (unfoldQueue.length > 0 && budget > 0) {
@@ -412,7 +414,7 @@
         } catch {}
       }
       if (unfoldQueue.length > 0 && !isDestroyed()) {
-        unfoldRaf = rAF(pumpUnfoldQueue);
+        unfoldTimer = ST(pumpUnfoldQueue, 0);
       }
     };
 
@@ -434,7 +436,7 @@
 
     const flushPendingUnfoldClicks = (pendingClicks) => {
       if (!pendingClicks.length) return null;
-      const syncCap = typeof requestAnimationFrame === 'function' ? 2 : pendingClicks.length;
+      const syncCap = typeof requestAnimationFrame === 'function' ? 0 : pendingClicks.length;
       let clicked = 0;
       const unfoldedNodes = [];
       const seenScopes = new Set();
@@ -451,7 +453,7 @@
           unfoldQueue.push(b);
         }
       }
-      if (!unfoldRaf && unfoldQueue.length > 0) unfoldRaf = rAF(pumpUnfoldQueue);
+      if (!unfoldTimer && unfoldQueue.length > 0) unfoldTimer = ST(pumpUnfoldQueue, 0);
       return unfoldedNodes.length > 0 ? unfoldedNodes : null;
     };
 
