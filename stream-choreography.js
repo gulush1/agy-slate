@@ -53,6 +53,7 @@
     let unfoldQueue = [];
     let queuedSet = new WeakSet();
     let unfoldTimer = 0;
+    let unfoldNextRaf = 0;
     let convEntryTimer = 0;
     let convEntryRaf = 0;
     let convEntrySeq = 0;
@@ -144,6 +145,10 @@
       if (unfoldTimer) {
         CT(unfoldTimer);
         unfoldTimer = 0;
+      }
+      if (unfoldNextRaf) {
+        cAF(unfoldNextRaf);
+        unfoldNextRaf = 0;
       }
       sparkQueue = [];
       unfoldQueue = [];
@@ -414,7 +419,16 @@
         } catch {}
       }
       if (unfoldQueue.length > 0 && !isDestroyed()) {
-        unfoldTimer = ST(pumpUnfoldQueue, 0);
+        if (typeof requestAnimationFrame === 'function') {
+          unfoldNextRaf = rAF(() => {
+            unfoldNextRaf = 0;
+            if (!isDestroyed() && unfoldQueue.length > 0 && !unfoldTimer) {
+              unfoldTimer = ST(pumpUnfoldQueue, 0);
+            }
+          });
+        } else {
+          unfoldTimer = ST(pumpUnfoldQueue, 0);
+        }
       }
     };
 
@@ -453,7 +467,7 @@
           unfoldQueue.push(b);
         }
       }
-      if (!unfoldTimer && unfoldQueue.length > 0) unfoldTimer = ST(pumpUnfoldQueue, 0);
+      if (!unfoldTimer && !unfoldNextRaf && unfoldQueue.length > 0) unfoldTimer = ST(pumpUnfoldQueue, 0);
       return unfoldedNodes.length > 0 ? unfoldedNodes : null;
     };
 

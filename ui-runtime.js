@@ -2098,6 +2098,13 @@
     }
     return { sbEl, ops };
   };
+  let sbOverlayRaf = 0;
+  const cancelSidebarOverlayScrollbarSync = () => {
+    if (sbOverlayRaf && typeof W.cancelAnimationFrame === 'function') {
+      try { W.cancelAnimationFrame(sbOverlayRaf); } catch {}
+    }
+    sbOverlayRaf = 0;
+  };
   const syncSidebarOverlayScrollbar = (sb, sbOverlayPlan = null) => {
     if (destroyed || cfg.sidebarRestyle === false) return;
     const plan = sbOverlayPlan || measureSidebarOverlayScrollbar(sb);
@@ -2110,12 +2117,24 @@
       }
     });
   };
+  const queueSidebarOverlayScrollbarSync = () => {
+    if (destroyed || cfg.sidebarRestyle === false || sbOverlayRaf) return;
+    if (typeof W.requestAnimationFrame === 'function') {
+      sbOverlayRaf = W.requestAnimationFrame(() => {
+        sbOverlayRaf = 0;
+        if (!destroyed && cfg.sidebarRestyle !== false) syncSidebarOverlayScrollbar();
+      });
+    } else {
+      syncSidebarOverlayScrollbar();
+    }
+  };
   const syncSidebarDateGroups = (force = false, sbArg = undefined, sbOverlayPlan = null) => {
     if (destroyed || cfg.sidebarRestyle === false) return;
     const sb = sbArg !== undefined ? sbArg : qs(D, '[data-testid="conversation-list-sidebar"]');
-    if (!sb) { detachDgWrapMo(); dgWrapEl = null; syncSidebarOverlayScrollbar(null, sbOverlayPlan); return; }
+    if (!sb) { detachDgWrapMo(); dgWrapEl = null; if (sbOverlayPlan) syncSidebarOverlayScrollbar(null, sbOverlayPlan); else queueSidebarOverlayScrollbarSync(); return; }
     boostSidebarVirtualizer(sb);
-    syncSidebarOverlayScrollbar(sb, sbOverlayPlan);
+    if (sbOverlayPlan) syncSidebarOverlayScrollbar(sb, sbOverlayPlan);
+    else queueSidebarOverlayScrollbarSync();
     const firstRow = qs(sb, '[data-testid="conversation-row-sidebar"]');
     if (!firstRow) {
       const stale = qa(D, '[data-ag-date-grp],[data-ag-date-first]');
@@ -4065,6 +4084,7 @@
             blurWakeTm = 0;
             if (destroyed || D.hidden || ha(de(), BLUR_ATTR)) return;
             try { W.__agPrismTelemetry?.refresh?.(); } catch {}
+            paceExistingAnimations();
             runPollCheck();
           }, 0);
         }
@@ -4203,8 +4223,12 @@
         ? cl(ev.target, `${S_IB} [contenteditable="true"]`)
         : null;
       if (ibEnter) {
-        const hasLayoutRects = Boolean(de()?.getClientRects?.().length);
-        const isVisSlash = (el) => isPopupOpenNow(el) && (!hasLayoutRects || !el.getClientRects || el.getClientRects().length > 0);
+        let hasLayoutRects;
+        const isVisSlash = (el) => {
+          if (!isPopupOpenNow(el)) return false;
+          if (hasLayoutRects === undefined) hasLayoutRects = Boolean(de()?.getClientRects?.().length);
+          return !hasLayoutRects || !el.getClientRects || el.getClientRects().length > 0;
+        };
         let slashOpen = false;
         for (const el of trackedPopupEls) {
           if (!el || el[K_IC] === false) { trackedPopupEls.delete(el); continue; }
@@ -4227,7 +4251,7 @@
             }
           }
         }
-        if (!slashOpen) {
+        if (!slashOpen && (ibEnter[K_TC] || '').includes('/')) {
           const allSlash = qa(D, '[data-testid="slash-command-menu"]');
           for (let i = 0; i < allSlash.length; i++) {
             const sm = allSlash[i];
@@ -4525,10 +4549,7 @@
               const node = list[j];
               if (!isElementLike(node) || isOwnPluginNode(node) || isHoverCardNode(node)) continue;
               if (isAdd && tgt === D.body && tidOf(node) === 'overlay-scrollbar') {
-                syncSidebarOverlayScrollbar();
-                if (!node.style?.left && typeof W.requestAnimationFrame === 'function') {
-                  W.requestAnimationFrame(() => syncSidebarOverlayScrollbar());
-                }
+                queueSidebarOverlayScrollbarSync();
                 continue;
               }
               if (isAdd && tidOf(node) === 'conversation-row-sidebar' && ga(node, 'data-selected') === 'true') {
@@ -4557,12 +4578,78 @@
   });
   mainObserver = observer;
 
+  const STEPPED_ANIM_PACER = {
+    'ag-cs-row-text-shimmer': { duration: 1500, easing: 'steps(45)', syncPhase: true },
+    'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true },
+    'ag-cs-shimmer-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
+    'ag-cs-caret-blink': { easing: 'steps(2)', syncPhase: false },
+    'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true },
+  };
+  const pacedAnimOriginals = new WeakMap();
+  const paceAnimationEffect = (anim) => {
+    if (destroyed || !anim || !anim.animationName) return;
+    const spec = STEPPED_ANIM_PACER[anim.animationName];
+    if (!spec || !anim.effect || typeof anim.effect.updateTiming !== 'function') return;
+    try {
+      const cur = typeof anim.effect.getTiming === 'function' ? anim.effect.getTiming() : null;
+      if (!pacedAnimOriginals.has(anim)) {
+        pacedAnimOriginals.set(anim, {
+          easing: cur?.easing || 'linear',
+          duration: cur?.duration,
+        });
+      }
+      const patch = {};
+      if (!cur || cur.easing !== spec.easing) patch.easing = spec.easing;
+      if (spec.duration && (!cur || cur.duration !== spec.duration)) patch.duration = spec.duration;
+      if (patch.easing !== undefined || patch.duration !== undefined) {
+        anim.effect.updateTiming(patch);
+      }
+      if (spec.syncPhase && anim.playState === 'running' && anim.startTime !== 0) {
+        anim.startTime = 0;
+      }
+    } catch {}
+  };
+  const paceExistingAnimations = () => {
+    if (destroyed || typeof D.getAnimations !== 'function') return;
+    try {
+      const anims = D.getAnimations({ subtree: true });
+      for (let i = 0; i < anims.length; i++) paceAnimationEffect(anims[i]);
+    } catch {}
+  };
+  const restoreSteppedAnimations = () => {
+    if (typeof D.getAnimations !== 'function') return;
+    try {
+      const anims = D.getAnimations({ subtree: true });
+      for (let i = 0; i < anims.length; i++) {
+        const anim = anims[i];
+        const orig = pacedAnimOriginals.get(anim);
+        if (!orig || !anim.effect || typeof anim.effect.updateTiming !== 'function') continue;
+        const patch = { easing: orig.easing };
+        if (orig.duration !== undefined) patch.duration = orig.duration;
+        anim.effect.updateTiming(patch);
+        pacedAnimOriginals.delete(anim);
+      }
+    } catch {}
+  };
+  const onDocAnimStart = (ev) => {
+    if (destroyed || !ev || !ev.animationName || !STEPPED_ANIM_PACER[ev.animationName]) return;
+    const tgt = ev.target;
+    if (!tgt || typeof tgt.getAnimations !== 'function') return;
+    try {
+      const anims = tgt.getAnimations({ subtree: true });
+      for (let i = 0; i < anims.length; i++) {
+        if (anims[i]?.animationName === ev.animationName) paceAnimationEffect(anims[i]);
+      }
+    } catch {}
+  };
+
   // Strict test contract: NEVER register 'click' or 'mousedown' on D!
   const CAP_PASSIVE = { capture: true, passive: true };
   const CARET_LISTENERS = 'keyup:1|mouseup:0|input:1|selectionchange:1|focusin:0|focusout:0|scroll:0|compositionupdate:1|compositionend:1'.split('|');
   const DOC_LISTENERS = [
     ['pointerdown', onDocPointerDown, CAP_PASSIVE],
     ['transitionend', onDocTransitionEnd, CAP_PASSIVE],
+    ['animationstart', onDocAnimStart, CAP_PASSIVE],
     ['visibilitychange', onDocVisibilityChange, true],
   ];
   let caretListenersBound = false;
@@ -4622,6 +4709,8 @@
     resetEnhancerDirty();
     if (storeDebounce) { CT(storeDebounce); storeDebounce = null; }
     safe(restoreBodyDragStyleGuard);
+    safe(restoreSteppedAnimations);
+    safe(cancelSidebarOverlayScrollbarSync);
     safe(restoreNativeMdStyleDedup);
     safe(destroyChatSwitchVeil);
     safe(restoreSidebarVirtualizer);
@@ -4933,6 +5022,8 @@
 
     restartPollTimer();
     if (isFn(D.hasFocus) && !D.hasFocus()) onWinBlur();
+    paceExistingAnimations();
+    if (typeof W.requestAnimationFrame === 'function') W.requestAnimationFrame(() => paceExistingAnimations());
 
     ensureHooks(true);
     markAllDirty();

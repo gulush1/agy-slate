@@ -2411,7 +2411,7 @@
         break;
       }
       if (pendingSpChipClicks.length && !isDead()) {
-        spChipClickTimer = setTimeout(pumpSpChipClicks, 0);
+        spChipClickTimer = setTimeout(pumpSpChipClicks, 20);
         spChipClickTimer?.unref?.();
       }
     }
@@ -2472,7 +2472,7 @@
             }
             if (eligible) {
               const r = sp.getBoundingClientRect?.();
-              spRunning = !(r && (r.width <= 0 || r.height <= 0 || r.bottom < -160 || r.top > vh + 160));
+              spRunning = !(r && (r.width <= 0 || r.height <= 0 || r.bottom <= 30 || r.top >= vh));
             }
           }
           spPlans.push({ sp, spRunning });
