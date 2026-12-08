@@ -678,12 +678,11 @@ html[data-ag-cs-style] {
         & span.truncate {
           background-color: transparent !important;
           background-image: linear-gradient(
-            105deg,
-            color-mix(in srgb, var(--foreground) 58%, transparent) 38%,
-            color-mix(in srgb, var(--foreground) 80%, transparent) 44%,
-            var(--foreground) 50%,
-            color-mix(in srgb, var(--foreground) 80%, transparent) 56%,
-            color-mix(in srgb, var(--foreground) 58%, transparent) 62%
+            100deg,
+            color-mix(in srgb, var(--foreground) 42%, transparent) 35%,
+            var(--foreground) 42%,
+            var(--foreground) 58%,
+            color-mix(in srgb, var(--foreground) 42%, transparent) 65%
           ) !important;
           background-size: 300% 100% !important;
           background-repeat: no-repeat !important;
@@ -692,7 +691,7 @@ html[data-ag-cs-style] {
           background-clip: text !important;
           -webkit-text-fill-color: transparent !important;
           color: transparent !important;
-          animation: ag-cs-row-text-shimmer 2.2s linear infinite !important;
+          animation: ag-cs-row-text-shimmer 1.5s linear infinite !important;
           animation-play-state: var(--ag-row-shimmer-play, running) !important;
         }
       }
@@ -1064,12 +1063,11 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         & span.truncate {
           background-color: transparent !important;
           background-image: linear-gradient(
-            105deg,
-            rgba(255, 255, 255, .58) 38%,
-            rgba(255, 255, 255, .82) 44%,
-            #ffffff 50%,
-            rgba(255, 255, 255, .82) 56%,
-            rgba(255, 255, 255, .58) 62%
+            100deg,
+            rgba(255, 255, 255, .42) 35%,
+            #ffffff 42%,
+            #ffffff 58%,
+            rgba(255, 255, 255, .42) 65%
           ) !important;
           background-size: 300% 100% !important;
           background-repeat: no-repeat !important;

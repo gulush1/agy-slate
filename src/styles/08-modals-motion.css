@@ -63,7 +63,7 @@
 @keyframes ag-cs-shimmer-pulse {
   0%,
   100% {
-    opacity: .56;
+    opacity: .45;
   }
 
   50% {
@@ -76,7 +76,6 @@
     background-position: 100% 0;
   }
 
-  78%,
   100% {
     background-position: 0% 0;
   }
@@ -138,7 +137,7 @@ html[data-ag-cs-style] {
   }
 
   & .animate-shimmer-text {
-    animation: ag-cs-shimmer-pulse 1.9s ease-in-out infinite !important;
+    animation: ag-cs-shimmer-pulse 1.5s ease-in-out infinite !important;
     will-change: opacity;
   }
 
