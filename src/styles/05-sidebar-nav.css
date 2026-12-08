@@ -472,7 +472,7 @@ html[data-ag-cs-style] {
       border-radius: 7px !important;
       font-size: 13px !important;
       font-weight: 400 !important;
-      color: color-mix(in srgb, var(--foreground) 78%, transparent) !important;
+      color: color-mix(in srgb, var(--foreground) 54%, transparent) !important;
       transition: none !important;
 
       & .agy-row-actions {
@@ -664,38 +664,34 @@ html[data-ag-cs-style] {
         background-image: none !important;
         color: var(--foreground) !important;
 
-        & .agy-row-status > :is(svg, [data-testid="status-loading-spinner"]) {
+        & .agy-row-status > :is(svg, [data-testid="status-loading-spinner"], [data-testid="status-task-running"], [data-testid="status-unread-dot"], span.relative) {
           display: none !important;
         }
 
         & .agy-row-status::after {
-          content: "" !important;
-          display: block !important;
-          contain: strict;
-          box-sizing: border-box !important;
-          width: 12px !important;
-          height: 12px !important;
-          margin: 0 6px 0 6px !important;
-          border: 2px solid rgba(59, 130, 246, .24) !important;
-          border-top-color: #3b82f6 !important;
-          border-radius: 999px !important;
-          flex: 0 0 auto !important;
-          background: transparent !important;
-          -webkit-mask: none !important;
-          mask: none !important;
-          transform-origin: center center !important;
-          will-change: var(--ag-row-spin-wc, transform);
-          animation: ag-cs-orbit-spin .8s linear infinite !important;
-          animation-play-state: var(--ag-row-spin-state, running) !important;
+          content: none !important;
+          display: none !important;
+          animation: none !important;
         }
 
-        &:hover {
-          --ag-row-spin-state: paused;
-          --ag-row-spin-wc: auto;
-        }
-
-        & .truncate {
-          color: var(--foreground) !important;
+        & .truncate,
+        & span.truncate {
+          background-color: transparent !important;
+          background-image: linear-gradient(
+            110deg,
+            color-mix(in srgb, var(--foreground) 58%, transparent) 28%,
+            var(--foreground) 50%,
+            color-mix(in srgb, var(--foreground) 58%, transparent) 72%
+          ) !important;
+          background-size: 220% 100% !important;
+          background-repeat: no-repeat !important;
+          background-position: 100% 0;
+          -webkit-background-clip: text !important;
+          background-clip: text !important;
+          -webkit-text-fill-color: transparent !important;
+          color: transparent !important;
+          animation: ag-cs-row-text-shimmer 1.9s linear infinite !important;
+          animation-play-state: var(--ag-row-shimmer-play, running) !important;
         }
       }
     }
@@ -841,9 +837,8 @@ html[data-ag-cs-style] {
       content-visibility: hidden;
     }
 
-    & [data-ag-cs-row-running="1"] .agy-row-status::after {
-      animation: none !important;
-      will-change: auto !important;
+    & [data-ag-cs-row-running="1"] {
+      --ag-row-shimmer-play: paused;
     }
 
     & [data-testid="status-unread-dot"]::before {
@@ -1046,7 +1041,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
 
     & :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
       border-radius: 8px !important;
-      color: rgba(255, 255, 255, .90) !important;
+      color: rgba(255, 255, 255, .54) !important;
       font-weight: 360 !important;
       --ag-row-solid: #1F1F1F;
       --row-bg: #1F1F1F !important;
@@ -1058,6 +1053,27 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       & span.truncate {
         color: inherit !important;
         font-weight: inherit !important;
+      }
+
+      &[data-ag-cs-row-running="1"] {
+        color: rgba(255, 255, 255, .96) !important;
+
+        & .truncate,
+        & span.truncate {
+          background-color: transparent !important;
+          background-image: linear-gradient(
+            110deg,
+            rgba(255, 255, 255, .58) 28%,
+            #ffffff 50%,
+            rgba(255, 255, 255, .58) 72%
+          ) !important;
+          background-size: 220% 100% !important;
+          background-repeat: no-repeat !important;
+          -webkit-background-clip: text !important;
+          background-clip: text !important;
+          -webkit-text-fill-color: transparent !important;
+          color: transparent !important;
+        }
       }
 
       & > div.grow::after {
