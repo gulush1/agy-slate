@@ -1668,11 +1668,11 @@
       return false;
     }
 
-    function syncOverviewChatCenter() {
-      if (isDead() || !doc?.querySelectorAll) return;
-      if (!qs(doc, '[data-testid="overview-panel-host-gutter"]') && !qs(doc, '[data-ag-ov-pad]')) return;
+    function measureOverviewChatCenter() {
+      if (isDead() || !doc?.querySelectorAll) return null;
+      if (!qs(doc, '[data-testid="overview-panel-host-gutter"]') && !qs(doc, '[data-ag-ov-pad]')) return null;
       const hosts = qa(doc, '[data-testid="overview-panel-host"]');
-      if (!hosts.length) return;
+      if (!hosts.length) return null;
       const plans = [];
       for (const host of hosts) {
         const cv = qs(host, S_CV);
@@ -1696,7 +1696,11 @@
           plans.push({ cv, px: '' });
         }
       }
-      if (!plans.length) return;
+      return plans.length ? plans : null;
+    }
+
+    function applyOverviewChatCenter(plans) {
+      if (isDead() || !plans || !plans.length) return;
       mut(() => {
         for (const { cv, px } of plans) {
           if (px) {
@@ -1708,6 +1712,11 @@
           }
         }
       });
+    }
+
+    function syncOverviewChatCenter(prePlans = undefined) {
+      const plans = prePlans !== undefined ? prePlans : measureOverviewChatCenter();
+      if (plans && plans.length) applyOverviewChatCenter(plans);
     }
 
     const OV_EMBED_SPECS = [
@@ -2418,7 +2427,7 @@
 
     function syncSubagentRunningAmbient(syncLayout = true) {
       if (isDead() || !doc?.querySelectorAll) return;
-      if (syncLayout) syncOverviewChatCenter();
+      const ovCenterPlans = syncLayout ? measureOverviewChatCenter() : null;
       const SP = '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]';
       const rows = qa(doc, '[data-testid="subagent-node"], [data-testid="running-row"], [data-testid="background-task-row"]');
       const sps = qa(doc, '[data-testid="step-plan"]');
@@ -2486,6 +2495,17 @@
         if (qs(rp, SP)) { anyInRun = true; break; }
       }
       mut(() => {
+        if (ovCenterPlans && ovCenterPlans.length) {
+          for (const { cv, px } of ovCenterPlans) {
+            if (px) {
+              if (cv.style?.getPropertyValue?.('--ag-ov-pad') !== px) cv.style?.setProperty?.('--ag-ov-pad', px);
+              setA(cv, 'data-ag-ov-pad', '1');
+            } else {
+              if (ha(cv, 'data-ag-ov-pad')) ra(cv, 'data-ag-ov-pad');
+              if (cv.style?.getPropertyValue?.('--ag-ov-pad')) cv.style?.removeProperty?.('--ag-ov-pad');
+            }
+          }
+        }
         for (const r of rows) {
           if (qs(r, SP)) setA(r, 'data-ag-sub-running', '1');
           else if (ha(r, 'data-ag-sub-running')) ra(r, 'data-ag-sub-running');
@@ -2851,12 +2871,6 @@
       const curLang = String(getLang() || '');
       const langChanged = Boolean(lastSyncedLang && curLang !== lastSyncedLang);
       lastSyncedLang = curLang;
-      if (isFull || flags.l || flags.r || flags.s) syncCascadeChange(true);
-      if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-      if (isFull || flags.l || flags.r || flags.t || langChanged || (flags.c && !isConvRunning())) {
-        syncCodeBlocks(hasFlags ? flags.scope || null : null);
-        syncNavRails();
-      }
       const needOvLayout = isFull || flags.l || flags.r || flags.t || langChanged || flags.o;
       if (needOvLayout) {
         if (subagentChatTrailingTimer) {
@@ -2884,6 +2898,12 @@
           }, Math.max(80, 650 - elapsed));
           if (subagentChatTrailingTimer && typeof subagentChatTrailingTimer.unref === 'function') subagentChatTrailingTimer.unref();
         }
+      }
+      if (isFull || flags.l || flags.r || flags.s) syncCascadeChange(true);
+      if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
+      if (isFull || flags.l || flags.r || flags.t || langChanged || (flags.c && !isConvRunning())) {
+        syncCodeBlocks(hasFlags ? flags.scope || null : null);
+        syncNavRails();
       }
       if (isFull || flags.s || flags.r || flags.t || langChanged) {
         syncSidebarOverflowTools();
@@ -3034,6 +3054,8 @@
       closeNavOutline,
       toggleInlineDiffPreview: (...a) => win?.__agPrismInlineDiff?.toggleInlineDiffPreview?.(...a) ?? false,
       runFastScrollToBottom,
+      measureOverviewChatCenter,
+      applyOverviewChatCenter,
       syncOverviewChatCenter,
       syncSidebarOverflowTools,
       getDebugState: () => ({

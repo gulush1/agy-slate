@@ -3760,7 +3760,8 @@
     const needSbSync = !!(isFullSync || flags.f || flags.s || flags.r);
     const sbElMeasured = needSbSync ? qs(D, '[data-testid="conversation-list-sidebar"]') : null;
     const sbOverlayPlan = needSbSync && cfg.sidebarRestyle !== false ? measureSidebarOverlayScrollbar(sbElMeasured) : null;
-    return { inHome, inHero, formalConv, curCascadeId, isConvSwap, isAsyncConvEntry, homeComposerSampled, sidebarSnap, visibleChangedHeaders, lensOverlays, caretList, modelPanelNow, modelPosTop, modelOverlayChanged, cPlan, composerPopupOpen, sbElMeasured, sbOverlayPlan };
+    const ovCenterPlans = (isFullSync || flags.f || flags.r || flags.o) ? hostEnhancerCtl.measureOverviewChatCenter?.() || null : null;
+    return { inHome, inHero, formalConv, curCascadeId, isConvSwap, isAsyncConvEntry, homeComposerSampled, sidebarSnap, visibleChangedHeaders, lensOverlays, caretList, modelPanelNow, modelPosTop, modelOverlayChanged, cPlan, composerPopupOpen, sbElMeasured, sbOverlayPlan, ovCenterPlans };
   };
 
   let enhancerSyncTimer = 0;
@@ -3993,10 +3994,10 @@
       if (flags.f || flags.r || flags.c || flags.t) {
         ensurePulseBridge(!!(flags.f || flags.t));
       }
+      if (measured.ovCenterPlans) {
+        try { hostEnhancerCtl.applyOverviewChatCenter?.(measured.ovCenterPlans); } catch {}
+      }
     });
-    if (effectiveFull || flags.r || flags.o) {
-      try { hostEnhancerCtl.syncOverviewChatCenter?.(); } catch {}
-    }
     if (!deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.c || flags.b || flags.t || flags.s || flags.g || flags.o)) {
       const enhFlags = routeJumped ? { ...flags, f: true } : flags;
       scheduleHostEnhancerSync(!!(flags.f || routeJumped || flags.g || flags.o || (flags.t && !isConvRunning())), enhFlags);
@@ -4138,9 +4139,10 @@
   const onWinResize = () => {
     try {
       if (destroyed) return;
+      const ovPlan = hostEnhancerCtl.measureOverviewChatCenter?.() || null;
       bumpResizingPulse();
       clearModelPosLock();
-      try { hostEnhancerCtl.syncOverviewChatCenter?.(); } catch {}
+      if (ovPlan) try { hostEnhancerCtl.applyOverviewChatCenter?.(ovPlan); } catch {}
       smoothCaretCtl.bumpMetricsEpoch();
       smoothCaretCtl.queue(false, false, true);
     } catch {}
@@ -4583,6 +4585,15 @@
     'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true },
     'ag-cs-caret-blink': { easing: 'steps(2)', syncPhase: false },
     'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true },
+    spin: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
+    pulse: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
+    'pulse-strong': { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
+    'skeleton-shimmer': { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
+    'unread-ping': { easing: 'steps(20)', syncPhase: true, infiniteOnly: true },
+    agentStateDot: { easing: 'steps(20)', syncPhase: true, infiniteOnly: true },
+    agentStateCaret: { easing: 'steps(2)', syncPhase: false, infiniteOnly: true },
+    'ces-sweep': { easing: 'steps(36)', syncPhase: true, infiniteOnly: true },
+    'ces-star-sweep': { easing: 'steps(36)', syncPhase: true, infiniteOnly: true },
   };
   const pacedAnimOriginals = new WeakMap();
   const paceAnimationEffect = (anim) => {
@@ -4591,6 +4602,7 @@
     if (!spec || !anim.effect || typeof anim.effect.updateTiming !== 'function') return;
     try {
       const cur = typeof anim.effect.getTiming === 'function' ? anim.effect.getTiming() : null;
+      if (spec.infiniteOnly && cur && cur.iterations !== Infinity) return;
       if (!pacedAnimOriginals.has(anim)) {
         pacedAnimOriginals.set(anim, {
           easing: cur?.easing || 'linear',
