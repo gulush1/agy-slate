@@ -770,9 +770,11 @@ html[data-ag-cs-style] {
     [data-testid="media-modal-download"],
     [data-testid="media-modal-copy"],
     [data-testid="media-modal-prev"],
+    [data-testid="media-modal-previous"],
     [data-testid="media-modal-next"],
     [data-testid="media-modal-zoom-in"],
-    [data-testid="media-modal-zoom-out"]
+    [data-testid="media-modal-zoom-out"],
+    [data-testid="media-modal-zoom-reset"]
   ):not(.hidden):not([hidden]) {
     box-sizing: border-box !important;
     display: inline-flex !important;

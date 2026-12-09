@@ -17,6 +17,7 @@ const pulseBridge = require('../pulse-vial-bridge.js');
 const contextMenuBtw = require('../context-menu-btw.js');
 const streamChoreo = require('../stream-choreography.js');
 const modelGlyphCrystal = require('../model-glyph-crystal.js');
+const hostWorkbenchEnhancer = require('../host-workbench-enhancer.js');
 
 function createMiniDom() {
   const attrs = (el) => el._attrs;
@@ -527,4 +528,65 @@ test('context-menu-btw.js auto-submits /compact and /learn via delayed send butt
   } finally {
     ctrl.destroy();
   }
+});
+
+test('AG 2.39.0 Settings chrome ignores display:none tabs in settings-main-scroller and highlights active nav', () => {
+  const { doc: mockDoc } = createMiniDom();
+  const dlg = mockDoc.createElement('div');
+  dlg.setAttribute('role', 'dialog');
+  dlg.className = 'agy-dialog settings-modal-container';
+  mockDoc.body.appendChild(dlg);
+
+  const sidebar = mockDoc.createElement('div');
+  sidebar.setAttribute('data-testid', 'settings-sidebar');
+  const btnAccount = mockDoc.createElement('button');
+  btnAccount.setAttribute('data-testid', 'settings-nav-item-Account');
+  btnAccount.textContent = 'Account';
+  const btnGeneral = mockDoc.createElement('button');
+  btnGeneral.setAttribute('data-testid', 'settings-nav-item-General');
+  btnGeneral.textContent = 'General';
+  const btnAppear = mockDoc.createElement('button');
+  btnAppear.setAttribute('data-testid', 'settings-nav-item-Appearance');
+  btnAppear.className = 'bg-sidebar-secondary';
+  btnAppear.textContent = 'Appearance';
+  sidebar.appendChild(btnAccount);
+  sidebar.appendChild(btnGeneral);
+  sidebar.appendChild(btnAppear);
+  dlg.appendChild(sidebar);
+
+  const scroller = mockDoc.createElement('div');
+  scroller.setAttribute('data-testid', 'settings-main-scroller');
+  const wrap = mockDoc.createElement('div');
+  wrap.className = 'grow w-full';
+
+  const mkTab = (title, shown) => {
+    const tab = mockDoc.createElement('div');
+    tab.style.display = shown ? 'block' : 'none';
+    const p6 = mockDoc.createElement('div');
+    p6.className = 'p-6 flex flex-col gap-4';
+    const h2 = mockDoc.createElement('h2');
+    h2.textContent = title;
+    const sec = mockDoc.createElement('div');
+    sec.className = 'space-y-2';
+    const card = mockDoc.createElement('div');
+    card.className = 'agy-card divide-y';
+    sec.appendChild(card);
+    p6.appendChild(h2);
+    p6.appendChild(sec);
+    tab.appendChild(p6);
+    return tab;
+  };
+
+  wrap.appendChild(mkTab('Account', false));
+  wrap.appendChild(mkTab('General', false));
+  wrap.appendChild(mkTab('Appearance', true));
+  scroller.appendChild(wrap);
+  dlg.appendChild(scroller);
+
+  hostWorkbenchEnhancer.syncSettingsDialogChrome(mockDoc);
+  assert.equal(dlg.getAttribute('data-ag-cs-settings-dlg'), '1');
+  assert.equal(sidebar.getAttribute('data-ag-cs-settings-nav'), '1');
+  assert.equal(btnAppear.getAttribute('data-ag-cs-nav-active'), '1');
+  assert.equal(btnAccount.getAttribute('data-ag-cs-nav-active'), null);
+  assert.equal(btnGeneral.getAttribute('data-ag-cs-nav-active'), null);
 });

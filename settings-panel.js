@@ -205,10 +205,15 @@
 
   function findAppearanceHostPanel(doc) {
     const titles = ['Appearance', 'Внешний вид', 'Оформление', '外观', '外觀', '外観', '외관', 'Apariencia', 'Apparence', 'Darstellung'];
-    for (const h2 of doc.querySelectorAll('[role="dialog"] h2')) {
-      if (titles.includes((h2.textContent || '').trim())) {
-        const p = h2.closest('div.p-6') || h2.parentElement?.parentElement;
-        if (p) return p;
+    const roots = [doc.querySelector('[data-testid="settings-main-scroller"]'), doc];
+    for (const root of roots) {
+      if (!root) continue;
+      const sel = root === doc ? '[role="dialog"] h2, [role="dialog"] h1' : 'h2, h1';
+      for (const h of root.querySelectorAll(sel)) {
+        if (titles.includes((h.textContent || '').trim())) {
+          const p = h.closest('div.p-6') || h.parentElement?.parentElement;
+          if (p) return p;
+        }
       }
     }
     return null;
@@ -409,7 +414,8 @@
       }
 
       const sections = Array.from(qa(panel, 'div.space-y-2')).filter((s) => !s.id.startsWith('ag-cs-') && !s.parentElement?.closest('div.space-y-2'));
-      const anchor = sections[sections.length - 1];
+      const fallbackCards = !sections.length ? Array.from(qa(panel, '.agy-card')).filter((c) => !c.closest('#ag-cs-settings-sec')) : [];
+      const anchor = sections[sections.length - 1] || fallbackCards[fallbackCards.length - 1]?.parentElement || fallbackCards[fallbackCards.length - 1];
       if (!anchor?.parentElement) {
         setSettingsCssEnabled(doc, false);
         return;

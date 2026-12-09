@@ -1365,6 +1365,7 @@
     const reclaimStageVram = () => {
       if (vramReclaimed) return;
       vramReclaimed = true;
+      hostEl?.setAttribute?.('data-ag-vram-reclaimed', '1');
       releaseFxCanvas();
       for (const a of activeMainActors()) {
         zeroCv(a?.canvas);
@@ -1378,6 +1379,7 @@
       if (!vramReclaimed && mainsOk) return false;
       dpr = readDpr();
       vramReclaimed = false;
+      hostEl?.removeAttribute?.('data-ag-vram-reclaimed');
       resizeStageCvs();
       return true;
     };

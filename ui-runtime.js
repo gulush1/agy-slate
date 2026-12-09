@@ -1365,7 +1365,7 @@
     qa(D, '[data-ag-cs-model-pos]').forEach((el) => { ra(el, 'data-ag-cs-model-pos'); rp(el, '--ag-model-lock-tf'); });
   };
 
-  const syncModelMenuRootAttrs = (panel, posTop) => {
+  const syncModelMenuRootAttrs = (panel, posMetric) => {
     const h = de();
     if (h && ha(h, 'data-ag-cs-model-menu')) ra(h, 'data-ag-cs-model-menu');
     if (panel) {
@@ -1373,18 +1373,36 @@
       if (ov) {
         setAttrIfChanged(ov, 'data-ag-cs-model-overlay', '1');
         const pos = ov.parentElement;
-        if (pos && pos.getAttribute('role') === 'presentation' && !pos.hasAttribute('data-ag-cs-model-pos')) {
+        if (pos && pos.getAttribute('role') === 'presentation') {
           const isResizingNow = isResizingActive;
           const needSlider = getEffortSliderMode() !== 'off';
           const sliderReady = !needSlider || Boolean(qs(panel, '.ces-ag-section'));
+          const hasLock = pos.hasAttribute('data-ag-cs-model-pos');
           if (!isResizingNow && sliderReady) {
-            const tf = pos.style.transform || '';
-            const topNow = posTop !== undefined ? posTop : (rc(pos)?.top || 0);
-            if (tf && !/translate(?:3d)?\(\s*0(?:px)?\s*,\s*0(?:px)?(?:\s*,\s*0(?:px)?)?\s*\)/.test(tf) && topNow > 10) {
-              pos.style.setProperty('--ag-model-lock-tf', tf);
+            const posRect = posMetric && typeof posMetric === 'object' ? posMetric.posRect : rc(pos);
+            const trigRect = posMetric && typeof posMetric === 'object'
+              ? posMetric.trigRect
+              : rc(qs(D, '[data-testid="model-selector-trigger"][aria-expanded="true"], [data-testid="model-selector-trigger"][data-popup-open]') || qs(D, '[data-testid="model-selector-trigger"]'));
+            const topNow = posMetric && typeof posMetric === 'number' ? posMetric : (posRect?.top || 0);
+            const vh = W.innerHeight || de()?.clientHeight || 0;
+            const isTopSide = ga(pos, 'data-side') === 'top';
+            const targetBottom = vh > 0 ? (isTopSide && trigRect && trigRect.top > 120 ? Math.min(vh - 8, trigRect.top - 6) : vh - 8) : 0;
+            const overflowsBottom = Boolean(posRect && targetBottom > 0 && posRect.bottom > targetBottom + 2);
+            const baseTf = pos.style.getPropertyValue('--ag-model-lock-tf') || pos.style.transform || '';
+            if (overflowsBottom && baseTf) {
+              const m = /translate(?:3d)?\(\s*([^,\s)]+)\s*,\s*([-+]?\d*\.?\d+)px(?:\s*,\s*([^)]+))?\s*\)/i.exec(baseTf);
+              if (m) {
+                const curY = parseFloat(m[2]);
+                const nextY = Math.max(8, Math.round((curY - (posRect.bottom - targetBottom)) * 10) / 10);
+                const nextTf = m[3] !== undefined ? `translate3d(${m[1]}, ${nextY}px, ${m[3]})` : `translate(${m[1]}, ${nextY}px)`;
+                pos.style.setProperty('--ag-model-lock-tf', nextTf);
+                pos.setAttribute('data-ag-cs-model-pos', '1');
+              }
+            } else if (!hasLock && baseTf && !/translate(?:3d)?\(\s*0(?:px)?\s*,\s*0(?:px)?(?:\s*,\s*0(?:px)?)?\s*\)/.test(baseTf) && topNow > 10) {
+              pos.style.setProperty('--ag-model-lock-tf', baseTf);
               pos.setAttribute('data-ag-cs-model-pos', '1');
             }
-          } else if (!isResizingNow && !sliderReady && !modelLockRetryTm && !destroyed) {
+          } else if (!hasLock && !isResizingNow && !sliderReady && !modelLockRetryTm && !destroyed) {
             modelLockRetryTm = ST(() => {
               modelLockRetryTm = 0;
               if (!destroyed && qs(D, MODEL_PANEL_SEL)) { dirtyFlags.o = true; scheduleSync(); }
@@ -1589,6 +1607,8 @@
         if (isPopupOpenNow(el)) return true;
       }
     }
+    const taItem0 = byId('typeahead-item-0');
+    if (taItem0 && isPopupOpenNow(taItem0)) return true;
     const ta = byId('typeahead-menu');
     if (ta && !isHidEl(ta, false)) {
       if (tidOf(ta) === 'slash-command-menu') {
@@ -3745,12 +3765,13 @@
     const lensOverlays = (flags.f || flags.o) && isMotionStandardOrUltra() ? streamChoreoCtl.measureNewLensOverlays?.() || [] : [];
     const caretList = !isAsyncConvEntry && (flags.f || flags.c) && cfg.smoothCaret !== false ? smoothCaretCtl.measureSnapshot(false, false) : null;
     const modelPanelNow = isFullSync || flags.c || flags.o ? qs(D, MODEL_PANEL_SEL) : null;
-    let modelPosTop = 0;
+    let modelPosMetric = null;
     if (modelPanelNow) {
       const ov = cl(modelPanelNow, '.agy-overlay');
       const pos = ov?.parentElement;
-      if (pos && pos.getAttribute('role') === 'presentation' && !pos.hasAttribute('data-ag-cs-model-pos')) {
-        modelPosTop = rc(pos)?.top || 0;
+      if (pos && pos.getAttribute('role') === 'presentation') {
+        const trigEl = qs(D, '[data-testid="model-selector-trigger"][aria-expanded="true"], [data-testid="model-selector-trigger"][data-popup-open]') || qs(D, '[data-testid="model-selector-trigger"]');
+        modelPosMetric = { posRect: rc(pos), trigRect: rc(trigEl) };
       }
     }
     const modelOverlayChanged = !!(flags.o) && (!!modelPanelNow || hadModelPanelOpen);
@@ -3761,7 +3782,7 @@
     const sbElMeasured = needSbSync ? qs(D, '[data-testid="conversation-list-sidebar"]') : null;
     const sbOverlayPlan = needSbSync && cfg.sidebarRestyle !== false ? measureSidebarOverlayScrollbar(sbElMeasured) : null;
     const ovCenterPlans = (isFullSync || flags.f || flags.r || flags.o) ? hostEnhancerCtl.measureOverviewChatCenter?.() || null : null;
-    return { inHome, inHero, formalConv, curCascadeId, isConvSwap, isAsyncConvEntry, homeComposerSampled, sidebarSnap, visibleChangedHeaders, lensOverlays, caretList, modelPanelNow, modelPosTop, modelOverlayChanged, cPlan, composerPopupOpen, sbElMeasured, sbOverlayPlan, ovCenterPlans };
+    return { inHome, inHero, formalConv, curCascadeId, isConvSwap, isAsyncConvEntry, homeComposerSampled, sidebarSnap, visibleChangedHeaders, lensOverlays, caretList, modelPanelNow, modelPosMetric, modelOverlayChanged, cPlan, composerPopupOpen, sbElMeasured, sbOverlayPlan, ovCenterPlans };
   };
 
   let enhancerSyncTimer = 0;
@@ -3914,7 +3935,7 @@
       const modelOverlayChanged = measured.modelOverlayChanged;
       if (effectiveFull || flags.c || flags.o) {
         hadModelPanelOpen = !!(modelPanelNow);
-        syncModelMenuRootAttrs(modelPanelNow, measured.modelPosTop);
+        syncModelMenuRootAttrs(modelPanelNow, measured.modelPosMetric);
       }
       const forceSparks = !!(effectiveFull || flags.tk || flags.r);
       if (flags.f || flags.c || modelOverlayChanged) {
@@ -4232,7 +4253,10 @@
           return !hasLayoutRects || !el.getClientRects || el.getClientRects().length > 0;
         };
         let slashOpen = false;
+        const taItem0 = byId('typeahead-item-0');
+        if (taItem0 && isVisSlash(taItem0)) slashOpen = true;
         for (const el of trackedPopupEls) {
+          if (slashOpen) break;
           if (!el || el[K_IC] === false) { trackedPopupEls.delete(el); continue; }
           const smEl = tidOf(el) === 'slash-command-menu' ? el : qs(el, '[data-testid="slash-command-menu"]');
           if (smEl && isVisSlash(smEl)) { slashOpen = true; break; }
@@ -4423,6 +4447,10 @@
             continue;
           }
           const tid = tidOf(tgt);
+          if (tid && tid.startsWith('settings-nav-item-') && m.attributeName === 'class') {
+            dirtyFlags.g = anyRelevant = true;
+            continue;
+          }
           const isPopupAttr = m.attributeName === 'class' || m.attributeName === 'hidden' || m.attributeName === 'data-state' || m.attributeName === 'aria-hidden' || m.attributeName === 'aria-expanded';
           if (isPopupAttr && !isOwnPluginNode(tgt) && !isHoverCardNode(tgt)) {
             if (isPopupMenuEl(tgt)) {

@@ -150,25 +150,37 @@
       return out;
     };
 
+    const isNodeShown = (el, stopAt) => {
+      for (let p = el; p && p !== stopAt; p = p.parentElement) {
+        if (p.hidden || p.style?.display === 'none' || p.classList?.contains?.('hidden')) return false;
+      }
+      return true;
+    };
+
     run(() => {
       for (const dlg of dlgs) {
         if (!dlg || tagU(dlg) !== 'DIV' || dlg.classList?.contains?.('agy-overlay') || ha(dlg, 'data-hover-card-popup')) continue;
-        const cards = Array.from(qa(dlg, '.agy-card')).filter((c) => c.classList?.contains?.('divide-y'));
+        const scroller = qs(dlg, '[data-testid="settings-main-scroller"]');
+        const sbNav = qs(dlg, '[data-testid="settings-sidebar"]');
+        const contentRoot = scroller || dlg;
+        const cards = Array.from(qa(contentRoot, '.agy-card')).filter(
+          (c) => c.classList?.contains?.('divide-y') && isNodeShown(c, contentRoot)
+        );
         const pSec = qs(dlg, '#ag-cs-settings-sec');
         let panel = null;
-        for (const p of qa(dlg, 'div.p-6')) {
-          if (p.hidden) continue;
+        for (const p of qa(contentRoot, 'div.p-6')) {
+          if (!isNodeShown(p, contentRoot)) continue;
           if (qs(p, '#ag-cs-settings-sec') || qs(p, '.agy-card') || qs(p, 'h2') || qs(p, 'div.space-y-2')) {
             panel = p;
             if (qs(p, '#ag-cs-settings-sec') || qs(p, '.agy-card')) break;
           }
         }
         if (!panel && cards.length) panel = cl(cards[0], 'div.p-6') || cards[0].parentElement;
-        if (!panel && pSec) panel = cl(pSec, 'div.p-6') || pSec.parentElement;
+        if (!panel && pSec && isNodeShown(pSec, contentRoot)) panel = cl(pSec, 'div.p-6') || pSec.parentElement;
         if (!panel) {
-          const hs = qa(dlg, 'h2');
+          const hs = qa(contentRoot, 'h2');
           for (let j = hs.length - 1; j >= 0; j--) {
-            if (!hs[j].hidden && !cl(hs[j], 'nav, aside, #ag-cs-settings-sec')) {
+            if (isNodeShown(hs[j], contentRoot) && !cl(hs[j], 'nav, aside, [data-testid="settings-sidebar"], #ag-cs-settings-sec')) {
               panel = hs[j].parentElement;
               break;
             }
@@ -177,17 +189,18 @@
 
         let navCol = null,
           navBtns = [],
-          rBranch = panel;
+          rBranch = scroller || panel;
         const tryNav = (c) => {
           if (!c || c === dlg || c === panel || (panel && isDescOf(c, panel)) || tagU(c) === 'BUTTON') return false;
           if (c.classList?.contains?.('p-6') && qs(c, 'div.space-y-2')) return false;
           const bs = navBtnsOf(c);
           if (bs.length < 2) return false;
-          if (!/^(?:NAV|ASIDE)$/.test(tagU(c)) && bs.length < 3 && !bs.some((b) => S_NAV_KW.test(b.textContent || ''))) return false;
+          if (!/^(?:NAV|ASIDE)$/.test(tagU(c)) && ga(c, 'data-testid') !== 'settings-sidebar' && bs.length < 3 && !bs.some((b) => S_NAV_KW.test(b.textContent || ''))) return false;
           navCol = c;
           navBtns = bs;
           return true;
         };
+        if (sbNav) tryNav(sbNav);
         for (let cur = panel; cur && cur !== dlg && !navCol; cur = cur.parentElement) {
           const ks = cur.parentElement?.children || [];
           for (let k = 0; k < ks.length && ks[k] !== cur; k++) {
@@ -200,11 +213,12 @@
         if (!navCol) for (const c of qa(dlg, 'nav, aside')) if (tryNav(c)) break;
 
         const hs = Array.from(qa(rBranch || panel || dlg, 'h2')).filter(
-          (h) => !h.hidden && !cl(h, '#ag-cs-settings-sec') && (!navCol || !isDescOf(navCol, h))
+          (h) => isNodeShown(h, contentRoot) && !cl(h, '#ag-cs-settings-sec') && (!navCol || !isDescOf(navCol, h))
         );
         const hTxt = normLbl(hs[0]?.textContent);
         const isSet = Boolean(
-          (panel && navCol) ||
+          (sbNav && scroller) ||
+            (panel && navCol) ||
             pSec ||
             cards.length ||
             (panel && hs.some((h) => S_NAV_KW.test(h.textContent || '')) && qs(panel, 'div.space-y-2'))

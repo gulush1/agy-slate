@@ -209,7 +209,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     }
   }
 
-  & :is([data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="send-button-submitting"], [data-testid="input-cancel-button"]) {
+  & :is([data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="send-button-submitting"], [data-testid="input-cancel-button"]) {
     position: absolute !important;
     right: 40px !important;
     bottom: 42px !important;
@@ -233,7 +233,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     transition: background-color 120ms ease !important;
   }
 
-  & :is([data-testid="send-button-loading"], [data-testid="send-button-submitting"]) {
+  & :is([data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="send-button-submitting"]) {
     background-color: var(--_cg, var(--card)) !important;
     color: var(--foreground) !important;
     cursor: default !important;
@@ -1080,7 +1080,8 @@ html[data-ag-cs-takeover-open="1"] .ag-cs-crab {
   }
 }
 
-.ag-cs-crab[data-ag-mascot-peek="1"] .ag-v2-mascot-actor::after {
+.ag-cs-crab[data-ag-mascot-peek="1"] .ag-v2-mascot-actor::after,
+.ag-cs-crab[data-ag-vram-reclaimed="1"] .ag-v2-mascot-actor::after {
   opacity: 0 !important;
 }
 
@@ -1379,7 +1380,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & .agy-composer-footer > div.flex-1 > button[aria-haspopup="menu"],
     & .agy-composer-footer [data-tooltip-id="input-send-button-record-tooltip"],
     & .agy-composer-footer [data-testid="voice-start-button"],
-    & :is([data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="send-button-submitting"], [data-testid="input-cancel-button"]) {
+    & :is([data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="send-button-submitting"], [data-testid="input-cancel-button"]) {
       border-radius: 8px !important;
       transition: background-color 60ms ease, color 60ms ease !important;
     }
