@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -589,4 +590,59 @@ test('AG 2.39.0 Settings chrome ignores display:none tabs in settings-main-scrol
   assert.equal(btnAppear.getAttribute('data-ag-cs-nav-active'), '1');
   assert.equal(btnAccount.getAttribute('data-ag-cs-nav-active'), null);
   assert.equal(btnGeneral.getAttribute('data-ag-cs-nav-active'), null);
+});
+
+test('AG 2.39.0 renderer-rpc-adapter RetrieveUserQuotaSummary resolves cloudCodeService when activeLs lacks it', async () => {
+  const { buildRendererRpcExpression } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
+  const expr = buildRendererRpcExpression('RetrieveUserQuotaSummary', { forceRefresh: true });
+  let calledWith = null;
+  const fakeLs = { getUserStatus: async () => ({}), getCascadeTrajectory: async () => ({}) };
+  const fakeCloudCode = {
+    retrieveUserQuotaSummary: async (force) => {
+      calledWith = force;
+      return {
+        response: {
+          groups: [
+            {
+              displayName: 'Gemini Models',
+              buckets: [
+                { bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.94 }, resetTime: { seconds: '1796841508', nanos: 0 } },
+                { bucketId: 'gemini-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0.34 }, resetTime: { seconds: '1797112330', nanos: 0 } },
+              ],
+            },
+          ],
+        },
+      };
+    },
+  };
+  const fiber = {
+    memoizedProps: { value: fakeLs },
+    memoizedState: { memoizedState: { current: { services: { core: { cloudCodeService: fakeCloudCode } } } }, next: null },
+    child: null,
+    sibling: null,
+  };
+  const rootEl = { __reactContainer$test: fiber };
+  const sandbox = {
+    globalThis: {},
+    document: { getElementById: (id) => (id === 'root' ? rootEl : null), body: rootEl },
+    WeakRef,
+    Set,
+    Map,
+    Object,
+    Array,
+    Number,
+    String,
+    Boolean,
+    Date,
+    Math,
+    RegExp,
+    JSON,
+  };
+  sandbox.window = sandbox.globalThis;
+  const res = await vm.runInNewContext(expr, sandbox);
+  assert.equal(calledWith, true);
+  assert.equal(res.ok, true);
+  assert.equal(res.data.response.groups.length, 1);
+  assert.equal(res.data.response.groups[0].buckets.length, 2);
+  assert.equal(res.data.response.groups[0].buckets[1].window, 'weekly');
 });

@@ -572,6 +572,84 @@ export function buildRendererRpcExpression(method, body = {}) {
     const saveCachedLs = (v) => saveCachedRef('__agPrismLsRef', v);
     const saveCachedStore = (st) => saveCachedRef('__agPrismStoreRef', st);
     const saveCachedAgentMgr = (mgr) => saveCachedRef('__agPrismAgentMgrRef', mgr);
+    const clearCachedQuotaSvc = () => {
+      clearCachedRef('__agPrismQuotaSvcRef');
+      try { if (g) delete g.__agPrismQuotaSvcMode; } catch {}
+    };
+    const saveCachedQuotaSvc = (svc, mode) => {
+      saveCachedRef('__agPrismQuotaSvcRef', svc);
+      try {
+        if (g) Object.defineProperty(g, '__agPrismQuotaSvcMode', { value: mode, configurable: true, writable: true, enumerable: false });
+      } catch {
+        try { if (g) g.__agPrismQuotaSvcMode = mode; } catch {}
+      }
+    };
+    const findQuotaCaller = (forceRescan = false) => {
+      if (!forceRescan) {
+        try {
+          const cached = readCachedRef('__agPrismQuotaSvcRef');
+          if (cached && typeof cached.retrieveUserQuotaSummary === 'function') {
+            return { svc: cached, mode: (g && g.__agPrismQuotaSvcMode) || 'bool', fromCache: true };
+          }
+          if (g && g.__agPrismQuotaSvcRef) clearCachedQuotaSvc();
+        } catch {}
+      }
+      const root = typeof document !== 'undefined' && document ? (document.getElementById('root') || document.body) : null;
+      if (!root) return null;
+      const fk = Object.keys(root).find((k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
+      if (!fk || !root[fk]) return null;
+      const start = root[fk].current || root[fk];
+      const q = [start];
+      const seen = new Set();
+      let visited = 0;
+      let fallbackLs = null;
+      while (q.length && visited < 400) {
+        const f = q.shift();
+        if (!f || seen.has(f)) continue;
+        seen.add(f);
+        visited += 1;
+        for (let ms = f.memoizedState; ms; ms = ms.next) {
+          const cur = ms.memoizedState && ms.memoizedState.current;
+          if (!cur || typeof cur !== 'object') continue;
+          if (cur.store && typeof cur.store.getState === 'function') saveCachedStore(cur.store);
+          const core = cur.services && cur.services.core;
+          if (core && typeof core === 'object') {
+            const ccs = core.cloudCodeService;
+            if (ccs && typeof ccs.retrieveUserQuotaSummary === 'function') {
+              saveCachedQuotaSvc(ccs, 'bool');
+              return { svc: ccs, mode: 'bool', fromCache: false };
+            }
+            const rawLs = core.authService && core.authService._lsClient;
+            if (rawLs && typeof rawLs.retrieveUserQuotaSummary === 'function' && !fallbackLs) {
+              fallbackLs = rawLs;
+            }
+          }
+        }
+        const ctxVal = f.memoizedProps && f.memoizedProps.value;
+        if (ctxVal && typeof ctxVal === 'object' && typeof ctxVal.retrieveUserQuotaSummary === 'function' && !fallbackLs) {
+          fallbackLs = ctxVal;
+        }
+        if (f.child) q.push(f.child);
+        if (f.sibling) q.push(f.sibling);
+      }
+      if (fallbackLs) {
+        const mode = typeof fallbackLs.getUserStatus === 'function' ? 'obj' : 'bool';
+        saveCachedQuotaSvc(fallbackLs, mode);
+        return { svc: fallbackLs, mode, fromCache: false };
+      }
+      return null;
+    };
+    const readReduxQuotaFallback = () => {
+      try {
+        const st = readCachedRef('__agPrismStoreRef');
+        const queries = st && typeof st.getState === 'function' ? st.getState()?.modelQuotaApi?.queries : null;
+        if (!queries || typeof queries !== 'object') return null;
+        const entry = queries.all || Object.values(queries).find((x) => x && x.data && Array.isArray(x.data.groups));
+        return entry && entry.data && Array.isArray(entry.data.groups) ? entry.data : null;
+      } catch {
+        return null;
+      }
+    };
     let usedCache = false;
     const findLs = (forceRescan = false) => {
       if (!forceRescan) {
@@ -1134,8 +1212,39 @@ export function buildRendererRpcExpression(method, body = {}) {
         };
       }
       if (params.method === 'RetrieveUserQuotaSummary') {
-        const r = await activeLs.retrieveUserQuotaSummary(params.forceRefresh ? { forceRefresh: true } : {});
-        const root = (r && r.response) || r || {};
+        let r = null;
+        if (typeof activeLs.retrieveUserQuotaSummary === 'function') {
+          r = await activeLs.retrieveUserQuotaSummary(params.forceRefresh ? { forceRefresh: true } : {});
+        } else {
+          const invokeCaller = async (caller) =>
+            caller.mode === 'bool'
+              ? await caller.svc.retrieveUserQuotaSummary(Boolean(params.forceRefresh))
+              : await caller.svc.retrieveUserQuotaSummary(params.forceRefresh ? { forceRefresh: true } : {});
+          let caller = findQuotaCaller(false);
+          if (caller) {
+            try {
+              r = await invokeCaller(caller);
+            } catch (callErr) {
+              if (caller.fromCache) {
+                clearCachedQuotaSvc();
+                caller = findQuotaCaller(true);
+                if (caller) r = await invokeCaller(caller);
+              }
+              if (!r) {
+                r = readReduxQuotaFallback();
+                if (!r) throw callErr;
+              }
+            }
+          } else {
+            r = readReduxQuotaFallback();
+            if (!r) return { ok: false, error: 'renderer_quota_unavailable' };
+          }
+        }
+        let root = (r && r.response) || r || {};
+        if (!Array.isArray(root.groups) || !root.groups.length) {
+          const reduxFb = readReduxQuotaFallback();
+          if (reduxFb && Array.isArray(reduxFb.groups) && reduxFb.groups.length) root = reduxFb;
+        }
         const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
           displayName: g && g.displayName,
           description: g && g.description,
