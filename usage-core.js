@@ -603,6 +603,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     const ww = group.windows?.weekly?.id || group.weekly?.id || '';
     const hay = `${group.id || ''} ${group.name || ''} ${group.description || ''} ${w5} ${ww}`.toLowerCase();
     if (/argon|wtu/.test(hay)) return 'gemini-argon';
+    if (/orchestrat/.test(hay)) return 'orchestrator';
     if (/claude|anthropic|gpt|openai/.test(hay)) return 'claude';
     if (/gemini|google/.test(hay)) return 'gemini';
     return 'other';
@@ -630,7 +631,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     }
     const byK = (k) => list.find((g) => quotaGroupKind(g) === k);
     const modelStr = (Array.isArray(models) ? models.join(' ') : String(models || '')).toLowerCase();
-    const pick = /argon/.test(modelStr)
+    const pick = /orchestrat/.test(modelStr)
+      ? byK('orchestrator') || byK('gemini')
+      : /argon/.test(modelStr)
       ? byK('gemini-argon') || byK('gemini')
       : /claude|anthropic|sonnet|opus|haiku|gpt|openai|o1|o3|o4/.test(modelStr)
       ? byK('claude')

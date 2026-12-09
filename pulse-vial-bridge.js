@@ -211,7 +211,7 @@
     '.pv-qrow[data-warn="2"] .pv-qs{background:linear-gradient(90deg,#dc2626,var(--er))!important}',
     '.pv-qval{font-size:10px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--ch);white-space:nowrap;text-align:right;min-width:76px}',
     '.pv-qtask{align-self:flex-start;display:inline-flex;align-items:center;gap:5px;margin-top:1px;padding:2px 8px;background:var(--ct);border:1px solid var(--d);color:var(--mu);font-size:9.5px;line-height:1.35;font-variant-numeric:tabular-nums}',
-    '.bar .chip:focus-visible{outline:2px solid var(--ac,#2589ff)!important;outline-offset:2px!important}',
+    ':is(.bar .chip,.pv-qtab,button):focus-visible{outline:none!important;box-shadow:none!important}',
     ':host([data-t~="5"]) .bar .chip[data-card="context"]{width:24px!important;min-width:24px!important;height:24px!important;padding:0!important;gap:0!important;border-radius:99px!important;justify-content:center!important}',
     ':host([data-ag-prism-fallback="1"]) .bar .chip:is([data-card="speed"],[data-card="cache"]),:host([data-ag-prism-fallback="1"]) #context-ring::after,:host([data-ag-prism-fallback="1"][data-pv-mode="bar"]) :is(#context-fill,#context-summary,#context-tokens,.pv-bw,.pv-pace,.pv-qtask){display:none!important}',
     ':host([data-ag-prism-fallback="1"]) #context-ring{display:inline-flex!important;align-items:center!important;justify-content:center!important;width:15px!important;height:15px!important;background:none!important}',
@@ -388,9 +388,10 @@
     const gn = g?.name || g?.id;
     const s = `${g?.id || ''} ${gn || ''} ${w?.[W5]?.id || ''} ${w?.[WW]?.id || ''}`;
     if (/argon|wtu/i.test(s)) return ['argon', 'Argon', 'Gemini (Argon)'];
+    if (/orchestrat/i.test(s)) return ['orchestrator', 'Orchestrator', 'Orchestrator'];
     if (/claude|anthropic|gpt|openai/i.test(s)) return ['claude', 'Claude', 'Claude / GPT'];
     if (/gemini|google/i.test(s)) return ['gemini', 'Gemini', 'Gemini'];
-    return ['other', (gn || fb?.[0] || 'Quota').slice(0, 10), gn || fb?.[1] || 'Model Quota'];
+    return ['other', (gn || fb?.[0] || 'Quota').slice(0, 14), gn || fb?.[1] || 'Model Quota'];
   };
   const quotaRem = (b) => {
     const v = +(b?.remaining ?? b?.remainingFraction);
@@ -403,7 +404,7 @@
     [WW, g?.windows?.[WW] || g?.[WW]],
   ].filter((x) => quotaRem(x[1]) !== null);
   const pickQuotaGroup = (gs, ml, sel) => {
-    const k = /argon/i.test(ml) ? 'argon' : /claude|anthropic|sonnet|opus|haiku|gpt/i.test(ml) ? 'claude' : 'gemini';
+    const k = /orchestrat/i.test(ml) ? 'orchestrator' : /argon/i.test(ml) ? 'argon' : /claude|anthropic|sonnet|opus|haiku|gpt/i.test(ml) ? 'claude' : 'gemini';
     return (
       G.__agCsUsageCore?.chooseQuotaGroup?.(gs, ml, sel) ||
       gs.find((g) => sel && (g.id === sel || g.name === sel)) ||

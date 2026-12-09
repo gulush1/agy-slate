@@ -52,8 +52,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     }
 
     &:focus-visible {
-      outline: 2px solid var(--_fr);
-      outline-offset: 2px;
+      outline: none;
     }
   }
 
@@ -387,9 +386,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     transition: background-color 160ms ease, box-shadow 160ms ease;
 
     &:focus-within {
-      outline: 2px solid var(--primary, #669DF6);
-      outline-offset: 2px;
-      box-shadow: var(--_fh2);
+      outline: none;
     }
 
     &[data-switch-on="1"] {
@@ -890,7 +887,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
 
       &:focus-within {
-        outline: 2px solid rgba(255, 255, 255, .28);
+        outline: none;
         box-shadow: none;
       }
 

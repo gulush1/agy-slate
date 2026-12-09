@@ -22,7 +22,7 @@ html[data-ag-cs-style] {
   --ag-cs-tonal-3: #1A1E29;
   --ag-cs-tonal-4: #202534;
   --_tw: color-mix(in srgb, var(--primary, #669DF6) 8%, transparent);
-  --_fh2: 0 0 0 2px var(--_fr), 0 0 0 4px var(--_fh);
+  --_fh2: none;
   --_al: rgba(52, 168, 83, .12);
   --_aw2: rgba(52, 168, 83, .22);
   --_ab: #34A853;
@@ -399,9 +399,10 @@ html[data-ag-cs-style] {
     --color-sidebar-muted: var(--sidebar-muted) !important;
     --color-sidebar-secondary: var(--sidebar-secondary) !important;
     --fg-cursor: var(--primary) !important;
-    --focus-ring-color: color-mix(in srgb, var(--primary) 42%, transparent) !important;
-    --nux-focus-ring: color-mix(in srgb, var(--primary) 52%, transparent) !important;
-    --focus-ring-offset-color: var(--background) !important;
+    --focus-ring-color: transparent !important;
+    --nux-focus-ring: transparent !important;
+    --focus-ring-offset-color: transparent !important;
+    --sdk-search-focus-ring: transparent !important;
     --bg-selection: color-mix(in srgb, var(--primary) 24%, transparent) !important;
     --rt-color-dark: var(--ag-cs-tonal-4) !important;
     --rt-color-white: var(--foreground) !important;
@@ -416,8 +417,8 @@ html[data-ag-cs-style] {
     --ag-cs-border-2: var(--card-border);
     --ag-cs-hover-wash: var(--_sv);
     --_aw: color-mix(in srgb, var(--foreground) 9.5%, transparent);
-    --_fr: color-mix(in srgb, var(--primary) 38%, transparent);
-    --_fh: color-mix(in srgb, var(--primary) 14%, transparent);
+    --_fr: transparent;
+    --_fh: transparent;
     --ag-cs-accent: var(--primary);
     --_s8: color-mix(in srgb, var(--foreground) 16%, transparent);
     --_s9: color-mix(in srgb, var(--foreground) 30%, transparent);
@@ -509,7 +510,10 @@ html[data-ag-cs-style] {
     --ag-cs-menu-bg: #303030;
     --ag-cs-menu-bd: rgba(255, 255, 255, .08);
     --onyx-key: var(--ag-cs-tonal-3);
-    --nux-focus-ring: color-mix(in srgb, var(--primary, #669DF6) 40%, transparent);
+    --focus-ring-color: transparent !important;
+    --nux-focus-ring: transparent !important;
+    --focus-ring-offset-color: transparent !important;
+    --sdk-search-focus-ring: transparent !important;
     --editor-diff-inserted-line-background: var(--_al);
     --editor-diff-inserted-text-background: var(--_aw2);
     --editor-diff-removed-line-background: var(--_dl);
@@ -528,8 +532,8 @@ html[data-ag-cs-style] {
     --ag-cs-border-2: color-mix(in srgb, var(--foreground, #fff) 11%, transparent);
     --ag-cs-hover-wash: color-mix(in srgb, var(--foreground, #fff) 5.5%, transparent);
     --_aw: color-mix(in srgb, var(--foreground, #fff) 9%, transparent);
-    --_fr: color-mix(in srgb, var(--primary, #669DF6) 34%, transparent);
-    --_fh: color-mix(in srgb, var(--primary, #669DF6) 12%, transparent);
+    --_fr: transparent;
+    --_fh: transparent;
     --ag-cs-accent: var(--primary, #669DF6);
     --_sb: var(--primary, #669DF6);
     --_sg: none;

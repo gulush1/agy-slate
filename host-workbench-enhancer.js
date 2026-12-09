@@ -1738,7 +1738,7 @@
       { key: 'swarm', label: 'Swarm', labelRu: 'Рой', defaultOpen: false },
     ];
     const OV_EMBED_BTN_CLS =
-      'flex w-full items-center gap-1.5 rounded-lg border-none text-left outline-none focus-visible:ring-1 focus-visible:ring-ring bg-transparent py-1 pl-2 pr-1.5 group cursor-pointer';
+      'flex w-full items-center gap-1.5 rounded-lg border-none text-left outline-none bg-transparent py-1 pl-2 pr-1.5 group cursor-pointer';
     const OV_EMBED_LBL_CLS =
       'agy-hover-label text-sm opacity-50 font-medium select-none group-hover:opacity-100 transition-opacity';
     const ovEmbedOpenState = { context: true, swarm: false };

@@ -4620,8 +4620,6 @@
     'unread-ping': { easing: 'steps(20)', syncPhase: true, infiniteOnly: true },
     agentStateDot: { easing: 'steps(20)', syncPhase: true, infiniteOnly: true },
     agentStateCaret: { easing: 'steps(2)', syncPhase: false, infiniteOnly: true },
-    'ces-sweep': { easing: 'steps(36)', syncPhase: true, infiniteOnly: true },
-    'ces-star-sweep': { easing: 'steps(36)', syncPhase: true, infiniteOnly: true },
   };
   const pacedAnimOriginals = new WeakMap();
   const paceAnimationEffect = (anim) => {

@@ -22,8 +22,8 @@ html[data-ag-cs-style] {
 
     &:focus,
     &:focus-within {
-      border-color: color-mix(in srgb, var(--primary) 52%, transparent) !important;
-      box-shadow: var(--_fh2) !important;
+      border-color: rgba(255, 255, 255, .14) !important;
+      box-shadow: none !important;
     }
   }
 
@@ -429,8 +429,8 @@ html[data-ag-cs-style] {
 
     &:focus,
     &:focus-within {
-      border-color: color-mix(in srgb, var(--primary) 54%, var(--ag-cs-border-2)) !important;
-      box-shadow: var(--_fh2) !important;
+      border-color: var(--ag-cs-border-2) !important;
+      box-shadow: none !important;
     }
   }
 
@@ -450,7 +450,7 @@ html[data-ag-cs-style] {
     }
 
     &:focus-visible {
-      box-shadow: var(--_fh2) !important;
+      outline: none !important;
     }
   }
 
@@ -878,7 +878,8 @@ html[data-ag-cs-style] {
     transition: background-color 140ms ease !important;
 
     &:focus-visible {
-      box-shadow: var(--_fh2) !important;
+      outline: none !important;
+      box-shadow: none !important;
     }
   }
 

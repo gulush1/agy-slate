@@ -621,7 +621,7 @@ html[data-ag-cs-style] {
 
     &:not(#_) :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"], button[aria-haspopup="menu"], [data-testid="voice-live-pill"], [data-testid="send-button"], [data-testid="input-cancel-button"]):focus-visible {
       outline: none !important;
-      box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 62%, transparent) !important;
+      box-shadow: none !important;
     }
   }
 
