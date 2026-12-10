@@ -1234,7 +1234,10 @@
     ga(de(), SB_COLLAPSED_ATTR) === '1' ||
     ga(qs(D, '[data-testid="sidebar-split"]'), SB_COLLAPSED_ATTR) === '1'
   );
+  let cachedSbRectEl = null, cachedSbRectVal = null;
+  const invalidateSbRectCache = () => { cachedSbRectEl = null; cachedSbRectVal = null; };
   const syncSidebarCollapsedAttr = (collapsed) => {
+    invalidateSbRectCache();
     sidebarCollapsedState = Boolean(collapsed);
     const html = de();
     if (html && ha(html, SB_COLLAPSED_ATTR)) ra(html, SB_COLLAPSED_ATTR);
@@ -2140,7 +2143,15 @@
     const sbEl = sbHint !== undefined ? sbHint : qs(D, '[data-testid="conversation-list-sidebar"]');
     const bars = D.body ? qa(D.body, ':scope > [data-testid="overlay-scrollbar"][data-orientation="vertical"]') : [];
     if (!bars.length) return { sbEl, ops: null };
-    const sbR = sbEl ? rc(sbEl) : null;
+    if (sbEl && cachedSbRectEl === sbEl && cachedSbRectVal) {
+      let anyChanged = false;
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i], rl = b.style?.left || '';
+        if (!rl || b.__agSbL !== rl || b.__agSbE !== sbEl) { anyChanged = true; break; }
+      }
+      if (!anyChanged) return { sbEl, ops: null };
+    }
+    const sbR = sbEl ? (cachedSbRectEl === sbEl && cachedSbRectVal ? cachedSbRectVal : (cachedSbRectEl = sbEl, cachedSbRectVal = rc(sbEl))) : null;
     const sbValid = !!(sbR && sbR.width >= 20 && sbR.height >= 40);
     const ops = [];
     for (let i = 0; i < bars.length; i++) {
@@ -2158,6 +2169,9 @@
             leftVal = br.left;
             topVal = br.top;
           }
+        } else {
+          bar.__agSbL = rawLeft;
+          bar.__agSbE = sbEl;
         }
         if (Number.isFinite(leftVal) && leftVal >= sbR.right - 36 && leftVal <= sbR.right + 8) {
           match = !Number.isFinite(topVal) || (topVal >= sbR.top - 24 && topVal <= sbR.bottom);
@@ -3318,6 +3332,7 @@
       CT(resizeEndTm);
       resizeEndTm = 0;
     }
+    invalidateSbRectCache();
     splitDragActive = false;
     const had = isResizingActive;
     isResizingActive = false;
@@ -4010,7 +4025,7 @@
     else { syncIsRaf = false; syncTimer = ST(run, D.hidden ? 50 : 96); }
   }
 
-  let lastStorePath = '';
+  let lastStorePath = '', lastStoreCid = '';
   function onStoreChanged() {
     if (D.hidden) {
       pendingHiddenFullSync = true;
@@ -4022,6 +4037,7 @@
     if (cfg.homeLayout === 'studio' && (homeStudioCtl.wasHero() || (pathChanged && qs(D, '.agy-home')))) {
       homeStudioCtl.scheduleUsageRollupRefresh(1800);
     }
+    let cidChanged = false;
     const st = cachedStore?.getState?.();
     if (st) {
       const cs = st.conversation?.convoState;
@@ -4042,8 +4058,11 @@
       ].join('|');
       if (snapKey === lastStoreSnapKey) return;
       lastStoreSnapKey = snapKey;
+      cidChanged = cid !== lastStoreCid;
+      lastStoreCid = cid;
     }
-    dirtyFlags.c = dirtyFlags.r = true;
+    if (pathChanged || cidChanged || !st) dirtyFlags.c = dirtyFlags.r = true;
+    else dirtyFlags.s = dirtyFlags.tk = true;
     scheduleSync();
   }
 
@@ -4109,7 +4128,29 @@
     probeUntil = freezeNowMs() + 550; lastFreezeAct = act; lastFreezeTgt = describeFreezeTarget(tgtEl); burstDrops = 0;
     if (!probeRaf && typeof W.requestAnimationFrame === 'function') { probePrev = 0; probeRaf = W.requestAnimationFrame(stepFreezeProbe); }
   };
-  const onWinWheelFreeze = (ev) => { try { if (!destroyed) armFreezeProbe('wheel', ev?.target); } catch {} };
+  let wheelGuardUntil = 0, wheelGuardX = -9999, wheelGuardY = -9999;
+  const onWinWheelFreeze = (ev) => {
+    try {
+      if (destroyed) return;
+      wheelGuardUntil = freezeNowMs() + 135;
+      if (ev) { wheelGuardX = Number(ev.clientX); wheelGuardY = Number(ev.clientY); }
+      armFreezeProbe('wheel', ev?.target);
+    } catch {}
+  };
+  const onWinPointerOver = (ev) => {
+    try {
+      if (destroyed || !(wheelGuardUntil > 0)) return;
+      if (freezeNowMs() >= wheelGuardUntil) { wheelGuardUntil = 0; return; }
+      if (ev && Number.isFinite(wheelGuardX) && (M.abs(Number(ev.clientX) - wheelGuardX) >= 2 || M.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
+        wheelGuardUntil = 0;
+        return;
+      }
+      const t = ev?.target;
+      if (t && isElementLike(t) && cl(t, '[data-testid="overlay-scrollbar"], [data-overlay-scrollbar-track]')) return;
+      ev?.stopImmediatePropagation?.();
+      ev?.stopPropagation?.();
+    } catch {}
+  };
   const addFreezePo = (opts, fn) => {
     try {
       const po = new W.PerformanceObserver((list) => { if (!isFreezePaused()) try { fn(list.getEntries()); } catch {} });
@@ -4158,32 +4199,22 @@
   let blurTm = 0;
   let blurWakeTm = 0;
   let paceBootRaf = 0;
-  let paceFocusRaf = 0;
-  const schedulePaceFocusRaf = () => {
-    if (destroyed || paceFocusRaf || typeof W.requestAnimationFrame !== 'function') return;
-    paceFocusRaf = W.requestAnimationFrame(() => {
-      paceFocusRaf = 0;
-      if (!destroyed) paceExistingAnimations();
-    });
-  };
   const clearWinBlur = () => {
     try {
       if (blurTm) { CT(blurTm); blurTm = 0; }
       const h = de();
       if (ha(h, BLUR_ATTR)) {
         runGuardedMut(() => ra(h, BLUR_ATTR));
-        try { msRig?.syncPowerState?.(); } catch {}
         if (!destroyed && !blurWakeTm) {
           blurWakeTm = ST(() => {
             blurWakeTm = 0;
             if (destroyed || D.hidden || ha(de(), BLUR_ATTR)) return;
+            try { msRig?.syncPowerState?.(); } catch {}
             try { W.__agPrismTelemetry?.refresh?.(); } catch {}
-            paceExistingAnimations();
             runPollCheck();
-          }, 0);
+          }, 80);
         }
       }
-      if (!destroyed && !D.hidden) schedulePaceFocusRaf();
     } catch {}
   };
   const wakeWinBlur = () => {
@@ -4197,7 +4228,8 @@
       cancelFreezeProbe();
       if (blurWakeTm) { CT(blurWakeTm); blurWakeTm = 0; }
       if (splitDragActive) {
-        splitDragActive = false;
+        invalidateSbRectCache();
+    splitDragActive = false;
         scheduleResizingEnd();
       }
       if (destroyed || blurTm) return;
@@ -4216,6 +4248,9 @@
   const onWinPointerMove = (ev) => {
     try {
       wakeWinBlur();
+      if (wheelGuardUntil > 0 && ev && (M.abs(Number(ev.clientX) - wheelGuardX) >= 2 || M.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
+        wheelGuardUntil = 0;
+      }
       if (destroyed || ha(de(), BLUR_ATTR)) return;
       if (ev) {
         lastPointerPos.x = Number(ev.clientX);
@@ -4226,7 +4261,8 @@
   const onWinPointerUp = () => {
     try {
       if (destroyed || !splitDragActive) return;
-      splitDragActive = false;
+      invalidateSbRectCache();
+    splitDragActive = false;
       scheduleResizingEnd();
     } catch {}
   };
@@ -4234,6 +4270,7 @@
   const onWinResize = () => {
     try {
       if (destroyed) return;
+      invalidateSbRectCache();
       const ovPlan = hostEnhancerCtl.measureOverviewChatCenter?.() || null;
       bumpResizingPulse();
       clearModelPosLock();
@@ -4380,7 +4417,7 @@
   const onWinClick = (ev) => {
     try {
       if (destroyed) return;
-      armFreezeProbe('click', ev?.target);
+      if (ev?.isTrusted !== false) armFreezeProbe('click', ev?.target);
       if (!ev?.target?.closest) return;
       const t = ev.target;
       const hitPulse = isPulseHostNode(t) ? t : cl(t, PULSE_HOST_SEL) || (isFn(ev.composedPath) ? ev.composedPath().find(isPulseHostNode) : null);
@@ -4412,6 +4449,7 @@
 
   const onDocPointerDown = (ev) => {
     try {
+      wheelGuardUntil = 0;
       wakeWinBlur();
       if (!destroyed) armFreezeProbe('pointerdown', ev?.target);
       const t = ev?.target;
@@ -4811,6 +4849,7 @@
   };
 
   const WIN_LISTENERS = [
+    ['pointerover', onWinPointerOver, true],
     ['pointermove', onWinPointerMove, CAP_PASSIVE],
     ['pointerup', onWinPointerUp, { passive: true }],
     ['pointercancel', onWinPointerUp, { passive: true }],
@@ -4838,8 +4877,8 @@
     if (modelLockRetryTm) { CT(modelLockRetryTm); modelLockRetryTm = 0; }
     if (blurWakeTm) { CT(blurWakeTm); blurWakeTm = 0; }
     if (paceBootRaf) { safe(() => W.cancelAnimationFrame?.(paceBootRaf)); paceBootRaf = 0; }
-    if (paceFocusRaf) { safe(() => W.cancelAnimationFrame?.(paceFocusRaf)); paceFocusRaf = 0; }
     if (animStartRaf) { safe(() => W.cancelAnimationFrame?.(animStartRaf)); animStartRaf = 0; }
+    invalidateSbRectCache();
     pendingAnimEls.clear();
     clearWinBlur();
     safe(() => {

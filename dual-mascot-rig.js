@@ -3304,17 +3304,34 @@
       if (!idleClipTimer && currentTickMs > 0 && !dozing && !reducedMotion) scheduleIdleClips();
       if (!isWindowBlurred()) renderAllFrames();
     };
+    let pwrWakeRaf = 0;
+    const schedWakeSyncPwr = () => {
+      if (disposed || pwrWakeRaf) return;
+      if (win && isFn(win.requestAnimationFrame)) {
+        pwrWakeRaf = win.requestAnimationFrame(() => {
+          pwrWakeRaf = 0;
+          if (!disposed) syncPwr();
+        });
+      } else {
+        syncPwr();
+      }
+    };
     const onWBlur = () => {
       if (disposed) return;
+      if (pwrWakeRaf && cAF) { try { cAF(pwrWakeRaf); } catch {} pwrWakeRaf = 0; }
       wb = true;
       for (let i = 0; i < dragReleaseHooks.length; i++) dragReleaseHooks[i]();
       syncHeartbeat();
     };
-    const onWFocus = () => { wb = false; syncPwr(); };
+    const onWFocus = () => { wb = false; schedWakeSyncPwr(); };
     if (win && isFn(win.addEventListener)) {
       win.addEventListener('blur', onWBlur);
       win.addEventListener('focus', onWFocus);
-      cleanups.push(() => { win.removeEventListener?.('blur', onWBlur); win.removeEventListener?.('focus', onWFocus); });
+      cleanups.push(() => {
+        if (pwrWakeRaf && cAF) { try { cAF(pwrWakeRaf); } catch {} pwrWakeRaf = 0; }
+        win.removeEventListener?.('blur', onWBlur);
+        win.removeEventListener?.('focus', onWFocus);
+      });
     }
     const MO0 = win?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
     if (MO0 && doc?.documentElement) {
@@ -3329,7 +3346,10 @@
           const hasPowerMut =
             !Array.isArray(records) ||
             records.some((r) => !r || !r.attributeName || r.attributeName === WB);
-          if (hasPowerMut) syncPwr();
+          if (hasPowerMut) {
+            if (isAttrB()) syncPwr();
+            else schedWakeSyncPwr();
+          }
         });
         mo.observe(doc.documentElement, { attributes: true, attributeFilter: [WB, RESIZE_ATTR] });
         cleanups.push(() => mo.disconnect());

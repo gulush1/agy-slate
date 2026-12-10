@@ -402,11 +402,11 @@
         queuedSet = new WeakSet();
         return;
       }
-      let budget = 3;
+      let budget = 1;
       const t0 = nowOf();
       const clickedParents = [];
       const seenScopes = new Set();
-      while (unfoldQueue.length > 0 && budget > 0 && nowOf() - t0 < 5) {
+      while (unfoldQueue.length > 0 && budget > 0 && nowOf() - t0 < 4) {
         const cb = unfoldQueue.pop();
         if (cb) queuedSet.delete(cb);
         if (tryClickUnfoldBtn(cb, clickedParents, seenScopes)) {
@@ -423,11 +423,11 @@
           unfoldNextRaf = rAF(() => {
             unfoldNextRaf = 0;
             if (!isDestroyed() && unfoldQueue.length > 0 && !unfoldTimer) {
-              unfoldTimer = ST(pumpUnfoldQueue, 0);
+              unfoldTimer = ST(pumpUnfoldQueue, 28);
             }
           });
         } else {
-          unfoldTimer = ST(pumpUnfoldQueue, 0);
+          unfoldTimer = ST(pumpUnfoldQueue, 28);
         }
       }
     };
@@ -451,12 +451,12 @@
     const flushPendingUnfoldClicks = (pendingClicks) => {
       if (!pendingClicks.length) return null;
       const hasRaf = typeof requestAnimationFrame === 'function';
-      const syncCap = hasRaf ? 3 : pendingClicks.length;
+      const syncCap = hasRaf ? 1 : pendingClicks.length;
       const t0 = nowOf();
       let clicked = 0;
       const unfoldedNodes = [];
       const seenScopes = new Set();
-      while (clicked < syncCap && pendingClicks.length > 0 && (!hasRaf || nowOf() - t0 < 6)) {
+      while (clicked < syncCap && pendingClicks.length > 0 && (!hasRaf || nowOf() - t0 < 4)) {
         const cb = pendingClicks.pop();
         if (tryClickUnfoldBtn(cb, unfoldedNodes, seenScopes)) {
           clicked++;
@@ -474,11 +474,11 @@
           unfoldNextRaf = rAF(() => {
             unfoldNextRaf = 0;
             if (!isDestroyed() && unfoldQueue.length > 0 && !unfoldTimer) {
-              unfoldTimer = ST(pumpUnfoldQueue, 0);
+              unfoldTimer = ST(pumpUnfoldQueue, 28);
             }
           });
         } else {
-          unfoldTimer = ST(pumpUnfoldQueue, 0);
+          unfoldTimer = ST(pumpUnfoldQueue, 28);
         }
       }
       return unfoldedNodes.length > 0 ? unfoldedNodes : null;
@@ -505,7 +505,18 @@
         for (const btn of outers) processOuterWf(btn, pendingClicks);
         return flushPendingUnfoldClicks(pendingClicks);
       }
-      for (const btn of qsa(d, '[data-testid="worked-for-collapsible"]')) processOuterWf(btn, pendingClicks);
+      const views = findFormalConvViews();
+      if (views.length > 0) {
+        for (let v = 0; v < views.length; v++) {
+          const btns = qsa(views[v], '[data-testid="worked-for-collapsible"]:not(.hidden)');
+          const tail = btns.length > 3 ? btns.slice(-3) : btns;
+          for (let i = 0; i < tail.length; i++) processOuterWf(tail[i], pendingClicks);
+        }
+      } else {
+        const btns = qsa(d, '[data-testid="worked-for-collapsible"]');
+        const tail = btns.length > 3 ? btns.slice(-3) : btns;
+        for (let i = 0; i < tail.length; i++) processOuterWf(tail[i], pendingClicks);
+      }
       return flushPendingUnfoldClicks(pendingClicks);
     };
 
