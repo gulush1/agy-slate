@@ -4141,7 +4141,7 @@
     try {
       if (destroyed || !(wheelGuardUntil > 0)) return;
       if (freezeNowMs() >= wheelGuardUntil) { wheelGuardUntil = 0; return; }
-      if (ev && Number.isFinite(wheelGuardX) && (M.abs(Number(ev.clientX) - wheelGuardX) >= 2 || M.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
+      if (ev && Number.isFinite(wheelGuardX) && (Math.abs(Number(ev.clientX) - wheelGuardX) >= 2 || Math.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
         wheelGuardUntil = 0;
         return;
       }
@@ -4248,7 +4248,7 @@
   const onWinPointerMove = (ev) => {
     try {
       wakeWinBlur();
-      if (wheelGuardUntil > 0 && ev && (M.abs(Number(ev.clientX) - wheelGuardX) >= 2 || M.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
+      if (wheelGuardUntil > 0 && ev && (Math.abs(Number(ev.clientX) - wheelGuardX) >= 2 || Math.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
         wheelGuardUntil = 0;
       }
       if (destroyed || ha(de(), BLUR_ATTR)) return;
