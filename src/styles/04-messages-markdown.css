@@ -54,9 +54,15 @@ html[data-ag-cs-style] {
     box-shadow: none !important;
     border-radius: var(--ag-cs-r-sm) !important;
     padding: 3px 8px !important;
+    margin: 3px 0 !important;
     min-height: 26px !important;
+    gap: 6px !important;
     font-variant-numeric: tabular-nums !important;
     font-weight: 430;
+
+    &:hover {
+      background: var(--_wh) !important;
+    }
   }
 
   & [data-ag-coll-body="changed"] > div {
@@ -81,21 +87,21 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="changed-files-card-review"] {
-    height: 26px !important;
-    min-height: 26px !important;
-    padding: 0 9px !important;
-    border-radius: 7px !important;
+    height: 24px !important;
+    min-height: 24px !important;
+    padding: 0 6px !important;
+    border-radius: var(--ag-cs-r-sm) !important;
     font-size: 11.5px !important;
     font-weight: 500 !important;
     background: transparent !important;
-    border: 1px solid transparent !important;
+    border: 0 !important;
     box-shadow: none !important;
     color: var(--secondary-foreground) !important;
-    transition: var(--_t4) !important;
+    transition: color 90ms ease !important;
 
     &:hover {
-      background: rgba(255, 255, 255, .058) !important;
-      border-color: rgba(255, 255, 255, .085) !important;
+      background: transparent !important;
+      border-color: transparent !important;
       color: var(--foreground) !important;
     }
   }
@@ -157,7 +163,9 @@ html[data-ag-cs-style] {
     [data-testid="thinking-collapsible-trigger"],
     [data-testid="tool-group-collapsible"],
     [data-testid="progress-updates-collapsible"],
-    [data-testid="subagent-group-collapsible"]
+    [data-testid="subagent-group-collapsible"],
+    [data-testid="autoscroll-viewport"] div[aria-expanded]:not([data-testid]),
+    [data-testid="autoscroll-viewport"] button[aria-expanded]:not([data-testid]):not(.agy-button-icon)
   ) {
     background: transparent !important;
     border: 0 !important;
@@ -167,7 +175,7 @@ html[data-ag-cs-style] {
     align-self: flex-start !important;
     min-height: 26px !important;
     padding: 3px 8px !important;
-    margin: 0 !important;
+    margin: 3px 0 !important;
     border-radius: var(--ag-cs-r-sm) !important;
     font-size: 13.5px !important;
     line-height: 20px !important;
@@ -182,6 +190,10 @@ html[data-ag-cs-style] {
       font-size: 13.5px !important;
       line-height: 20px !important;
       font-weight: 400 !important;
+    }
+
+    & :is(div, span):hover {
+      background: transparent !important;
     }
 
     & [data-testid="tool-group-elapsed"] {
@@ -211,7 +223,7 @@ html[data-ag-cs-style] {
     min-height: 26px !important;
     height: auto !important;
     padding: 3px 8px !important;
-    margin: 0 !important;
+    margin: 3px 0 !important;
     border: 0 !important;
     background: transparent !important;
     display: inline-flex !important;
@@ -251,36 +263,20 @@ html[data-ag-cs-style] {
     align-items: center !important;
     gap: 7px !important;
 
-    &::before,
-    &::after {
-      content: "" !important;
-      width: 15px;
-      height: 15px;
-      -webkit-mask: var(--_m) center/contain no-repeat;
-      mask: var(--_m) center/contain no-repeat;
-      will-change: transform, opacity;
-      opacity: var(--_spo, 1);
-      animation: var(--_spa, var(--_sn) 2.6s cubic-bezier(.45, .05, .55, .95) infinite) !important;
-      animation-play-state: var(--ag-row-shimmer-play, running) !important;
-    }
-
     &::before {
+      content: "" !important;
       display: inline-block !important;
       flex: none !important;
-      background-color: var(--ag-cs-spin-a, var(--ag-cs-accent, #7BA8F8)) !important;
-      --_sn: ag-cs-prism-spin-a;
-      --_m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2c.6 6.4 3.6 9.4 10 10-6.4.6-9.4 3.6-10 10-.6-6.4-3.6-9.4-10-10 6.4-.6 9.4-3.6 10-10Z'/%3E%3C/svg%3E");
-    }
-
-    &::after {
-      position: absolute !important;
-      left: 8px;
-      top: 50%;
-      margin-top: -7.5px;
-      pointer-events: none;
-      background-color: var(--ag-cs-spin-b, #A882DC) !important;
-      --_sn: ag-cs-prism-spin-b;
-      --_m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath stroke='%23000' stroke-width='2.3' stroke-linecap='round' d='M6 6 9 9m9 9-3-3m3-9-3 3m-9 9 3-3'/%3E%3Ccircle cx='12' cy='12' r='2'/%3E%3C/svg%3E");
+      width: 13px !important;
+      height: 13px !important;
+      border-radius: 999px !important;
+      background-image: conic-gradient(from 0deg, transparent 16%, color-mix(in srgb, var(--foreground) 18%, transparent) 48%, color-mix(in srgb, var(--foreground) 76%, transparent) 100%) !important;
+      -webkit-mask-image: radial-gradient(farthest-side, transparent calc(100% - 1.8px), #000 calc(100% - 1.4px)) !important;
+      mask-image: radial-gradient(farthest-side, transparent calc(100% - 1.8px), #000 calc(100% - 1.4px)) !important;
+      transform-origin: center center !important;
+      will-change: transform !important;
+      animation: ag-cs-orbit-spin .85s linear infinite !important;
+      animation-play-state: var(--ag-row-shimmer-play, running) !important;
     }
   }
 
@@ -351,7 +347,7 @@ html[data-ag-cs-style] {
       min-height: 26px !important;
     }
 
-    & :is(div[aria-expanded]:not([data-testid]), button[aria-expanded]:not([data-testid]), [data-testid="progress-updates-collapsible"], [data-testid="subagent-group-collapsible"]) {
+    & :is(div[aria-expanded]:not([data-testid]), button[aria-expanded]:not([data-testid]):not(.agy-button-icon), [data-testid="progress-updates-collapsible"], [data-testid="subagent-group-collapsible"]) {
       background: transparent !important;
       border: 0 !important;
       box-shadow: none !important;
@@ -361,7 +357,7 @@ html[data-ag-cs-style] {
       align-self: flex-start !important;
       min-height: 26px !important;
       padding: 3px 8px !important;
-      margin: 0 !important;
+      margin: 1px 0 !important;
       gap: 6px !important;
       font-size: 13.5px !important;
       line-height: 20px !important;
@@ -372,6 +368,10 @@ html[data-ag-cs-style] {
         font-size: 13.5px !important;
         line-height: 20px !important;
         font-weight: 400 !important;
+      }
+
+      & :is(span, div):hover {
+        background: transparent !important;
       }
 
       &:hover {
@@ -391,6 +391,10 @@ html[data-ag-cs-style] {
     }
   }
 
+  & [data-ag-coll-body="tool"] > div > div:not([aria-expanded]):hover {
+    background: transparent !important;
+  }
+
   & [data-testid="worked-for-collapsible"]:not(.hidden) {
     position: absolute !important;
     width: 0 !important;
@@ -408,7 +412,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-ag-coll-body="worked"] {
-    margin: 0 !important;
+    margin: 2px 0 0 0 !important;
     padding: 0 !important;
     border: 0 !important;
     border-left: 0 !important;
@@ -428,8 +432,9 @@ html[data-ag-cs-style] {
       gap: 2px !important;
     }
 
-    & [data-testid="tool-group-collapsible"] {
-      margin-left: 0 !important;
+    & [data-testid="tool-group-collapsible"],
+    & div[aria-expanded]:not([data-testid]) {
+      margin: 3px 0 !important;
     }
   }
 
@@ -859,8 +864,8 @@ html[data-ag-cs-style] {
   }
 
   & :is([data-testid="artifact-card"], [data-testid="bubble-artifact-card"], .artifact-card, [data-testid="inline-card"]):hover {
-    background-color: var(--_kh, rgba(255, 255, 255, .022)) !important;
-    border-color: rgba(255, 255, 255, .085) !important;
+    background-color: var(--_k0) !important;
+    border-color: rgba(255, 255, 255, .10) !important;
   }
 
   & :is([data-testid="artifact-card"], [data-testid="bubble-artifact-card"]) button:not(.proceed-button) {
@@ -945,15 +950,15 @@ html[data-ag-cs-style] {
     & > div:first-child:not(.divide-y) {
       background-color: var(--_tb) !important;
       border-bottom: 1px solid var(--ag-cs-border-1) !important;
-      padding: 6px 12px !important;
+      padding: 7px 12px !important;
       font-size: 12px !important;
       font-weight: 500 !important;
       color: var(--muted-foreground) !important;
       gap: 7px !important;
 
       & svg {
-        color: var(--ag-cs-accent) !important;
-        opacity: .92 !important;
+        color: var(--muted-foreground) !important;
+        opacity: .72 !important;
       }
     }
 
@@ -963,26 +968,26 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="ask-question-entry-readonly"] {
-    padding: 10px 12px !important;
-    gap: 6px !important;
+    padding: 11px 13px !important;
+    gap: 8px !important;
 
     & > * {
-      line-height: 1.45 !important;
+      line-height: 1.48 !important;
     }
 
     & > :first-child {
-      font-size: 13px !important;
+      font-size: 13.5px !important;
       font-weight: 550 !important;
       color: var(--foreground) !important;
     }
 
     & > :not(:first-child) {
       margin-top: 2px !important;
-      padding: 5px 10px !important;
-      border-left: 2px solid color-mix(in srgb, var(--ag-cs-accent) 65%, transparent) !important;
-      border-radius: 0 var(--ag-cs-r-btn-sm) var(--ag-cs-r-btn-sm) 0 !important;
-      background-color: var(--_tb) !important;
-      font-size: 12.75px !important;
+      padding: 7px 11px !important;
+      border: 1px solid color-mix(in srgb, var(--foreground) 7.5%, transparent) !important;
+      border-radius: var(--ag-cs-r-btn, 8px) !important;
+      background-color: color-mix(in srgb, var(--foreground) 3.4%, transparent) !important;
+      font-size: 13px !important;
       color: var(--secondary-foreground) !important;
     }
   }
@@ -1168,7 +1173,7 @@ html[data-ag-cs-style][data-ag-cs-chat-font="serif"] [data-testid="agent-respons
 html[data-ag-cs-style][data-ag-cs-chat-font="serif"]:not(#_) :is([data-ag-cs-qcard="1"], [data-testid="ask-question-entry-readonly"], [data-testid="inline-card"], [data-testid="battle-winner-survey"], [data-testid="interaction-takeover-card"], .ag-viz-root) {
   font-family: var(--font-sans) !important;
 
-  & :is(.leading-relaxed, div, p, li, span, a, strong, b, em, button, label) {
+  & :is(.leading-relaxed, div, p, li, span, a, strong, b, em, button, label):not(.ag-viz-wf-pill):not(.ag-viz-wf-pill-txt):not(.ag-viz-wf-meta):not(.ag-viz-wf-ruler):not(.ag-viz-wf-dur):not(.ag-viz-w-meta):not(.ag-viz-more) {
     font-family: var(--font-sans) !important;
   }
 
@@ -1276,10 +1281,6 @@ html[data-ag-cs-style] {
     & > ol {
       gap: 9px !important;
     }
-
-    &[data-ag-sp-running="1"] {
-      border-color: color-mix(in srgb, var(--ag-cs-accent) 36%, var(--_kb)) !important;
-    }
   }
 
   & [data-testid="step-plan-item"] {
@@ -1329,7 +1330,7 @@ html[data-ag-cs-style] {
     }
 
     &[data-status="in_progress"] {
-      --_sc: var(--ag-cs-accent, var(--primary));
+      --_sc: color-mix(in srgb, var(--foreground) 80%, transparent);
       --_st: var(--foreground);
       --_fw: 400;
 
@@ -1465,12 +1466,12 @@ html[data-ag-cs-style] {
     animation: ag-cs-orbit-spin .85s linear infinite !important;
   }
 
-  & [data-testid="step-plan-chip"] {
-    margin-left: 4px !important;
+  &:not(#_) [data-testid="step-plan-chip"] {
+    margin: 3px 0 !important;
     min-height: 26px !important;
     height: 26px !important;
-    padding-top: 3px !important;
-    padding-bottom: 3px !important;
+    padding: 3px 8px !important;
+    border-radius: var(--ag-cs-r-sm) !important;
     gap: 6px !important;
     border: 0 !important;
     outline: none !important;
@@ -1483,7 +1484,7 @@ html[data-ag-cs-style] {
     color: var(--muted-foreground) !important;
 
     & > svg circle:last-child {
-      stroke: var(--primary) !important;
+      stroke: color-mix(in srgb, var(--foreground) 72%, transparent) !important;
     }
   }
 }

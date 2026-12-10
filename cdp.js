@@ -9055,7 +9055,9 @@ function buildChatExecVizChannelExpression(config = null, opts = null) {
       window.__agPrismExecVizHash = hash;
       globalThis.__agPrismExecVizHash = hash;
     }
-    try { window.__agPrismExecViz?.mount?.(); } catch {}
+    if (typeof document !== 'undefined' && document.documentElement) {
+      try { window.__agPrismExecViz?.mount?.(); } catch {}
+    }
     if (typeof document !== 'undefined' && document.readyState === 'loading') {
       document.addEventListener?.('DOMContentLoaded', () => { try { window.__agPrismExecViz?.mount?.(); } catch {} }, { once: true });
     }

@@ -1,9 +1,6 @@
 /* 10-light-theme.css - Daylight theme surface, popup, contrast, and semantic color overrides */
 html[data-ag-cs-style][data-ag-cs-theme="light"],
 html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
-  --ag-cs-spin-a: #2563EB;
-  --ag-cs-spin-b: #7C3AED;
-
   & :is([data-testid="conversation-navigator-turn"], [data-testid="conversation-navigator-group"]) > span {
     opacity: var(--ag-nav-o, .68);
   }
@@ -329,8 +326,8 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
   }
 
   & [data-testid="changed-files-card-review"]:hover {
-    background: rgba(15, 23, 42, .055) !important;
-    border-color: rgba(15, 23, 42, .10) !important;
+    background: transparent !important;
+    border-color: transparent !important;
   }
 
   & [data-ag-cs-qcard="1"] > div:first-child:not(.divide-y),
@@ -389,10 +386,6 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
   & [data-ag-cs-overview-shell="1"][data-ag-overview-running="1"] {
     border-color: rgba(15, 23, 42, .14) !important;
     background-image: none !important;
-  }
-
-  & [data-testid="step-plan"][data-ag-sp-running="1"] {
-    border-color: color-mix(in srgb, var(--ag-cs-accent) 36%, rgba(15, 23, 42, .12)) !important;
   }
 
   & :is([data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]) :is(blockquote, .markdown-alert) {
@@ -590,10 +583,4 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
       background-color: var(--ag-tr-hov-bg, transparent) !important;
     }
   }
-}
-
-html[data-ag-cs-style][data-ag-cs-palette="claude"][data-ag-cs-theme="light"],
-html[data-ag-cs-style][data-ag-cs-palette="claude"] > body:is(.theme-light, .light-theme, .light) {
-  --ag-cs-spin-a: #C6613F;
-  --ag-cs-spin-b: #E08F72;
 }

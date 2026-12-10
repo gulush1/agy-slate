@@ -472,10 +472,13 @@
         leftPct,
         widthPct,
       });
-      sigParts.push(`${it.id}@${it.kind}:${it.status}:${it.startMs}:${it.durationMs}`);
+      const sigDur = hasRunning && it.status === 'running' ? Math.floor(it.durationMs / 1000) : it.durationMs;
+      sigParts.push(`${it.id}@${it.kind}:${it.status}:${it.startMs}:${sigDur}`);
     }
 
-    const sig = `${items.length}:${hasRunning ? 1 : 0}:${totalMs}:${workMs}:${maxConcurrency}:${sigParts.join(',')}`;
+    const sigTotal = hasRunning ? Math.floor(totalMs / 1000) : totalMs;
+    const sigWork = hasRunning ? Math.floor(workMs / 1000) : workMs;
+    const sig = `${items.length}:${hasRunning ? 1 : 0}:${sigTotal}:${sigWork}:${maxConcurrency}:${sigParts.join(',')}`;
     return {
       items,
       totalMs,
@@ -1132,42 +1135,57 @@
     let pill = host.querySelector?.('.ag-viz-wf-pill');
     let panel = host.querySelector?.('.ag-viz-wf-panel');
 
-    if (host.__agVizSig === data.sig && host.__agVizLang === langKey && pill && panel) {
+    const pillFresh = host.__agVizPillSig === data.sig && host.__agVizLang === langKey && Boolean(pill);
+    const panelFresh = !isOpen || (host.__agVizPanelSig === data.sig && host.__agVizLang === langKey && Boolean(panel));
+    if (pillFresh && panelFresh) {
       setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
       setAttrIfChanged(pill, 'aria-label', isOpen ? ui.hideTimeline : ui.showTimeline);
       pill.title = isOpen ? ui.hideTimeline : ui.showTimeline;
-      panel.hidden = !isOpen;
+      if (panel) panel.hidden = !isOpen;
       return;
     }
 
-    host.__agVizSig = data.sig;
     host.__agVizLang = langKey;
 
-    if (!pill) {
-      pill = markNoTranslate(doc.createElement('button'));
-      pill.type = 'button';
-      pill.className = 'ag-viz-wf-pill';
-      pill.setAttribute('data-testid', 'ag-viz-wf-pill');
-      pill.setAttribute('data-no-press-spring', '1');
-      host.appendChild(pill);
+    if (!pillFresh) {
+      host.__agVizPillSig = data.sig;
+      if (!pill) {
+        pill = markNoTranslate(doc.createElement('button'));
+        pill.type = 'button';
+        pill.className = 'ag-viz-wf-pill';
+        pill.setAttribute('data-testid', 'ag-viz-wf-pill');
+        pill.setAttribute('data-no-press-spring', '1');
+        host.appendChild(pill);
+      }
+      pill.textContent = '';
+      setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
+      setAttrIfChanged(pill, 'aria-label', isOpen ? ui.hideTimeline : ui.showTimeline);
+      pill.title = isOpen ? ui.hideTimeline : ui.showTimeline;
+      if (data.hasRunning) {
+        const dot = doc.createElement('span');
+        dot.className = 'ag-viz-dot';
+        dot.setAttribute('data-status', 'running');
+        pill.appendChild(dot);
+      } else {
+        pill.appendChild(createGanttGlyphSvg(doc, data.items));
+      }
+      const pillTxt = doc.createElement('span');
+      pillTxt.className = 'ag-viz-wf-pill-txt';
+      const spdStr = data.hasParallel && data.speedup > 1 ? ` · ${data.speedup}×` : '';
+      pillTxt.textContent = `${data.items.length} · ${formatDurationMs(data.totalMs)}${spdStr}`;
+      pill.appendChild(pillTxt);
+    } else if (pill) {
+      setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
+      setAttrIfChanged(pill, 'aria-label', isOpen ? ui.hideTimeline : ui.showTimeline);
+      pill.title = isOpen ? ui.hideTimeline : ui.showTimeline;
     }
-    pill.textContent = '';
-    setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
-    setAttrIfChanged(pill, 'aria-label', isOpen ? ui.hideTimeline : ui.showTimeline);
-    pill.title = isOpen ? ui.hideTimeline : ui.showTimeline;
-    if (data.hasRunning) {
-      const dot = doc.createElement('span');
-      dot.className = 'ag-viz-dot';
-      dot.setAttribute('data-status', 'running');
-      pill.appendChild(dot);
-    } else {
-      pill.appendChild(createGanttGlyphSvg(doc, data.items));
+
+    if (!isOpen) {
+      if (panel) panel.hidden = true;
+      return;
     }
-    const pillTxt = doc.createElement('span');
-    pillTxt.className = 'ag-viz-wf-pill-txt';
-    const spdStr = data.hasParallel && data.speedup > 1 ? ` · ${data.speedup}×` : '';
-    pillTxt.textContent = `${data.items.length} · ${formatDurationMs(data.totalMs)}${spdStr}`;
-    pill.appendChild(pillTxt);
+
+    host.__agVizPanelSig = data.sig;
 
     if (!panel) {
       panel = markNoTranslate(doc.createElement('div'));
@@ -1368,42 +1386,54 @@
     let pill = host.querySelector?.('.ag-viz-graph-pill');
     let card = host.querySelector?.('.ag-viz-graph-card');
 
-    if (host.__agVizSig === data.sig && host.__agVizLang === langKey && pill && card) {
+    const pillFresh = host.__agVizPillSig === data.sig && host.__agVizLang === langKey && Boolean(pill);
+    const cardFresh = !isOpen || (host.__agVizPanelSig === data.sig && host.__agVizLang === langKey && Boolean(card));
+    if (pillFresh && cardFresh) {
       setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
-      card.hidden = !isOpen;
+      if (card) card.hidden = !isOpen;
       return;
     }
 
-    host.__agVizSig = data.sig;
     host.__agVizLang = langKey;
 
-    if (!pill) {
-      pill = markNoTranslate(doc.createElement('button'));
-      pill.type = 'button';
-      pill.className = 'ag-viz-graph-pill';
-      pill.setAttribute('data-testid', 'ag-viz-graph-pill');
-      pill.setAttribute('data-no-press-spring', '1');
-      host.appendChild(pill);
+    if (!pillFresh) {
+      host.__agVizPillSig = data.sig;
+      if (!pill) {
+        pill = markNoTranslate(doc.createElement('button'));
+        pill.type = 'button';
+        pill.className = 'ag-viz-graph-pill';
+        pill.setAttribute('data-testid', 'ag-viz-graph-pill');
+        pill.setAttribute('data-no-press-spring', '1');
+        host.appendChild(pill);
+      }
+      pill.textContent = '';
+      setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
+      if (data.activeCount > 0) {
+        const dot = doc.createElement('span');
+        dot.className = 'ag-viz-dot';
+        dot.setAttribute('data-status', 'running');
+        pill.appendChild(dot);
+      } else {
+        pill.appendChild(createBranchGlyphSvg(doc));
+      }
+      const pillTxt = doc.createElement('span');
+      const titleLabel = data.isSwarm ? ui.swarm : ui.subagents;
+      pillTxt.textContent = isDock
+        ? data.activeCount > 0
+          ? `${titleLabel} · ${data.activeCount} ${ui.live}`
+          : `${titleLabel} · ${data.totalCount}`
+        : `${data.totalCount}${data.activeCount > 0 ? ` · ${data.activeCount} ${ui.live}` : ''}`;
+      pill.appendChild(pillTxt);
+    } else if (pill) {
+      setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
     }
-    pill.textContent = '';
-    setAttrIfChanged(pill, 'aria-expanded', isOpen ? 'true' : 'false');
-    if (data.activeCount > 0) {
-      const dot = doc.createElement('span');
-      dot.className = 'ag-viz-dot';
-      dot.setAttribute('data-status', 'running');
-      pill.appendChild(dot);
-    } else {
-      pill.appendChild(createBranchGlyphSvg(doc));
-    }
-    const pillTxt = doc.createElement('span');
-    const titleLabel = data.isSwarm ? ui.swarm : ui.subagents;
-    pillTxt.textContent = isDock
-      ? data.activeCount > 0
-        ? `${titleLabel} · ${data.activeCount} ${ui.live}`
-        : `${titleLabel} · ${data.totalCount}`
-      : `${data.totalCount}${data.activeCount > 0 ? ` · ${data.activeCount} ${ui.live}` : ''}`;
-    pill.appendChild(pillTxt);
 
+    if (!isOpen) {
+      if (card) card.hidden = true;
+      return;
+    }
+
+    host.__agVizPanelSig = data.sig;
     if (!card) {
       card = markNoTranslate(doc.createElement('div'));
       card.className = 'ag-viz-graph-card';
@@ -1411,10 +1441,12 @@
     }
     if (hasLive) setAttrIfChanged(card, 'data-live', '1');
     else removeAttrIfPresent(card, 'data-live');
-    card.hidden = !isOpen;
+    card.hidden = false;
     card.textContent = '';
     populateGraphCardContent(doc, card, data, ui, false);
   }
+
+  const wfDataMemo = new WeakMap();
 
   function syncToolWaterfalls(doc, nowMs) {
     let anyRunning = false;
@@ -1448,7 +1480,11 @@
       );
 
       const steps = findStepsFromFiber(tg);
-      const data = extractWaterfallData(steps, tgRun, nowMs);
+      let data = !tgRun && steps ? wfDataMemo.get(steps) : null;
+      if (!data) {
+        data = extractWaterfallData(steps, tgRun, nowMs);
+        if (!tgRun && steps && !data.hasRunning) wfDataMemo.set(steps, data);
+      }
       let existingHost = null;
       for (const ch of parent.children || []) {
         if (ch.classList?.contains('ag-viz-wf-host')) {
@@ -1824,6 +1860,9 @@
         if (p) setAttrIfChanged(p, 'aria-expanded', next ? 'true' : 'false');
         if (pnl) pnl.hidden = !next;
       });
+      if (next && (!host?.querySelector?.('.ag-viz-wf-panel') || host.__agVizPanelSig !== host.__agVizPillSig)) {
+        runScanNow();
+      }
       return;
     }
 
@@ -1876,6 +1915,9 @@
         if (p) setAttrIfChanged(p, 'aria-expanded', next ? 'true' : 'false');
         if (c) c.hidden = !next;
       });
+      if (next && (!host.querySelector?.('.ag-viz-graph-card') || host.__agVizPanelSig !== host.__agVizPillSig)) {
+        runScanNow();
+      }
       return;
     }
 
@@ -1932,7 +1974,7 @@
   function runScanNow() {
     if (destroyed || !mounted) return;
     const doc = getDoc();
-    if (!doc) return;
+    if (!doc || doc.hidden) return;
     lastScanAt = Date.now();
     if (isFeatureDisabled(doc)) {
       hasAnyLiveRunning = false;
@@ -1945,8 +1987,9 @@
     let liveWf = false;
     let liveSub = false;
     runSelfMut(() => {
+      const staleWf = doc.querySelectorAll?.('.ag-viz-wf-host') || [];
+      for (let i = 0; i < staleWf.length; i++) staleWf[i].remove?.();
       liveSpin = syncLiveSpinAndQCards(doc);
-      liveWf = syncToolWaterfalls(doc, nowMs);
       liveSub = syncSubagentGraphs(doc, nowMs);
     });
     hasAnyLiveRunning = Boolean(liveSpin || liveWf || liveSub);
@@ -1969,7 +2012,7 @@
   }
 
   function scheduleScan(delayMs = 0) {
-    if (destroyed || !mounted) return;
+    if (destroyed || !mounted || getDoc()?.hidden) return;
     const now = Date.now();
     const wait = Math.max(delayMs, lastScanAt ? Math.max(0, 64 - (now - lastScanAt)) : 0);
     if (wait > 0) {
@@ -2073,18 +2116,18 @@
         doc.addEventListener('click', onDocClick, true);
         doc.addEventListener('visibilitychange', onVisibilityChange);
       }
-      const rootTarget = doc.documentElement || doc.body;
-      if (rootTarget && typeof MutationObserver === 'function') {
-        observer = new MutationObserver(onMutations);
-        try {
-          observer.observe(rootTarget, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['class', 'aria-expanded', 'data-cascade-id', 'data-ag-cs-exec-viz', 'data-ag-cs-lang'],
-          });
-        } catch {}
-      }
+    }
+    const rootTarget = doc.documentElement || doc.body;
+    if (!observer && rootTarget && typeof MutationObserver === 'function') {
+      observer = new MutationObserver(onMutations);
+      try {
+        observer.observe(rootTarget, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class', 'aria-expanded', 'data-cascade-id', 'data-ag-cs-exec-viz', 'data-ag-cs-lang'],
+        });
+      } catch {}
     }
 
     runScanNow();

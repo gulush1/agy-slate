@@ -70,55 +70,6 @@
   }
 }
 
-@keyframes ag-cs-prism-spin-a {
-  0% {
-    transform: rotate(0deg) scale(.86);
-  }
-
-  25% {
-    transform: rotate(90deg) scale(1.06);
-  }
-
-  50% {
-    transform: rotate(180deg) scale(.86);
-  }
-
-  75% {
-    transform: rotate(270deg) scale(1.06);
-  }
-
-  100% {
-    transform: rotate(360deg) scale(.86);
-  }
-}
-
-@keyframes ag-cs-prism-spin-b {
-  0% {
-    transform: rotate(45deg) scale(1.04);
-    opacity: .95;
-  }
-
-  25% {
-    transform: rotate(-45deg) scale(.72);
-    opacity: .45;
-  }
-
-  50% {
-    transform: rotate(-135deg) scale(1.04);
-    opacity: .95;
-  }
-
-  75% {
-    transform: rotate(-225deg) scale(.72);
-    opacity: .45;
-  }
-
-  100% {
-    transform: rotate(-315deg) scale(1.04);
-    opacity: .95;
-  }
-}
-
 html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_) {
   --ag-row-shimmer-play: paused;
 
@@ -144,11 +95,6 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
   ) {
     animation-play-state: paused !important;
   }
-}
-
-html[data-ag-cs-style][data-ag-cs-palette="claude"] {
-  --ag-cs-spin-a: #D97757;
-  --ag-cs-spin-b: #F0B49B;
 }
 
 html[data-ag-cs-style] {
@@ -228,8 +174,11 @@ html[data-ag-cs-style] {
     --ag-ease-spring: linear;
     --ag-spring-sidebar: linear;
     --_sa: none;
-    --_spa: none;
-    --_spo: .88;
+
+    & [data-testid="conversation-view"] :is([data-testid="agent-loading"], [data-testid="ephemeral-tool-status"], [data-testid="thinking-collapsible-trigger"][data-ag-cs-spark-streaming="1"], [data-ag-cs-live-spin="1"])::before {
+      animation: none !important;
+      opacity: .65 !important;
+    }
 
     & .ag-cs-smooth-caret[data-ag-cs-caret-visible="1"] {
       opacity: 1 !important;
@@ -270,8 +219,6 @@ html[data-ag-cs-style] {
     --ag-ease-spring: ease-out;
     --ag-spring-sidebar: ease-out;
     --ag-ease-out: ease-out;
-    --_spa: none;
-    --_spo: .88;
 
     & :is(
       .ag-cs-model-glyph,
@@ -626,9 +573,6 @@ html[data-ag-cs-style]:is([data-ag-cs-motion="off"], [data-ag-cs-win-blur="1"]) 
   }
 
   html[data-ag-cs-style]:not([data-ag-cs-motion="ultra"]):not([data-ag-cs-motion="standard"]) {
-    --_spa: none;
-    --_spo: .88;
-
     & :is(
       .agy-overlay,
       [data-ag-cs-overview-shell="1"],

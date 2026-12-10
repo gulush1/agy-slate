@@ -506,12 +506,12 @@ html[data-ag-cs-style] {
           height: 22px !important;
           padding: 0 !important;
           border-radius: 6px !important;
-          background: color-mix(in srgb, var(--foreground) 8%, var(--ag-row-solid)) !important;
+          background: transparent !important;
           color: var(--secondary-foreground) !important;
           transition: none !important;
 
           &:hover {
-            background: color-mix(in srgb, var(--foreground) 15%, var(--ag-row-solid)) !important;
+            background: transparent !important;
             color: var(--foreground) !important;
           }
 
@@ -1106,18 +1106,18 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         border-radius: 8px !important;
         background-color: var(--ag-kebab-bg, #2E2E2E) !important;
         background-image: none !important;
-        color: rgba(255, 255, 255, .64) !important;
+        color: rgba(255, 255, 255, .60) !important;
 
         &:hover {
-          background-color: var(--ag-kebab-hov, #3F3F3F) !important;
-          color: rgba(255, 255, 255, .96) !important;
+          background-color: var(--ag-kebab-bg, #2E2E2E) !important;
+          color: rgba(255, 255, 255, .98) !important;
         }
       }
     }
 
     &:not([data-ag-cs-sidebar-compact="on"]) :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
       min-height: 32px !important;
-      padding: 4px 6px 4px 10px !important;
+      padding: 4px 10px !important;
       font-size: 13.5px !important;
       line-height: 20px !important;
     }
@@ -1142,7 +1142,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       padding-inline: 0 !important;
 
       & > div {
-        padding: 3px 6px 5px 10px !important;
+        padding: 3px 10px 5px 10px !important;
       }
 
       & :is(h2, button) {

@@ -101,7 +101,7 @@ html[data-ag-cs-style] {
   background-color: var(--ag-viz-other, #8A8F9E);
 
   &[data-status="running"] {
-    background-color: var(--ag-cs-accent, var(--primary, #669DF6));
+    background-color: color-mix(in srgb, var(--foreground) 86%, transparent);
     will-change: transform, opacity;
     animation: ag-viz-dot-pulse 1.5s ease-in-out infinite;
   }
@@ -187,8 +187,8 @@ html[data-ag-cs-style] {
   }
 
   &[aria-expanded="true"] {
-    background-color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #669DF6)) 11%, transparent) !important;
-    border-color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #669DF6)) 34%, transparent) !important;
+    background-color: color-mix(in srgb, var(--foreground) 8%, transparent) !important;
+    border-color: color-mix(in srgb, var(--foreground) 16%, transparent) !important;
     color: var(--foreground, #F2F2F5) !important;
   }
 }
@@ -458,6 +458,10 @@ html[data-ag-cs-style] {
   padding: 9px 11px;
 }
 
+.ag-viz-graph-dock:not([data-live="1"]) {
+  display: none !important;
+}
+
 .ag-viz-graph-dock {
   contain: layout style;
   position: absolute;
@@ -541,7 +545,7 @@ html[data-ag-cs-style] {
 
   &[data-status="running"]::after,
   &[data-status="running"]::before {
-    background-color: var(--ag-viz-line-live, color-mix(in srgb, var(--primary, #669DF6) 46%, transparent));
+    background-color: color-mix(in srgb, var(--foreground) 28%, transparent);
   }
 }
 
@@ -572,8 +576,8 @@ html[data-ag-cs-style] {
   }
 
   &[data-status="running"] {
-    border-color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #669DF6)) 32%, var(--_kb, rgba(255, 255, 255, .08)));
-    background-color: color-mix(in srgb, var(--ag-cs-accent, var(--primary, #669DF6)) 7%, transparent);
+    border-color: color-mix(in srgb, var(--foreground) 15%, var(--_kb, rgba(255, 255, 255, .08)));
+    background-color: color-mix(in srgb, var(--foreground) 5.5%, transparent);
   }
 
   &[data-status="error"] {
