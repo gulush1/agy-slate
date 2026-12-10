@@ -1183,11 +1183,25 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       color: rgba(255, 255, 255, .95) !important;
     }
 
-    &:is([data-destructive="true"], .text-destructive, [data-testid*="delete"]) {
-      color: #F49090 !important;
+    &:is([data-destructive="true"], [data-danger="1"], .text-destructive, .text-error, [class*="text-red-"], [data-testid*="delete" i], [data-testid*="remove-item" i], [data-testid*="revoke" i], [data-testid*="uninstall" i]) {
+      color: var(--error, #F49090) !important;
 
-      &:is(:hover, [data-highlighted]) {
-        color: #F49090 !important;
+      & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
+        color: var(--error, #F49090) !important;
+      }
+
+      &:is(:hover, [data-highlighted], :focus-visible) {
+        background-color: color-mix(in srgb, var(--error, #F49090) 15%, transparent) !important;
+        color: var(--error, #F49090) !important;
+
+        & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
+          color: var(--error, #F49090) !important;
+          opacity: 1 !important;
+        }
+      }
+
+      &:active {
+        background-color: color-mix(in srgb, var(--error, #F49090) 22%, transparent) !important;
       }
     }
   }

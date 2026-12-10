@@ -737,9 +737,18 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
       color: var(--foreground);
     }
 
-    &[data-danger="1"]:hover:not(:disabled) {
+    &[data-danger="1"] {
       color: var(--error, #E5534B);
-      border-color: color-mix(in srgb, var(--error, #E5534B) 45%, var(--ag-cs-border-2));
+
+      & :is(svg, .material-symbols-outlined) {
+        color: currentColor;
+      }
+
+      &:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--error, #E5534B) 14%, transparent);
+        color: var(--error, #E5534B);
+        border-color: color-mix(in srgb, var(--error, #E5534B) 45%, var(--ag-cs-border-2));
+      }
     }
 
     &:active:not(:disabled) {
@@ -917,6 +926,20 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         background-color: rgba(255, 255, 255, .09);
         border-color: rgba(255, 255, 255, .16);
         color: #EDEDED;
+      }
+
+      &[data-danger="1"] {
+        color: var(--error, #F49090);
+
+        & :is(svg, .material-symbols-outlined) {
+          color: currentColor;
+        }
+
+        &:hover:not(:disabled) {
+          background-color: color-mix(in srgb, var(--error, #F49090) 15%, transparent);
+          border-color: color-mix(in srgb, var(--error, #F49090) 42%, transparent);
+          color: var(--error, #F49090);
+        }
       }
     }
 

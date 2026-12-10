@@ -92,6 +92,67 @@ html[data-ag-cs-style] {
       box-shadow: none !important;
       color: var(--foreground) !important;
     }
+
+    &:is([data-destructive="true"], [data-danger="1"], .text-destructive, .text-error, [class*="text-red-"], [data-testid*="delete" i], [data-testid*="remove-item" i], [data-testid*="revoke" i], [data-testid*="uninstall" i]) {
+      color: var(--error, #E5534B) !important;
+
+      & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
+        color: var(--error, #E5534B) !important;
+      }
+
+      &:is(:hover, [data-highlighted], :focus-visible) {
+        background-color: color-mix(in srgb, var(--error, #E5534B) 15%, transparent) !important;
+        color: var(--error, #E5534B) !important;
+
+        & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
+          color: var(--error, #E5534B) !important;
+          opacity: 1 !important;
+        }
+      }
+
+      &:active {
+        background-color: color-mix(in srgb, var(--error, #E5534B) 22%, transparent) !important;
+      }
+    }
+  }
+
+  & :is(button, a.agy-button):is(
+    [data-destructive="true"],
+    [data-danger="1"],
+    .text-destructive,
+    .text-error,
+    [class*="text-red-"],
+    [class*="hover:text-error"],
+    [class*="hover:text-red-"],
+    [data-testid="conversation-delete-button"],
+    [data-testid="palette-delete-button"],
+    [data-testid="browser-history-delete-item"],
+    [data-testid="browser-site-data-delete"],
+    [data-testid="url-security-clear-site-data"],
+    [data-testid="comment-box-delete"],
+    [data-testid="comment-card-delete"],
+    [data-testid^="credential-delete-"]:not([data-testid$="-cancel"])
+  ):not([class*="bg-red-"]):not(.bg-error):not(.bg-destructive):not([role="menuitem"]) {
+    color: var(--error, #E5534B) !important;
+
+    & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
+      color: var(--error, #E5534B) !important;
+    }
+
+    &:hover:not(:disabled),
+    &:focus-visible:not(:disabled) {
+      background-color: color-mix(in srgb, var(--error, #E5534B) 14%, transparent) !important;
+      color: var(--error, #E5534B) !important;
+
+      & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
+        color: var(--error, #E5534B) !important;
+        opacity: 1 !important;
+      }
+    }
+
+    &:active:not(:disabled) {
+      background-color: color-mix(in srgb, var(--error, #E5534B) 22%, transparent) !important;
+    }
   }
 
   & .agy-overlay .agy-overlay-item {
