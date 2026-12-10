@@ -712,7 +712,7 @@ html[data-ag-cs-style] {
     }
   }
 
-  & :is(.agy-dialog, div[role="dialog"]:not(.agy-overlay):not(.ces-set)) {
+  & :is(.agy-dialog, div[role="dialog"]:not(.agy-overlay):not(.ces-set):not(#ag-prism-memory-modal):not(.ag-mem-shell)) {
     border-radius: 16px !important;
     background-color: var(--ag-cs-panel-bg, var(--card)) !important;
     background-image: radial-gradient(120% 72px at 50% 0%, rgba(255, 255, 255, .032), transparent 74%), linear-gradient(rgba(255, 255, 255, .015) 0%, transparent 36%) !important;
@@ -1250,7 +1250,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     box-shadow: 0 8px 24px rgba(0, 0, 0, .28) !important;
   }
 
-  & :is(div[role="dialog"][data-ag-cs-settings-dlg="1"], .agy-dialog, div[role="dialog"]:not(.agy-overlay):not(.ces-set)) {
+  & :is(div[role="dialog"][data-ag-cs-settings-dlg="1"], .agy-dialog, div[role="dialog"]:not(.agy-overlay):not(.ces-set):not(#ag-prism-memory-modal):not(.ag-mem-shell)) {
     background-color: #1F1F1F !important;
     background-image: none !important;
     border-radius: 16px !important;

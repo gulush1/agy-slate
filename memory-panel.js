@@ -1477,15 +1477,15 @@
 
       const overlay = mk('div');
       overlay.id = MODAL_ID;
-      overlay.setAttribute('role', 'dialog');
-      overlay.setAttribute('aria-modal', 'true');
-      overlay.setAttribute('aria-label', t.memory);
       overlay.setAttribute('translate', 'no');
       overlay.addEventListener('click', (e) => {
         if (e.target === overlay) close();
       });
 
       const shell = mk('div', 'ag-mem-shell');
+      shell.setAttribute('role', 'dialog');
+      shell.setAttribute('aria-modal', 'true');
+      shell.setAttribute('aria-label', t.memory);
       overlay.appendChild(shell);
 
       // Left Rail

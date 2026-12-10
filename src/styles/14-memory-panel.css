@@ -24,20 +24,20 @@
 
 :root,
 html[data-ag-cs-style] {
-  --ag-mem-bg: #1E1E1E;
-  --ag-mem-rail-bg: #181818;
+  --ag-mem-bg: #1F1F1F;
+  --ag-mem-rail-bg: #1F1F1F;
   --ag-mem-surface: #252525;
-  --ag-mem-surface-2: rgba(255, 255, 255, .055);
-  --ag-mem-input-bg: #161616;
-  --ag-mem-bd: rgba(255, 255, 255, .07);
-  --ag-mem-bd-strong: rgba(255, 255, 255, .14);
-  --ag-mem-hover: #2C2C2C;
-  --ag-mem-active: #343434;
+  --ag-mem-surface-2: rgba(255, 255, 255, .06);
+  --ag-mem-input-bg: #171717;
+  --ag-mem-bd: rgba(255, 255, 255, .08);
+  --ag-mem-bd-strong: rgba(255, 255, 255, .16);
+  --ag-mem-hover: rgba(255, 255, 255, .075);
+  --ag-mem-active: rgba(255, 255, 255, .15);
   --ag-mem-fg: var(--foreground, #EDEDED);
   --ag-mem-fg-2: var(--secondary-foreground, #C8C8CE);
   --ag-mem-muted: var(--muted-foreground, #8C8C94);
-  --ag-mem-scrim: rgba(0, 0, 0, .58);
-  --ag-mem-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06), 0 24px 64px -12px rgba(0, 0, 0, .72), 0 6px 20px rgba(0, 0, 0, .42);
+  --ag-mem-scrim: rgba(0, 0, 0, .50);
+  --ag-mem-shadow: 0 24px 60px -12px rgba(0, 0, 0, .65);
   --ag-mem-primary-bg: #EDEDED;
   --ag-mem-primary-fg: #141414;
   --ag-mem-primary-hov: #FFFFFF;
@@ -184,7 +184,12 @@ html[data-ag-cs-style] [data-ag-cs-sidebar-collapsed="1"] .ag-mem-sb-btn {
   justify-content: center;
   padding: 16px;
   box-sizing: border-box;
-  background-color: var(--ag-mem-scrim);
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background-color: var(--ag-mem-scrim) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
   font-family: var(--font-sans, system-ui, sans-serif);
   color: var(--ag-mem-fg);
   animation: ag-mem-fade-in 110ms cubic-bezier(.2, 0, 0, 1);
@@ -214,12 +219,12 @@ html[data-ag-cs-style] [data-ag-cs-sidebar-collapsed="1"] .ag-mem-sb-btn {
 }
 
 .ag-mem-shell {
-  width: min(940px, 92vw);
-  height: min(670px, 84vh);
+  width: min(1000px, 88vw);
+  height: min(700px, 84vh);
   display: flex;
   flex-direction: row;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: 16px;
   background-color: var(--ag-mem-bg);
   border: 1px solid var(--ag-mem-bd);
   box-shadow: var(--ag-mem-shadow);

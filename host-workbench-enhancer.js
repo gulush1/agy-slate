@@ -159,7 +159,16 @@
 
     run(() => {
       for (const dlg of dlgs) {
-        if (!dlg || tagU(dlg) !== 'DIV' || dlg.classList?.contains?.('agy-overlay') || ha(dlg, 'data-hover-card-popup')) continue;
+        if (
+          !dlg ||
+          tagU(dlg) !== 'DIV' ||
+          dlg.id === 'ag-prism-memory-modal' ||
+          dlg.classList?.contains?.('ag-mem-shell') ||
+          dlg.classList?.contains?.('agy-overlay') ||
+          ha(dlg, 'data-hover-card-popup')
+        ) {
+          continue;
+        }
         const scroller = qs(dlg, '[data-testid="settings-main-scroller"]');
         const sbNav = qs(dlg, '[data-testid="settings-sidebar"]');
         const contentRoot = scroller || dlg;

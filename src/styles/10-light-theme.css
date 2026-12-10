@@ -246,7 +246,7 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
     }
   }
 
-  & :is(.agy-dialog, div[role="dialog"]:not(.agy-overlay):not(.ces-set)) {
+  & :is(.agy-dialog, div[role="dialog"]:not(.agy-overlay):not(.ces-set):not(#ag-prism-memory-modal):not(.ag-mem-shell)) {
     background: var(--ag-cs-panel-bg, rgba(255, 255, 255, .975)) !important;
     box-shadow: 0 2px 6px rgba(15, 23, 42, .06), 0 24px 56px -14px rgba(15, 23, 42, .20) !important;
   }
