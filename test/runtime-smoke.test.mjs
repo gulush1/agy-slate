@@ -1039,3 +1039,55 @@ test('Freeze flight recorder daemon sink and check-freezes CLI analyze LoAF, 300
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('syncWorkedForAutoUnfold handles raw NodeList without .slice and cdp channels emit sourceURL pragmas', () => {
+  const vm = require('node:vm');
+  const cdp = require('../cdp.js');
+  const choreoSrc = fs.readFileSync(path.join(ROOT_DIR, 'stream-choreography.js'), 'utf8');
+
+  const makeRawNodeList = (arr) => {
+    const nl = { length: arr.length, [Symbol.iterator]: () => arr[Symbol.iterator]() };
+    for (let i = 0; i < arr.length; i++) nl[i] = arr[i];
+    return nl;
+  };
+  const clicked = [];
+  const makeBtn = (id) => ({
+    id,
+    isConnected: true,
+    classList: { contains: () => false },
+    getAttribute: (k) => (k === 'aria-expanded' ? 'false' : k === 'data-testid' ? 'worked-for-collapsible' : null),
+    click: () => { clicked.push(id); },
+    parentElement: null,
+  });
+  const btns = [makeBtn('wf-1'), makeBtn('wf-2'), makeBtn('wf-3'), makeBtn('wf-4'), makeBtn('wf-5')];
+  const convView = {
+    isConnected: true,
+    hidden: false,
+    style: {},
+    closest: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => makeRawNodeList(btns),
+  };
+  const mockDoc = {
+    querySelector: () => null,
+    querySelectorAll: (sel) =>
+      String(sel).includes('conversation-view') ? makeRawNodeList([convView]) : makeRawNodeList(btns),
+  };
+  const sandbox = { window: {}, globalThis: {}, document: mockDoc, setTimeout, clearTimeout };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(choreoSrc, sandbox);
+  const createChoreo = sandbox.__agPrismStreamChoreography?.createStreamChoreographyController;
+  assert.equal(typeof createChoreo, 'function');
+
+  const ctl = createChoreo({
+    isDestroyed: () => false,
+    runGuardedMut: (fn) => fn(),
+  });
+  ctl.syncWorkedForAutoUnfold();
+  assert.deepEqual(Array.from(clicked, String), ['wf-5', 'wf-4', 'wf-3']);
+
+  assert.match(cdp.buildInjectExpression({}), /\/\/# sourceURL=obsidian-prism-core\.js$/);
+  assert.match(cdp.buildChatExecVizChannelExpression({}), /\/\/# sourceURL=obsidian-prism-exec-viz\.js$/);
+  assert.match(cdp.buildMemoryPanelChannelExpression({}), /\/\/# sourceURL=obsidian-prism-memory-panel\.js$/);
+});

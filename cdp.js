@@ -6931,7 +6931,7 @@ function getInjectWrapperTemplate() {
     const api = W.__agPrism || W.__agClaudeStyle;
     return { version: VER, status, state: isF(api?.getState) ? api.getState() : null };
   })()`;
-  _injectWrapperTemplate = minifySingleSource(rawTpl);
+  _injectWrapperTemplate = minifySingleSource(rawTpl) + '\n//# sourceURL=obsidian-prism-core.js';
   return _injectWrapperTemplate;
 }
 
@@ -8209,7 +8209,7 @@ function buildOmniClientExpression(serverMeta = null, customClientSource = null,
       document.addEventListener('DOMContentLoaded', mountOmni, { once: true });
     }
     return { ok: true, status: omniStatus, version: ${verJson}, codeHash: omniHash };
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-omni.js`;
   return recordExpressionCodeHash(expr, codeHash || 'bridge-only');
 }
 
@@ -8414,7 +8414,7 @@ function buildInlineDiffInjectExpression(config = null, opts = null) {
       return { ok: true, status: 'deferred', codeHash: targetHash };
     }
     return mountOrReuse();
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-inline-diff.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8545,7 +8545,7 @@ function buildSettingsChannelExpression(config = null, opts = null) {
     } catch {}
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     return { ok: true, codeHash: targetHash };
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-settings.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8664,7 +8664,7 @@ function buildMascotChannelExpression(config = null, opts = null) {
     } catch {}
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     return { ok: true, codeHash: targetHash };
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-mascot.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8836,7 +8836,7 @@ function buildHomeStudioChannelExpression(config = null, opts = null) {
       else api?.sync?.();
     } catch {}
     return { ok: true, status: 'mounted', codeHash: targetHash };
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-home-studio.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8949,7 +8949,7 @@ function buildMdReaderChannelExpression(config = null, opts = null) {
     }
     try { (window.__agPrism || window.__agClaudeStyle)?.hydrateMdReader?.(); } catch {}
     return { ok: true, status: 'applied', codeHash: hash };
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-md-reader.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -9084,7 +9084,7 @@ function buildChatExecVizChannelExpression(config = null, opts = null) {
       document.addEventListener?.('DOMContentLoaded', () => { try { window.__agPrismExecViz?.mount?.(); } catch {} }, { once: true });
     }
     return { ok: true, status: 'applied', codeHash: hash };
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-exec-viz.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -9214,7 +9214,7 @@ function buildMemoryPanelChannelExpression(config = null, opts = null) {
       document.addEventListener?.('DOMContentLoaded', () => { try { window.__agPrismMemoryPanel?.mount?.(); } catch {} }, { once: true });
     }
     return { ok: true, status: 'applied', codeHash: hash };
-  })()`;
+  })()\n//# sourceURL=obsidian-prism-memory-panel.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 

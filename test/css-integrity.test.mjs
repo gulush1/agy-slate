@@ -429,9 +429,33 @@ test('src/styles modules and ui-runtime eliminate universal sibling bombs, broad
   assert.match(veilCss, /#ag-prism-chat-veil\s*\{[^}]*pointer-events:\s*none\s*!important/, 'chat-switch veil must remain non-blocking');
 
   const uiRuntimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
-  for (const animName of ['ag-cs-row-text-shimmer', 'ag-cs-orbit-spin', 'ag-cs-unread-spark', 'ag-cs-pulse', 'ag-viz-dot-pulse', 'ag-viz-bar-live']) {
+  for (const animName of [
+    'ag-cs-row-text-shimmer',
+    'ag-shimmer-mask',
+    'ag-shimmer-track',
+    'ag-cs-orbit-spin',
+    'ag-cs-unread-spark',
+    'ag-cs-pulse',
+    'ag-viz-dot-pulse',
+    'ag-viz-bar-live',
+  ]) {
     assert.ok(uiRuntimeSrc.includes(`'${animName}'`), `STEPPED_ANIM_PACER must include ${animName}`);
   }
+  const modalsCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '08-modals-motion.css'), 'utf8');
+  const blurBlock = extractCssBlock(
+    modalsCss,
+    'html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_)'
+  );
+  assert.equal(
+    /^\{\s*--ag-row-shimmer-play:\s*paused/m.test(blurBlock),
+    false,
+    'win-blur rule must never mutate inherited --ag-row-shimmer-play directly on html root'
+  );
+  assert.equal(
+    />\s*span:first-(?:child|of-type)|>\s*\.shrink-0::after/.test(blurBlock),
+    false,
+    'win-blur rule must target parent attributes rather than rightmost span/.shrink-0 subjects'
+  );
   assert.ok(uiRuntimeSrc.includes("':has(:is(:focus-visible))'"), 'patchHostTailwindHas must rewrite AG 2.39 :has(:is(:focus-visible)) rules');
   assert.ok(uiRuntimeSrc.includes('__agPrismFreezeFlight'), 'ui-runtime.js must expose passive __agPrismFreezeFlight recorder');
 });
