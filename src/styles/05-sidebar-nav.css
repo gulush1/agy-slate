@@ -496,6 +496,8 @@ html[data-ag-cs-style] {
       &:is(:hover, :focus-within) button[data-testid="project-header"] {
         background-color: color-mix(in srgb, var(--foreground) 5%, var(--sidebar, var(--ag-cs-sidebar))) !important;
         color: var(--foreground) !important;
+        --ag-proj-ico-c: var(--foreground);
+        --ag-sb-ico-o: .95;
       }
 
       & [data-testid="project-header-actions"] {
@@ -544,9 +546,15 @@ html[data-ag-cs-style] {
       color: color-mix(in srgb, var(--foreground) 70%, transparent) !important;
       transition: none !important;
 
+      & :is([data-testid="project-header-icon"], [data-testid="project-header-icon"] svg) {
+        color: var(--ag-proj-ico-c, var(--muted-foreground)) !important;
+      }
+
       &:hover {
         background-color: color-mix(in srgb, var(--foreground) 5%, var(--sidebar, var(--ag-cs-sidebar))) !important;
         color: var(--foreground) !important;
+        --ag-proj-ico-c: var(--foreground);
+        --ag-sb-ico-o: .95;
       }
     }
 
@@ -1008,6 +1016,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         background-color: #2E2E2E !important;
         color: rgba(255, 255, 255, .96) !important;
         border-radius: 8px !important;
+        --ag-proj-ico-c: rgba(255, 255, 255, .96);
         --ag-sb-ico-o: .95;
       }
 
@@ -1050,6 +1059,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         background-color: #2E2E2E !important;
         color: rgba(255, 255, 255, .96) !important;
         border-radius: 8px !important;
+        --ag-proj-ico-c: rgba(255, 255, 255, .96);
         --ag-sb-ico-o: .95;
       }
     }
