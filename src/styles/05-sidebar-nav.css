@@ -1195,4 +1195,8 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       color: rgba(255, 255, 255, .84) !important;
     }
   }
+
+  & [data-ag-cs-mem-hidden="1"] {
+    display: none !important;
+  }
 }

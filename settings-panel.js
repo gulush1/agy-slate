@@ -51,6 +51,7 @@
     effortSliderModule: S_AUTO,
     effortMemory: S_ON,
     omniModule: S_ON,
+    execVizModule: S_ON,
     linkTarget: mkSp(['builtin', 'external']),
   });
 
@@ -129,7 +130,7 @@
       const normFn = G.__agCsI18nCore?.normalizeLanguage;
       return { valid: true, value: isFn(normFn) ? normFn(val, 'en') : /^ru(?:$|[-_])/i.test(s) ? 'ru' : 'en' };
     }
-    if (key === 'omniModule' && typeof val === 'boolean') val = val ? 'on' : 'off';
+    if ((key === 'omniModule' || key === 'execVizModule') && typeof val === 'boolean') val = val ? 'on' : 'off';
     if (typeof spec.default === 'boolean' && typeof val === 'string') {
       if (val === 'on' || val === 'true') val = true;
       else if (val === 'off' || val === 'false') val = false;
@@ -252,11 +253,12 @@
       RS('effortMemory', onOffStr, 'EffortMemory'),
       RS('omniModule', onOffStr, 'Omni'),
       RS('linkTarget', [['builtin', U('optLinkBuiltin', 'Side Pane')], ['external', U('optLinkExternal', 'System Browser')]]),
+      RS('execVizModule', onOffStr, 'ExecViz'),
     ]) defs[r.key] = r;
     const groups = [
       { id: 'appearance', title: U('grpAppearance', 'Appearance & Layout'), keys: ['palette', 'lightPreset', 'accentTone', 'cornerStyle', 'chatFont', 'codeFont', 'codeLigatures', 'homeLayout', 'language'] },
       { id: 'workspace', title: U('grpWorkspace', 'Composer, Sidebar & Mascots'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'sidebarRestyle', 'sidebarCompact', 'mascot'] },
-      { id: 'modules', title: U('groupModules', 'Utility Modules'), keys: ['telemetryModule', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget'] },
+      { id: 'modules', title: U('groupModules', 'Utility Modules'), keys: ['telemetryModule', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget', 'execVizModule'] },
     ];
     return { defs, groups };
   }

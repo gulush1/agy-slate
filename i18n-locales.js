@@ -115,6 +115,8 @@
     setOmniDesc: ['Link handling, file context menu, and side-pane preview.', 'Ссылки, меню файлов и предпросмотр в боковой панели.'],
     setLinkTargetTitle: ['Web Link Target', 'Веб-ссылки'],
     setLinkTargetDesc: ['Default click target for web links (Ctrl/Cmd+Click inverts).', 'Куда открывать веб-ссылки по клику (Ctrl/Cmd — наоборот).'],
+    setExecVizTitle: ['Execution Visualizer', 'Визуализатор выполнения'],
+    setExecVizDesc: ['Tool waterfall timeline, live swarm mini-graph, and active status spinner.', 'Таймлайн вызовов инструментов, мини-граф роя и анимированный спиннер статуса.'],
     optLinkBuiltin: ['Side Pane', 'Боковая панель'],
     optLinkExternal: ['System Browser', 'Внешний браузер'],
     cfgToolbarTitle: ['Configuration Backup & Reset', 'Резервная копия и сброс'],

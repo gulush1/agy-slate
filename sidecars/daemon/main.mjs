@@ -1808,6 +1808,8 @@ export class PrismDaemon {
     this.settingsExpr = '';
     this.mdReaderExpr = '';
     this.mdReaderHash = '';
+    this.chatExecVizExpr = '';
+    this.chatExecVizHash = '';
     this.mascotExpr = '';
     this.mascotCodeHash = '';
     this._mascotHashSource = '';
@@ -2045,6 +2047,9 @@ export class PrismDaemon {
     if (hadMdReader) {
       this._ensureMdReaderExpr(cacheOpts);
     }
+    this.chatExecVizExpr = '';
+    this.chatExecVizHash = '';
+    this._ensureChatExecVizExpr(cfg, cacheOpts);
     this._buildMascotExprForConfig(cfg, cacheOpts);
     this.homeStudioExpr = '';
     this.homeStudioCodeHash = '';
@@ -2374,6 +2379,169 @@ export class PrismDaemon {
       return false;
     } finally {
       entry.mdReaderInFlight = false;
+    }
+  }
+
+  // ── Channel 14: Chat Execution Visualizer (auto-delivered) ────────────────
+  _hasChatExecVizFile() {
+    try {
+      return fs.existsSync(path.join(this.rootDir, 'chat-exec-viz.js'));
+    } catch {
+      return false;
+    }
+  }
+
+  _hasChatExecVizCssFile() {
+    try {
+      return fs.existsSync(path.join(this.rootDir, 'lib', 'chat-exec-viz.css'));
+    } catch {
+      return false;
+    }
+  }
+
+  _isChatExecVizEnabled(cfgOverride = null) {
+    try {
+      const cfg = cfgOverride || this.cdp?.readConfig?.();
+      return cfg?.execVizModule !== 'off' && cfg?.execVizModule !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  _ensureChatExecVizExpr(cfgOverride = null, cacheOpts = undefined) {
+    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
+    if (
+      typeof this.cdp?.buildChatExecVizChannelExpression !== 'function' ||
+      !this._hasChatExecVizFile() ||
+      !this._isChatExecVizEnabled(cfg)
+    ) {
+      this.chatExecVizExpr = '';
+      this.chatExecVizHash = '';
+      return '';
+    }
+    if (this.chatExecVizExpr && this.chatExecVizHash) {
+      return this.chatExecVizExpr;
+    }
+    const opts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
+    const expr = opts
+      ? this.cdp.buildChatExecVizChannelExpression(cfg, opts)
+      : this.cdp.buildChatExecVizChannelExpression(cfg);
+    if (cacheOpts === undefined && opts && this.running) {
+      this._scheduleBundleCacheFlush();
+    }
+    const next = typeof expr === 'string' ? expr : '';
+    this.chatExecVizExpr = next;
+    this.chatExecVizHash = next ? this._resolveExprHash(next) : '';
+    return this.chatExecVizExpr;
+  }
+
+  _getChatExecVizCleanupExpression() {
+    return (
+      this.cdp?.CHAT_EXEC_VIZ_REMOVE_EXPRESSION ||
+      "(() => { try { (window.__agPrismExecViz || globalThis.__agPrismExecViz)?.destroy?.(); } catch {} try { document.getElementById?.('ag-prism-exec-viz-css')?.remove?.(); } catch {} try { document.querySelectorAll?.('.ag-viz-wf-host, .ag-viz-graph-host')?.forEach?.((n) => n.remove?.()); } catch {} try { document.querySelectorAll?.('[data-ag-cs-live-spin], [data-ag-cs-qcard]')?.forEach?.((el) => { el.removeAttribute?.('data-ag-cs-live-spin'); el.removeAttribute?.('data-ag-cs-qcard'); }); } catch {} try { delete window.__agPrismExecViz; delete globalThis.__agPrismExecViz; delete window.__agPrismExecVizHash; delete globalThis.__agPrismExecVizHash; } catch {} return { ok: true, status: 'off' }; })()"
+    );
+  }
+
+  async _resetChatExecVizEntryState(entry, session = entry?.session) {
+    if (!entry) return;
+    if (entry.chatExecVizScriptId && session && !session.closed) {
+      await session
+        .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.chatExecVizScriptId })
+        .catch(() => {});
+    }
+    entry.chatExecVizScriptId = null;
+    entry.chatExecVizHash = '';
+    entry.chatExecVizScriptHash = '';
+    entry.chatExecVizInFlight = false;
+  }
+
+  async _deliverChatExecVizToEntry(
+    entry,
+    cfgOverride = null,
+    { forceReplaceScript = false, forceEval = false, runCleanup = false, executionContextId = null, evalTimeoutMs = 4500 } = {}
+  ) {
+    if (!entry || entry.session.closed) return false;
+    if (entry.chatExecVizInFlight) return false;
+    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
+    const enabled = this._isChatExecVizEnabled(cfg) && this._hasChatExecVizFile();
+    entry.chatExecVizInFlight = true;
+    try {
+      if (!enabled) {
+        if (entry.chatExecVizScriptId) {
+          await entry.session
+            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.chatExecVizScriptId })
+            .catch(() => {});
+          entry.chatExecVizScriptId = null;
+        }
+        entry.chatExecVizScriptHash = '';
+        if ((runCleanup || entry.chatExecVizHash) && !entry.session.closed) {
+          await entry.session.evaluate(this._getChatExecVizCleanupExpression(), false, 3500).catch(() => null);
+        }
+        entry.chatExecVizHash = '';
+        return false;
+      }
+      const expr = this._ensureChatExecVizExpr(cfg);
+      if (!expr) return false;
+      const hash = this.chatExecVizHash || this._resolveExprHash(expr);
+      if (hash && !this.chatExecVizHash) {
+        this.chatExecVizHash = hash;
+      }
+      if (forceReplaceScript || !entry.chatExecVizScriptId || entry.chatExecVizScriptHash !== hash) {
+        if (entry.chatExecVizScriptId) {
+          await entry.session
+            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.chatExecVizScriptId })
+            .catch(() => {});
+          entry.chatExecVizScriptId = null;
+        }
+        const addRes = await entry.session
+          .send('Page.addScriptToEvaluateOnNewDocument', { source: expr })
+          .catch(() => null);
+        if (addRes && addRes.identifier) {
+          entry.chatExecVizScriptId = addRes.identifier;
+          entry.chatExecVizScriptHash = hash;
+        } else {
+          entry.chatExecVizScriptHash = '';
+        }
+      }
+      const resolvedCtxId =
+        typeof executionContextId === 'number' && executionContextId > 0
+          ? executionContextId
+          : this._findCurrentMainDefaultContextId(entry);
+      const hasCssFile = this._hasChatExecVizCssFile();
+      if (!forceEval && hash && entry.chatExecVizHash === hash) {
+        const probeParams = {
+          expression: `(() => Boolean((globalThis.__agPrismExecViz || window.__agPrismExecViz) && (window.__agPrismExecVizHash === ${serializeJsonForEval(hash)} || globalThis.__agPrismExecVizHash === ${serializeJsonForEval(hash)}) && (${hasCssFile ? "Boolean(document.getElementById('ag-prism-exec-viz-css'))" : 'true'})))()`,
+          returnByValue: true,
+        };
+        if (typeof resolvedCtxId === 'number' && resolvedCtxId > 0) {
+          probeParams.contextId = resolvedCtxId;
+        }
+        const probeRes = await entry.session.send('Runtime.evaluate', probeParams, 2000).catch(() => null);
+        if (probeRes?.result?.value === true) {
+          return true;
+        }
+      }
+      if (typeof resolvedCtxId === 'number' && resolvedCtxId > 0) {
+        const res = await entry.session
+          .send('Runtime.evaluate', { expression: expr, contextId: resolvedCtxId, returnByValue: true }, evalTimeoutMs > 0 ? evalTimeoutMs : 5000)
+          .catch(() => null);
+        if (res && res.result && res.result.value && res.result.value.ok) {
+          entry.chatExecVizHash = res.result.value.codeHash || hash;
+          return true;
+        }
+        return false;
+      }
+      const evalRes =
+        evalTimeoutMs > 0
+          ? await entry.session.evaluate(expr, false, evalTimeoutMs).catch(() => null)
+          : await entry.session.evaluate(expr).catch(() => null);
+      if (evalRes && evalRes.ok) {
+        entry.chatExecVizHash = evalRes.codeHash || hash;
+        return true;
+      }
+      return false;
+    } finally {
+      entry.chatExecVizInFlight = false;
     }
   }
 
@@ -4182,6 +4350,7 @@ export class PrismDaemon {
         let inlineDiffSnap = this.inlineDiffExpr;
         let mascotSnap = this.mascotExpr;
         let homeStudioSnap = this.homeStudioExpr;
+        let chatExecVizSnap = this.chatExecVizExpr;
         const currentCfg = typeof this.cdp.readConfig === 'function' ? this.cdp.readConfig() : {};
         if (this._isTelemetryDisabled(currentCfg)) {
           this._releaseIdleTelemetry(true);
@@ -4209,6 +4378,12 @@ export class PrismDaemon {
         }
         const homeStudioHash = homeStudioSnap ? this._getHomeStudioExprHash(homeStudioSnap) : '';
         const homeStudioSig = homeStudioEnabled ? `${this._getHomeStudioCfgSig(currentCfg)}:${homeStudioHash}` : '';
+
+        const chatExecVizEnabled = this._hasChatExecVizFile() && this._isChatExecVizEnabled(currentCfg);
+        if (chatExecVizEnabled && !chatExecVizSnap && typeof this.cdp.buildChatExecVizChannelExpression === 'function') {
+          chatExecVizSnap = this._ensureChatExecVizExpr(currentCfg);
+        }
+        const chatExecVizHash = chatExecVizEnabled && chatExecVizSnap ? (this.chatExecVizHash || this._resolveExprHash(chatExecVizSnap)) : '';
 
         const canFastRefresh = typeof this.cdp.buildConfigRefreshExpression === 'function';
         const baseRefreshExpr = canFastRefresh ? this.cdp.buildConfigRefreshExpression() : null;
@@ -4328,6 +4503,25 @@ export class PrismDaemon {
                 entry.homeStudioMounted = false;
                 entry.lastHomeStudioSig = '';
               }
+              if (abortIfStale()) return;
+
+              const hadChatExecViz = Boolean(entry.chatExecVizScriptId || entry.chatExecVizHash);
+              const chatExecVizChanged = Boolean(
+                chatExecVizEnabled &&
+                  chatExecVizSnap &&
+                  (entry.chatExecVizHash !== chatExecVizHash || !entry.chatExecVizScriptId)
+              );
+              if (chatExecVizEnabled && chatExecVizSnap) {
+                if (!skippedStale && !entry.session.closed && (!refreshedFast || chatExecVizChanged)) {
+                  const evalRes = await entry.session.evaluate(chatExecVizSnap).catch(() => null);
+                  if (evalRes && evalRes.ok) {
+                    entry.chatExecVizHash = evalRes.codeHash || chatExecVizHash;
+                  }
+                }
+              } else if (hadChatExecViz && !chatExecVizEnabled && !skippedStale && !entry.session.closed) {
+                await entry.session.evaluate(this._getChatExecVizCleanupExpression()).catch(() => {});
+                entry.chatExecVizHash = '';
+              }
 
               // Coalesce persistent NewDocument script replacement if a newer mutation is already queued
               if (this._broadcastPending || this._configSeq !== snapSeq || entry.session.closed) {
@@ -4441,6 +4635,30 @@ export class PrismDaemon {
                   entry.lastHomeStudioScriptSig = homeStudioSig;
                 }
               }
+
+              if (!chatExecVizEnabled || !chatExecVizSnap) {
+                if (entry.chatExecVizScriptId) {
+                  await entry.session
+                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.chatExecVizScriptId })
+                    .catch(() => {});
+                  entry.chatExecVizScriptId = null;
+                }
+                entry.chatExecVizScriptHash = '';
+              } else if ((entry.chatExecVizScriptHash !== chatExecVizHash || !entry.chatExecVizScriptId) && !entry.session.closed) {
+                if (entry.chatExecVizScriptId) {
+                  await entry.session
+                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.chatExecVizScriptId })
+                    .catch(() => {});
+                  entry.chatExecVizScriptId = null;
+                }
+                const evAdd = await entry.session
+                  .send('Page.addScriptToEvaluateOnNewDocument', { source: chatExecVizSnap })
+                  .catch(() => null);
+                if (evAdd && evAdd.identifier) {
+                  entry.chatExecVizScriptId = evAdd.identifier;
+                  entry.chatExecVizScriptHash = chatExecVizHash;
+                }
+              }
             })
           )
         );
@@ -4540,6 +4758,10 @@ export class PrismDaemon {
           this._buildInlineDiffExprForConfig(curCfg, chOpts);
           if (chOpts && this.inlineDiffExpr) usedChCache = true;
         }
+        if (!this.chatExecVizExpr && this._isChatExecVizEnabled(curCfg) && typeof this.cdp.buildChatExecVizChannelExpression === 'function') {
+          this._ensureChatExecVizExpr(curCfg, chOpts);
+          if (chOpts && this.chatExecVizExpr) usedChCache = true;
+        }
         if (usedChCache && this.running) {
           this._scheduleBundleCacheFlush();
         }
@@ -4589,6 +4811,7 @@ export class PrismDaemon {
         await this._resetMascotEntryState(entry);
         await this._resetHomeStudioEntryState(entry);
         this._resetMdReaderEntryState(entry);
+        await this._resetChatExecVizEntryState(entry);
         return mainRes;
       }
 
@@ -4678,6 +4901,12 @@ export class PrismDaemon {
         entry.mdReaderHash = '';
         await this._deliverMdReaderChannelToEntry(entry);
       }
+      await this._deliverChatExecVizToEntry(entry, getCurrentCfg(), {
+        forceReplaceScript: true,
+        forceEval: true,
+        runCleanup: Boolean(entry.chatExecVizHash || entry.chatExecVizScriptId),
+        evalTimeoutMs: 0,
+      });
 
       entry.lastVerifyAt = Date.now();
       entry.healthyStreak = 1;
@@ -4961,6 +5190,10 @@ export class PrismDaemon {
       _settingsChannelInFlight: false,
       mdReaderHash: '',
       mdReaderInFlight: false,
+      chatExecVizScriptId: null,
+      chatExecVizHash: '',
+      chatExecVizScriptHash: '',
+      chatExecVizInFlight: false,
       mascotScriptId: null,
       mascotMounted: false,
       lastMascotSig: '',
@@ -5061,6 +5294,7 @@ export class PrismDaemon {
         entry.pendingAckEpoch = 0;
         entry.settingsChannelDelivered = false;
         entry.mdReaderHash = '';
+        entry.chatExecVizHash = '';
       });
       session.on('Page.frameNavigated', (params) => {
         const frame = params?.frame;
@@ -5071,6 +5305,7 @@ export class PrismDaemon {
           entry.pendingAckEpoch = 0;
           entry.settingsChannelDelivered = false;
           entry.mdReaderHash = '';
+          entry.chatExecVizHash = '';
           entry.verifyDirty = true;
           entry.healthyStreak = 0;
           if (typeof frame.url === 'string' && frame.url) {
@@ -5150,6 +5385,7 @@ export class PrismDaemon {
         await this._resetMascotEntryState(entry, session);
         await this._resetHomeStudioEntryState(entry, session);
         this._resetMdReaderEntryState(entry);
+        await this._resetChatExecVizEntryState(entry, session);
       } catch {}
       session.close();
       this.sessions.delete(wsUrl);
@@ -5194,6 +5430,14 @@ export class PrismDaemon {
       ? Boolean(entry.homeStudioMounted && expectedHomeStudioEarlySig && entry.lastHomeStudioSig !== expectedHomeStudioEarlySig)
       : Boolean(entry.homeStudioScriptId || entry.homeStudioMounted);
 
+    const chatExecVizAvailable = this._isChatExecVizEnabled(cfg) && this._hasChatExecVizFile();
+    const expectedChatExecVizHash = chatExecVizAvailable && this.chatExecVizHash ? this.chatExecVizHash : '';
+    const chatExecVizNeedsSync = chatExecVizAvailable
+      ? !entry.chatExecVizScriptId ||
+        !entry.chatExecVizHash ||
+        Boolean(expectedChatExecVizHash && (entry.chatExecVizHash !== expectedChatExecVizHash || entry.chatExecVizScriptHash !== expectedChatExecVizHash))
+      : Boolean(entry.chatExecVizScriptId || entry.chatExecVizHash);
+
     const now = Date.now();
     const hashMatches = !this.codeHash || entry.lastVerifiedCodeHash === this.codeHash;
     if (
@@ -5202,6 +5446,7 @@ export class PrismDaemon {
       !inlineDiffNeedsSync &&
       !mascotNeedsSync &&
       !homeStudioNeedsSync &&
+      !chatExecVizNeedsSync &&
       !entry.verifyDirty &&
       hashMatches &&
       entry.lastVerifyAt > 0 &&
@@ -5273,6 +5518,9 @@ export class PrismDaemon {
           hasInlineDiff: Boolean(window.__agPrismInlineDiff && !window.__agPrismInlineDiff.getDebugState?.()?.destroyed),
           hasMascot: Boolean(window.__agDualMascotRig || globalThis.__agDualMascotRig),
           mascotCodeHash: String((window.__agDualMascotRig || globalThis.__agDualMascotRig)?.__prismCodeHash || ''),
+          hasExecViz: Boolean(window.__agPrismExecViz || globalThis.__agPrismExecViz),
+          hasExecVizCss: Boolean(document.getElementById('ag-prism-exec-viz-css')),
+          execVizCodeHash: String(window.__agPrismExecVizHash || globalThis.__agPrismExecVizHash || ''),
           hasHomeStudio: Boolean(
             (window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel) &&
               document.getElementById('ag-prism-home-studio-css')
@@ -5366,6 +5614,25 @@ export class PrismDaemon {
       const needsHomeStudioHeal = hasHomeStudioOnDisk && Boolean(probe.needsHomeStudioChannel || homeStudioHashMismatch || homeStudioScriptStale);
       const needsHomeStudioCleanup = !homeStudioEnabled && Boolean(probe.hasHomeStudio || entry.homeStudioScriptId || entry.homeStudioMounted);
 
+      const chatExecVizEnabled = this._isChatExecVizEnabled(cfg);
+      const hasChatExecVizOnDisk = chatExecVizEnabled && this._hasChatExecVizFile();
+      const hasChatExecVizCssOnDisk = hasChatExecVizOnDisk && this._hasChatExecVizCssFile();
+      if (hasChatExecVizOnDisk && !this.chatExecVizExpr) {
+        this._ensureChatExecVizExpr(cfg);
+      }
+      const expectedChatExecVizProbeHash = hasChatExecVizOnDisk && this.chatExecVizHash ? this.chatExecVizHash : '';
+      const chatExecVizHashMismatch = Boolean(
+        this._hasStructuredExprHash() && expectedChatExecVizProbeHash && probe.execVizCodeHash !== expectedChatExecVizProbeHash
+      );
+      const chatExecVizScriptStale = Boolean(
+        !entry.chatExecVizScriptId || (expectedChatExecVizProbeHash && entry.chatExecVizScriptHash !== expectedChatExecVizProbeHash)
+      );
+      const needsChatExecVizHeal =
+        hasChatExecVizOnDisk &&
+        (!probe.hasExecViz || (hasChatExecVizCssOnDisk && !probe.hasExecVizCss) || chatExecVizHashMismatch || chatExecVizScriptStale);
+      const needsChatExecVizCleanup =
+        !chatExecVizEnabled && Boolean(probe.hasExecViz || probe.hasExecVizCss || probe.execVizCodeHash || entry.chatExecVizScriptId || entry.chatExecVizHash);
+
       let healed = false;
       const mainCodeHashMismatch = Boolean(
         this._hasStructuredExprHash() && this.codeHash && probe.codeHash && probe.codeHash !== this.codeHash
@@ -5417,6 +5684,7 @@ export class PrismDaemon {
           await this._resetMascotEntryState(entry);
           await this._resetHomeStudioEntryState(entry);
           this._resetMdReaderEntryState(entry);
+          await this._resetChatExecVizEntryState(entry);
           this._markTargetIgnored({ id: entry.pageId, webSocketDebuggerUrl: entry.wsUrl }, probe.href || entry.url);
           entry.session.close();
           this.sessions.delete(entry.wsUrl);
@@ -5503,6 +5771,12 @@ export class PrismDaemon {
         }
         if (probe.needsSettingsChannel) {
           await this._deliverSettingsChannelToEntry(entry);
+        }
+        if ((chatExecVizEnabled && needsChatExecVizHeal) || (!chatExecVizEnabled && needsChatExecVizCleanup)) {
+          await this._deliverChatExecVizToEntry(entry, cfg, {
+            forceEval: Boolean(chatExecVizEnabled && (!probe.hasExecViz || (hasChatExecVizCssOnDisk && !probe.hasExecVizCss) || chatExecVizHashMismatch)),
+            runCleanup: needsChatExecVizCleanup,
+          });
         }
         this.log(`[↻] Hot-healed window to Obsidian Prism v${this.cdp.PLUGIN_VERSION}: ${this._formatSafeTargetLogLabel(entry)}`);
       } else {
@@ -5597,6 +5871,13 @@ export class PrismDaemon {
         if (probe.needsSettingsChannel) {
           healed = true;
           await this._deliverSettingsChannelToEntry(entry);
+        }
+        if (needsChatExecVizHeal || needsChatExecVizCleanup) {
+          healed = true;
+          await this._deliverChatExecVizToEntry(entry, cfg, {
+            forceEval: Boolean(chatExecVizEnabled && (!probe.hasExecViz || (hasChatExecVizCssOnDisk && !probe.hasExecVizCss) || chatExecVizHashMismatch)),
+            runCleanup: needsChatExecVizCleanup,
+          });
         }
         if (probe.needsDashboardSync) {
           healed = true;
@@ -5758,9 +6039,14 @@ export class PrismDaemon {
           await this._resetHomeStudioEntryState(entry);
           const hadMdReader = Boolean(entry.mdReaderHash);
           this._resetMdReaderEntryState(entry);
+          const hadChatExecViz = Boolean(entry.chatExecVizHash || entry.chatExecVizScriptId);
+          await this._resetChatExecVizEntryState(entry);
           if (cleanPageDom && !entry.session.closed) {
             if (hadMdReader) {
               await entry.session.evaluate(this._getMdReaderCleanupExpression()).catch(() => {});
+            }
+            if (hadChatExecViz) {
+              await entry.session.evaluate(this._getChatExecVizCleanupExpression()).catch(() => {});
             }
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
@@ -6156,6 +6442,11 @@ export class PrismDaemon {
               await entry.session.evaluate(this._getMdReaderCleanupExpression()).catch(() => {});
             }
             this._resetMdReaderEntryState(entry);
+            const hadChatExecViz = Boolean(entry.chatExecVizHash || entry.chatExecVizScriptId);
+            await this._resetChatExecVizEntryState(entry);
+            if (hadChatExecViz) {
+              await entry.session.evaluate(this._getChatExecVizCleanupExpression()).catch(() => {});
+            }
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
           entry.session.close();
@@ -6520,6 +6811,8 @@ export class PrismDaemon {
     this._usageDiskCache = null;
     this.mdReaderExpr = '';
     this.mdReaderHash = '';
+    this.chatExecVizExpr = '';
+    this.chatExecVizHash = '';
     this._setOmniExpr('');
     if (this.omniServer) {
       const srv = this.omniServer;

@@ -35,6 +35,8 @@ const {
   buildHomeStudioChannelExpression,
   HOME_STUDIO_REMOVE_EXPRESSION,
   buildMdReaderChannelExpression,
+  buildChatExecVizChannelExpression,
+  CHAT_EXEC_VIZ_REMOVE_EXPRESSION,
   getExpressionCodeHash,
 } = require('./cdp');
 
@@ -131,6 +133,8 @@ function createFastConfigRefreshBroadcaster({
   shouldEnableHomeStudio: shouldHomeStudio = undefined,
   buildHomeStudioChannelExpression: buildHomeStudio = undefined,
   homeStudioRemoveExpression = HOME_STUDIO_REMOVE_EXPRESSION,
+  buildChatExecVizChannelExpression: buildChatExecViz = undefined,
+  chatExecVizRemoveExpression = CHAT_EXEC_VIZ_REMOVE_EXPRESSION,
   getOmniServerInfo = () => null,
   onExpressionsUpdated = null,
 } = {}) {
@@ -162,6 +166,18 @@ function createFastConfigRefreshBroadcaster({
       : useDefaultHomeStudio || typeof shouldHomeStudio === 'function'
         ? (cfg) => buildHomeStudioChannelExpression(cfg, CHANNEL_CACHE_OPTS)
         : null;
+
+  const useDefaultChatExecViz = buildInj === buildInjectExpression && buildChatExecViz === undefined;
+  const resolveBuildChatExecViz =
+    typeof buildChatExecViz === 'function'
+      ? buildChatExecViz
+      : useDefaultChatExecViz
+        ? (cfg) => buildChatExecVizChannelExpression(cfg, CHANNEL_CACHE_OPTS)
+        : null;
+  const resolveChatExecVizRemoveExpr = () =>
+    typeof chatExecVizRemoveExpression === 'function'
+      ? chatExecVizRemoveExpression()
+      : chatExecVizRemoveExpression;
 
   return async function broadcastFastConfigRefresh() {
     const perEntryAck = new Map();
@@ -196,9 +212,15 @@ function createFastConfigRefreshBroadcaster({
       homeStudioEnabled && typeof resolveBuildHomeStudio === 'function'
         ? resolveBuildHomeStudio(cfgNow)
         : '';
+    const chatExecVizEnabled = cfgNow?.execVizModule !== 'off' && cfgNow?.execVizModule !== false;
+    const chatExecVizExpr =
+      chatExecVizEnabled && typeof resolveBuildChatExecViz === 'function'
+        ? resolveBuildChatExecViz(cfgNow)
+        : '';
+    const chatExecVizHash = resolveExprHash(chatExecVizExpr);
 
     if (typeof onExpressionsUpdated === 'function') {
-      onExpressionsUpdated({ expr, omniExpr, inlineDiffExpr, mascotExpr, homeStudioExpr });
+      onExpressionsUpdated({ expr, omniExpr, inlineDiffExpr, mascotExpr, homeStudioExpr, chatExecVizExpr });
     }
 
     const canFastRefresh = typeof buildRefresh === 'function';
@@ -254,6 +276,20 @@ function createFastConfigRefreshBroadcaster({
                 if (homeStudioRemoveExpression) await entry.session.evaluate(homeStudioRemoveExpression).catch(() => {});
                 entry.homeStudioMounted = false;
               }
+              if (chatExecVizExpr && chatExecVizEnabled) {
+                if (!entry.chatExecVizMounted || !entry.chatExecVizScriptId || entry.lastChatExecVizHash !== chatExecVizHash) {
+                  const evRes = await entry.session.evaluate(chatExecVizExpr).catch(() => null);
+                  if (evRes && evRes.ok) {
+                    entry.chatExecVizMounted = true;
+                    entry.lastChatExecVizHash = evRes.codeHash || chatExecVizHash;
+                  }
+                }
+              } else if (!chatExecVizEnabled && (entry.chatExecVizScriptId || entry.chatExecVizMounted || entry.lastChatExecVizHash)) {
+                const removeVizExpr = resolveChatExecVizRemoveExpr();
+                if (removeVizExpr) await entry.session.evaluate(removeVizExpr).catch(() => {});
+                entry.chatExecVizMounted = false;
+                entry.lastChatExecVizHash = '';
+              }
             }
           } else {
             const reRes = await entry.session.evaluate(expr).catch(() => null);
@@ -304,6 +340,18 @@ function createFastConfigRefreshBroadcaster({
               if (homeStudioRemoveExpression) await entry.session.evaluate(homeStudioRemoveExpression).catch(() => {});
               entry.homeStudioMounted = false;
             }
+            if (chatExecVizExpr && chatExecVizEnabled) {
+              const evRes = await entry.session.evaluate(chatExecVizExpr).catch(() => null);
+              if (evRes && evRes.ok) {
+                entry.chatExecVizMounted = true;
+                entry.lastChatExecVizHash = evRes.codeHash || chatExecVizHash;
+              }
+            } else if (!chatExecVizEnabled && (entry.chatExecVizScriptId || entry.chatExecVizMounted || entry.lastChatExecVizHash)) {
+              const removeVizExpr = resolveChatExecVizRemoveExpr();
+              if (removeVizExpr) await entry.session.evaluate(removeVizExpr).catch(() => {});
+              entry.chatExecVizMounted = false;
+              entry.lastChatExecVizHash = '';
+            }
           }
         }
         if (entry.scriptId) {
@@ -343,6 +391,17 @@ function createFastConfigRefreshBroadcaster({
         if (homeStudioExpr && homeStudioEnabled) {
           const hsAdd = await entry.session.send('Page.addScriptToEvaluateOnNewDocument', { source: homeStudioExpr }).catch(() => null);
           entry.homeStudioScriptId = hsAdd && hsAdd.identifier ? hsAdd.identifier : null;
+        }
+        if (entry.chatExecVizScriptId) {
+          await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.chatExecVizScriptId }).catch(() => {});
+          entry.chatExecVizScriptId = null;
+        }
+        if (chatExecVizExpr && chatExecVizEnabled) {
+          const evAdd = await entry.session.send('Page.addScriptToEvaluateOnNewDocument', { source: chatExecVizExpr }).catch(() => null);
+          entry.chatExecVizScriptId = evAdd && evAdd.identifier ? evAdd.identifier : null;
+          if (entry.chatExecVizScriptId) entry.lastChatExecVizScriptHash = chatExecVizHash;
+        } else {
+          entry.lastChatExecVizScriptHash = '';
         }
       } catch {}
     }
@@ -392,6 +451,11 @@ async function injectOnce() {
     typeof buildMdReaderChannelExpression === 'function'
       ? buildMdReaderChannelExpression(null, CHANNEL_CACHE_OPTS)
       : '';
+  const chatExecVizEnabled = cfgNow?.execVizModule !== 'off' && cfgNow?.execVizModule !== false;
+  const chatExecVizExpr =
+    chatExecVizEnabled && typeof buildChatExecVizChannelExpression === 'function'
+      ? buildChatExecVizChannelExpression(cfgNow, CHANNEL_CACHE_OPTS)
+      : '';
 
   for (const page of targets) {
     let session = null;
@@ -419,6 +483,11 @@ async function injectOnce() {
       }
       if (inlineDiffExpr) {
         await session.evaluate(inlineDiffExpr).catch(() => {});
+      }
+      if (chatExecVizExpr && chatExecVizEnabled) {
+        await session.evaluate(chatExecVizExpr).catch(() => {});
+      } else if (!chatExecVizEnabled && CHAT_EXEC_VIZ_REMOVE_EXPRESSION) {
+        await session.evaluate(CHAT_EXEC_VIZ_REMOVE_EXPRESSION).catch(() => {});
       }
       log(`[✓] ${shortTitle(page)} (obsidian-prism ${res.version} · status: ${res.status})`);
     } catch (err) {
@@ -499,6 +568,8 @@ async function watch() {
       : '';
   let activeBuildInlineDiffExpression = buildInlineDiffInjectExpression;
   let activeInlineDiffRemoveExpression = INLINE_DIFF_REMOVE_EXPRESSION || FALLBACK_INLINE_DIFF_REMOVE_EXPRESSION;
+  let activeBuildChatExecVizExpression = buildChatExecVizChannelExpression;
+  let activeChatExecVizRemoveExpression = CHAT_EXEC_VIZ_REMOVE_EXPRESSION;
   let inlineDiffExpr =
     typeof activeBuildInlineDiffExpression === 'function'
       ? activeBuildInlineDiffExpression(initCfg)
@@ -546,6 +617,11 @@ async function watch() {
     shouldEnableHomeStudio,
     buildHomeStudioChannelExpression: (cfg) => buildHomeStudioChannelExpression(cfg, CHANNEL_CACHE_OPTS),
     homeStudioRemoveExpression: HOME_STUDIO_REMOVE_EXPRESSION,
+    buildChatExecVizChannelExpression: (cfg) =>
+      typeof activeBuildChatExecVizExpression === 'function'
+        ? activeBuildChatExecVizExpression(cfg, CHANNEL_CACHE_OPTS)
+        : '',
+    chatExecVizRemoveExpression: () => activeChatExecVizRemoveExpression,
     getOmniServerInfo: () => (omniServer ? omniServer.getServerInfo() : null),
     onExpressionsUpdated: (next) => {
       expr = next.expr;
@@ -568,7 +644,7 @@ async function watch() {
     const res = await entry.session.evaluate(expr);
     entry.hostVerified = Boolean(res && res.status === 'ok');
     if (res && res.status === 'skipped-non-host') {
-      for (const key of ['scriptId', 'omniScriptId', 'inlineDiffScriptId', 'mascotScriptId', 'homeStudioScriptId']) {
+      for (const key of ['scriptId', 'omniScriptId', 'inlineDiffScriptId', 'mascotScriptId', 'homeStudioScriptId', 'chatExecVizScriptId']) {
         if (entry[key]) {
           await entry.session
             .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry[key] })
@@ -583,6 +659,9 @@ async function watch() {
       entry.inlineDiffMounted = false;
       entry.inlineDiffSkipped = true;
       entry.lastInlineDiffHash = '';
+      entry.chatExecVizMounted = false;
+      entry.lastChatExecVizHash = '';
+      entry.lastChatExecVizScriptHash = '';
       return res;
     }
 
@@ -696,6 +775,39 @@ async function watch() {
       entry.homeStudioMounted = false;
     }
 
+    const hadChatExecViz = Boolean(entry.chatExecVizScriptId || entry.chatExecVizMounted || entry.lastChatExecVizHash);
+    const chatExecVizEnabledNow = cfgNow?.execVizModule !== 'off' && cfgNow?.execVizModule !== false;
+    const chatExecVizExprNow =
+      chatExecVizEnabledNow && typeof activeBuildChatExecVizExpression === 'function'
+        ? activeBuildChatExecVizExpression(cfgNow, CHANNEL_CACHE_OPTS)
+        : '';
+    const chatExecVizHashNow = resolveExprHash(chatExecVizExprNow);
+    if (entry.chatExecVizScriptId) {
+      await entry.session
+        .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.chatExecVizScriptId })
+        .catch(() => {});
+      entry.chatExecVizScriptId = null;
+    }
+    if (chatExecVizExprNow) {
+      const evAdd = await entry.session
+        .send('Page.addScriptToEvaluateOnNewDocument', { source: chatExecVizExprNow })
+        .catch(() => null);
+      if (evAdd && evAdd.identifier) {
+        entry.chatExecVizScriptId = evAdd.identifier;
+        entry.lastChatExecVizScriptHash = chatExecVizHashNow;
+      }
+      const evEval = await entry.session.evaluate(chatExecVizExprNow).catch(() => null);
+      if (evEval && evEval.ok) {
+        entry.chatExecVizMounted = true;
+        entry.lastChatExecVizHash = evEval.codeHash || chatExecVizHashNow;
+      }
+    } else if (!chatExecVizEnabledNow && hadChatExecViz && activeChatExecVizRemoveExpression) {
+      await entry.session.evaluate(activeChatExecVizRemoveExpression).catch(() => {});
+      entry.chatExecVizMounted = false;
+      entry.lastChatExecVizHash = '';
+      entry.lastChatExecVizScriptHash = '';
+    }
+
     return res;
   }
 
@@ -717,6 +829,10 @@ async function watch() {
         mascotMounted: false,
         homeStudioScriptId: null,
         homeStudioMounted: false,
+        chatExecVizScriptId: null,
+        chatExecVizMounted: false,
+        lastChatExecVizHash: '',
+        lastChatExecVizScriptHash: '',
         docGen: 0,
         mainFrameId: null,
         hasFrameTree: false,
@@ -929,7 +1045,7 @@ async function watch() {
       const entry = attached.get(page.id);
       if (entry) {
         try {
-          for (const key of ['scriptId', 'omniScriptId', 'inlineDiffScriptId', 'mascotScriptId', 'homeStudioScriptId']) {
+          for (const key of ['scriptId', 'omniScriptId', 'inlineDiffScriptId', 'mascotScriptId', 'homeStudioScriptId', 'chatExecVizScriptId']) {
             if (entry[key]) await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry[key] });
           }
         } catch {}
@@ -984,6 +1100,8 @@ async function watch() {
             : '';
         activeBuildInlineDiffExpression = freshCdp.buildInlineDiffInjectExpression;
         activeInlineDiffRemoveExpression = freshCdp.INLINE_DIFF_REMOVE_EXPRESSION || FALLBACK_INLINE_DIFF_REMOVE_EXPRESSION;
+        activeBuildChatExecVizExpression = freshCdp.buildChatExecVizChannelExpression;
+        activeChatExecVizRemoveExpression = freshCdp.CHAT_EXEC_VIZ_REMOVE_EXPRESSION || CHAT_EXEC_VIZ_REMOVE_EXPRESSION;
         inlineDiffExpr =
           typeof activeBuildInlineDiffExpression === 'function'
             ? activeBuildInlineDiffExpression(freshCfg)

@@ -67,6 +67,7 @@ const DEFAULT_CONFIG = {
   effortSliderModule: 'auto',
   effortMemory: 'on',
   omniModule: 'on',
+  execVizModule: 'on',
   linkTarget: 'builtin',
   pollIntervalMs: 2500,
 };
@@ -118,6 +119,7 @@ const VALIDATORS = {
   inlineDiff: 'boolean',
   omniModule: ['on', 'off'],
   omniViewer: ['on', 'off'],
+  execVizModule: ['on', 'off'],
   linkTarget: ['builtin', 'external'],
 };
 
@@ -269,7 +271,7 @@ function reconcileConfigAliases(raw) {
       out[k] = out[k] !== 'off' && out[k] !== 'false';
     }
   }
-  for (const k of ['telemetryModule', 'effortSliderModule', 'effortMemory', 'omniModule']) {
+  for (const k of ['telemetryModule', 'effortSliderModule', 'effortMemory', 'omniModule', 'execVizModule']) {
     if (has(k) && typeof out[k] === 'boolean') {
       out[k] = out[k] ? 'on' : 'off';
     }
@@ -5756,7 +5758,7 @@ const BUNDLE_CACHE_MAX_FILE_BYTES = 6 * 1024 * 1024;
 const BUNDLE_CACHE_MAX_EXPR_BYTES = 2 * 1024 * 1024;
 const BUNDLE_CACHE_MAX_BOOTCFG_BYTES = 64 * 1024;
 const CHANNEL_CACHE_MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
-const CHANNEL_CACHE_NAMES = Array.from(new Set([...LIVE_CHANNELS.filter((c) => c !== 'main'), 'mdReader']));
+const CHANNEL_CACHE_NAMES = Array.from(new Set([...LIVE_CHANNELS.filter((c) => c !== 'main'), 'mdReader', 'chatExecViz']));
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const CODE_HASH_RE = /^[0-9a-z]{1,16}$/;
 
@@ -5800,7 +5802,7 @@ const _bundleCacheStats = {
   channelDiskHits: 0,
   channelDiskMisses: 0,
   channelCompileRuns: 0,
-  channelHitsByName: { omni: 0, inlineDiff: 0, settings: 0, mascot: 0, homeStudio: 0, mdReader: 0 },
+  channelHitsByName: { omni: 0, inlineDiff: 0, settings: 0, mascot: 0, homeStudio: 0, mdReader: 0, chatExecViz: 0 },
   lastOutcome: 'none',
   lastCachePath: null,
 };
@@ -6672,6 +6674,18 @@ function getConfigRefreshTemplate() {
           for (const k of ['__agPrismHomeStudioPanel', '__agHomeStudioPanel']) { delete window[k]; delete globalThis[k]; }
         } catch {}
       }
+      if (effectiveCfg?.execVizModule === 'off') {
+        try {
+          (window.__agPrismExecViz || globalThis.__agPrismExecViz)?.destroy?.();
+          document.getElementById?.('ag-prism-exec-viz-css')?.remove?.();
+          document.querySelectorAll?.('.ag-viz-wf-host,.ag-viz-graph-host')?.forEach?.((n) => n.remove?.());
+          document.querySelectorAll?.('[data-ag-cs-live-spin],[data-ag-cs-qcard]')?.forEach?.((el) => {
+            el.removeAttribute?.('data-ag-cs-live-spin');
+            el.removeAttribute?.('data-ag-cs-qcard');
+          });
+          for (const k of ['__agPrismExecViz', '__agPrismExecVizHash']) { delete window[k]; delete globalThis[k]; }
+        } catch {}
+      }
       return { refreshed: true, version: api.version };
     }
     return { refreshed: false };
@@ -6797,6 +6811,7 @@ function getInjectWrapperTemplate() {
     const stripForeign = () => {
       destroyMods(true);
       try { (W.__agPrismMdReader || G.__agPrismMdReader)?.destroy?.(); } catch {}
+      try { (W.__agPrismExecViz || G.__agPrismExecViz)?.destroy?.(); } catch {}
       try { W.__agPrismInlineDiff?.destroy?.(); } catch {}
       try { D.documentElement?.removeAttribute?.('data-ag-lb-open'); } catch {}
       try {
@@ -6806,9 +6821,9 @@ function getInjectWrapperTemplate() {
         });
       } catch {}
       for (const k of '__agPrismUsageBridge,__agPrismOmniBridge'.split(',')) { try { W[k]?.dispose?.(); } catch {} }
-      for (const id of [SID, LSID, 'ag-prism-settings-v101-css', 'ag-prism-studio-v101-css', 'ag-prism-home-studio-css', 'ag-prism-md-reader-css', 'ag-prism-omni-css', 'ag-prism-inline-diff-css']) { try { D.getElementById(id)?.remove(); } catch {} }
-      try { D.querySelectorAll?.('.ag-cs-ctx-menu,.ag-cs-ctx-toast,.ag-cs-inline-diff-box,.ag-cs-diff-ctx-menu,#ag-prism-img-lightbox,#ag-prism-md-modal')?.forEach?.((el) => el.remove()); } catch {}
-      for (const k of '__agPrismInlineDiff,__agPrismInlineDiffFactory,__agPrismInlineDiffResolve,__agPrismOmni,__agPrismContextMenu,__agPrismMdReader,__agPrismMdReaderHash,__agPrism,__agClaudeStyle'.split(',')) {
+      for (const id of [SID, LSID, 'ag-prism-settings-v101-css', 'ag-prism-studio-v101-css', 'ag-prism-home-studio-css', 'ag-prism-md-reader-css', 'ag-prism-exec-viz-css', 'ag-prism-omni-css', 'ag-prism-inline-diff-css']) { try { D.getElementById(id)?.remove(); } catch {} }
+      try { D.querySelectorAll?.('.ag-cs-ctx-menu,.ag-cs-ctx-toast,.ag-cs-inline-diff-box,.ag-cs-diff-ctx-menu,#ag-prism-img-lightbox,#ag-prism-md-modal,.ag-viz-wf-host,.ag-viz-graph-host')?.forEach?.((el) => el.remove()); } catch {}
+      for (const k of '__agPrismInlineDiff,__agPrismInlineDiffFactory,__agPrismInlineDiffResolve,__agPrismOmni,__agPrismContextMenu,__agPrismMdReader,__agPrismMdReaderHash,__agPrismExecViz,__agPrismExecVizHash,__agPrism,__agClaudeStyle'.split(',')) {
         delete W[k];
         delete G[k];
       }
@@ -7083,6 +7098,7 @@ function clearPathFromAllChannelCaches(resolved, keepChannelNames = null) {
     mascot: _mascotChannelCache,
     homeStudio: _homeStudioChannelCache,
     mdReader: _mdReaderChannelCache,
+    chatExecViz: _chatExecVizChannelCache,
   };
   for (const name of CHANNEL_CACHE_NAMES) {
     if (keep && keep.has(name)) continue;
@@ -7347,7 +7363,7 @@ function resetBundleCacheStats() {
   _bundleCacheStats.channelDiskHits = 0;
   _bundleCacheStats.channelDiskMisses = 0;
   _bundleCacheStats.channelCompileRuns = 0;
-  _bundleCacheStats.channelHitsByName = { omni: 0, inlineDiff: 0, settings: 0, mascot: 0, homeStudio: 0, mdReader: 0 };
+  _bundleCacheStats.channelHitsByName = { omni: 0, inlineDiff: 0, settings: 0, mascot: 0, homeStudio: 0, mdReader: 0, chatExecViz: 0 };
   _bundleCacheStats.lastOutcome = 'none';
   _bundleCacheStats.lastCachePath = null;
   try { _omniClientCache.cachedPaths?.clear?.(); } catch {}
@@ -7356,6 +7372,7 @@ function resetBundleCacheStats() {
   try { _mascotChannelCache.cachedPaths?.clear?.(); } catch {}
   try { _homeStudioChannelCache.cachedPaths?.clear?.(); } catch {}
   try { _mdReaderChannelCache.cachedPaths?.clear?.(); } catch {}
+  try { _chatExecVizChannelCache.cachedPaths?.clear?.(); } catch {}
   invalidateBundleCacheRootCache();
 }
 
@@ -7414,7 +7431,7 @@ function isValidChannelCacheEntry(channelName, entry) {
     if (computeHash(entry.minRuntime) !== entry.codeHash) return false;
     return sha256Text(`${entry.codeHash}\0${entry.minRuntime}`) === entry.payloadSha256;
   }
-  if (channelName === 'settings' || channelName === 'mdReader' || channelName === 'homeStudio') {
+  if (channelName === 'settings' || channelName === 'mdReader' || channelName === 'homeStudio' || channelName === 'chatExecViz') {
     if (!hasOwn('minRuntime') || typeof entry.minRuntime !== 'string' || entry.minRuntime.length === 0) return false;
     if (!hasOwn('minCss') || typeof entry.minCss !== 'string') return false;
     if (
@@ -7730,6 +7747,7 @@ function markChannelCachedOnPath(cachePath, chMap) {
     mascot: _mascotChannelCache,
     homeStudio: _homeStudioChannelCache,
     mdReader: _mdReaderChannelCache,
+    chatExecViz: _chatExecVizChannelCache,
   };
   for (const name of CHANNEL_CACHE_NAMES) {
     const rec = chMap[name];
@@ -8915,6 +8933,137 @@ function buildMdReaderChannelExpression(config = null, opts = null) {
   return recordExpressionCodeHash(expr, codeHash);
 }
 
+let _chatExecVizChannelCache = { sig: '', sourceHash: '', minRuntime: '', minCss: '', codeHash: '', cachedPaths: new Set() };
+
+function readCompiledChatExecVizAssets(opts = null) {
+  const vizPath = path.join(__dirname, 'chat-exec-viz.js');
+  if (!fs.existsSync(vizPath)) {
+    return { sig: '', minRuntime: '', minCss: '', codeHash: '' };
+  }
+  const cssPath = path.join(__dirname, 'lib', 'chat-exec-viz.css');
+  const hasCss = fs.existsSync(cssPath);
+  const sig = `${getFileSig(vizPath)}|${hasCss ? getFileSig(cssPath) : '0'}`;
+  const cachePath = resolveBundleCachePathOption(opts);
+  if (isChannelRamCacheFresh(_chatExecVizChannelCache, sig, cachePath)) {
+    return _chatExecVizChannelCache;
+  }
+  const vizBuf = fs.readFileSync(vizPath);
+  const cssBuf = hasCss ? fs.readFileSync(cssPath) : null;
+  const fileEntries = [{ rel: 'chat-exec-viz.js', content: vizBuf }];
+  if (cssBuf) fileEntries.push({ rel: 'lib/chat-exec-viz.css', content: cssBuf });
+  return resolveChannelAssetsWithDiskCache({
+    channelName: 'chatExecViz',
+    memCache: _chatExecVizChannelCache,
+    setMemCache: (v) => { _chatExecVizChannelCache = v; },
+    sig,
+    fileEntries,
+    opts,
+    compileFn: () => {
+      const minRuntime = minifySingleSource(vizBuf.toString('utf8'));
+      const minCss = cssBuf ? minifyCss(cssBuf.toString('utf8')) : '';
+      const codeHash = computeHash(`${minRuntime}\0${minCss}`);
+      return { minRuntime, minCss, codeHash };
+    },
+    toCacheEntry: (assets, sourceHash) => {
+      const minCss = typeof assets.minCss === 'string' ? assets.minCss : '';
+      return {
+        sourceHash,
+        codeHash: assets.codeHash,
+        minRuntime: assets.minRuntime,
+        minCss,
+        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}\0${minCss}`),
+        updatedAt: Date.now(),
+      };
+    },
+    fromCacheEntry: (entry) => ({
+      minRuntime: entry.minRuntime,
+      minCss: typeof entry.minCss === 'string' ? entry.minCss : '',
+      codeHash: entry.codeHash,
+    }),
+  });
+}
+
+const CHAT_EXEC_VIZ_REMOVE_EXPRESSION = minifyJs(`(() => {
+  try { (window.__agPrismExecViz || globalThis.__agPrismExecViz)?.destroy?.(); } catch {}
+  try { document.getElementById?.('ag-prism-exec-viz-css')?.remove?.(); } catch {}
+  try { document.querySelectorAll?.('.ag-viz-wf-host, .ag-viz-graph-host')?.forEach?.((n) => n.remove?.()); } catch {}
+  try {
+    document.querySelectorAll?.('[data-ag-cs-live-spin], [data-ag-cs-qcard]')?.forEach?.((el) => {
+      el.removeAttribute?.('data-ag-cs-live-spin');
+      el.removeAttribute?.('data-ag-cs-qcard');
+    });
+  } catch {}
+  try { delete window.__agPrismExecViz; } catch {}
+  try { delete globalThis.__agPrismExecViz; } catch {}
+  try { delete window.__agPrismExecVizHash; } catch {}
+  try { delete globalThis.__agPrismExecVizHash; } catch {}
+  return { ok: true, status: 'off' };
+})()`);
+
+function buildChatExecVizChannelExpression(config = null, opts = null) {
+  let resolvedCfg = config;
+  let resolvedOpts = opts;
+  if (
+    !resolvedOpts &&
+    config &&
+    typeof config === 'object' &&
+    ('cachePath' in config || 'noDiskCache' in config || 'deferCacheWrite' in config) &&
+    !('execVizModule' in config)
+  ) {
+    resolvedOpts = config;
+    resolvedCfg = null;
+  }
+  const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
+  if (cfg.execVizModule === 'off') {
+    return '';
+  }
+  const { minRuntime, minCss, codeHash } = readCompiledChatExecVizAssets(resolvedOpts);
+  if (!minRuntime || !codeHash) {
+    return '';
+  }
+  const hashJson = serializeJsonForEval(codeHash);
+  const cssJson = serializeJsonForEval(minCss || '');
+  const expr = `(() => {
+    try {
+      if (window.self !== window.top) return { ok: false, status: 'skipped-subframe' };
+    } catch {
+      return { ok: false, status: 'skipped-subframe' };
+    }
+    const cssText = ${cssJson};
+    if (cssText) {
+      const mountCss = () => {
+        const host = document.head || document.documentElement;
+        if (!host) return;
+        let st = document.getElementById('ag-prism-exec-viz-css');
+        if (!st) {
+          st = document.createElement('style');
+          st.id = 'ag-prism-exec-viz-css';
+          host.appendChild(st);
+        }
+        if (st.textContent !== cssText) st.textContent = cssText;
+      };
+      if (document.head || document.documentElement) mountCss();
+      else document.addEventListener?.('DOMContentLoaded', mountCss, { once: true });
+    } else {
+      try { if (typeof document !== 'undefined') document.getElementById?.('ag-prism-exec-viz-css')?.remove?.(); } catch {}
+    }
+    const hash = ${hashJson};
+    if (!(window.__agPrismExecViz && window.__agPrismExecVizHash === hash)) {
+      try { (window.__agPrismExecViz || globalThis.__agPrismExecViz)?.destroy?.(); } catch {}
+      ;${minRuntime};
+      if (!window.__agPrismExecViz && globalThis.__agPrismExecViz) window.__agPrismExecViz = globalThis.__agPrismExecViz;
+      window.__agPrismExecVizHash = hash;
+      globalThis.__agPrismExecVizHash = hash;
+    }
+    try { window.__agPrismExecViz?.mount?.(); } catch {}
+    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+      document.addEventListener?.('DOMContentLoaded', () => { try { window.__agPrismExecViz?.mount?.(); } catch {} }, { once: true });
+    }
+    return { ok: true, status: 'applied', codeHash: hash };
+  })()`;
+  return recordExpressionCodeHash(expr, codeHash);
+}
+
 const REMOVE_EXPRESSION = minifyJs(`(() => {
   try {
     document.querySelectorAll?.('#ag-prism-wallpaper-root video')?.forEach?.((v) => {
@@ -8974,6 +9123,9 @@ const REMOVE_EXPRESSION = minifyJs(`(() => {
   } catch (e) {}
   try {
     (window.__agPrismMdReader || globalThis.__agPrismMdReader)?.destroy?.();
+  } catch (e) {}
+  try {
+    (window.__agPrismExecViz || globalThis.__agPrismExecViz)?.destroy?.();
   } catch (e) {}
   if (Array.isArray(globalThis.__agCsCleanups)) {
     while (globalThis.__agCsCleanups.length) {
@@ -9038,6 +9190,8 @@ const REMOVE_EXPRESSION = minifyJs(`(() => {
   delete window.__agPrismOmni;
   delete window.__agPrismMdReader;
   delete window.__agPrismMdReaderHash;
+  delete window.__agPrismExecViz;
+  delete window.__agPrismExecVizHash;
   delete window.__agPrismOmniBridge;
   delete window.__agPrismOmniResolve;
   delete window.__agPrismOmniServerMeta;
@@ -9117,6 +9271,8 @@ const REMOVE_EXPRESSION = minifyJs(`(() => {
   delete globalThis.__agPrismOmni;
   delete globalThis.__agPrismMdReader;
   delete globalThis.__agPrismMdReaderHash;
+  delete globalThis.__agPrismExecViz;
+  delete globalThis.__agPrismExecVizHash;
   delete globalThis.__agPrismSidebar;
   delete globalThis.__agPrismThoughtSettingsUi;
   delete globalThis.__agPrismSettingsPanel;
@@ -9333,6 +9489,8 @@ const REMOVE_EXPRESSION = minifyJs(`(() => {
     'data-ag-cs-home-sheet',
     'data-ag-cs-input-layer',
     'data-ag-cs-vp-wrap',
+    'data-ag-cs-live-spin',
+    'data-ag-cs-qcard',
   ].forEach((attr) => {
     document.querySelectorAll('[' + attr + ']').forEach((el) => el.removeAttribute(attr));
   });
@@ -9430,7 +9588,7 @@ const REMOVE_EXPRESSION = minifyJs(`(() => {
   const nodes = document.querySelectorAll(
     '#' + ${JSON.stringify(STYLE_ID)} +
     ', #' + ${JSON.stringify(LEGACY_STYLE_ID)} +
-    ', #ag-prism-hoisted-host-md-css, #ag-prism-hoisted-host-md-rtl-css, #ag-prism-chat-veil, #ag-prism-host-alert-css, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-home-studio-css, #ag-prism-md-reader-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-wallpaper-card-css, #ag-prism-suggester-css, #ag-prism-model-dd-css, #ag-prism-img-lightbox, #ag-prism-md-modal, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast'
+    ', #ag-prism-hoisted-host-md-css, #ag-prism-hoisted-host-md-rtl-css, #ag-prism-chat-veil, #ag-prism-host-alert-css, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-home-studio-css, #ag-prism-md-reader-css, #ag-prism-exec-viz-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-wallpaper-card-css, #ag-prism-suggester-css, #ag-prism-model-dd-css, #ag-prism-img-lightbox, #ag-prism-md-modal, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast, .ag-viz-wf-host, .ag-viz-graph-host'
   );
   nodes.forEach((n) => n.remove());
   return { removed: nodes.length };
@@ -9547,5 +9705,8 @@ module.exports = {
   readCompiledMdReaderAssets,
   buildMdReaderChannelExpression,
   MD_READER_REMOVE_EXPRESSION,
+  readCompiledChatExecVizAssets,
+  buildChatExecVizChannelExpression,
+  CHAT_EXEC_VIZ_REMOVE_EXPRESSION,
   getExpressionCodeHash,
 };

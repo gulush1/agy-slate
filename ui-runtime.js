@@ -1951,8 +1951,33 @@
     if (ms >= startMonth) return isRu ? 'В этом месяце' : 'This month';
     return isRu ? 'Давнешние' : 'Older';
   };
+  const MEM_WORKER_RE = /^\s*\[memory-worker\]/i;
+  const isMemoryWorkerSummary = (s) =>
+    Boolean(
+      s &&
+        (MEM_WORKER_RE.test(String(s.summary || s.title || s.annotations?.customTitle || '')) ||
+          (Array.isArray(s.annotations?.tags) && s.annotations.tags.includes('memory-worker')) ||
+          (Array.isArray(s.trajectoryMetadata?.tags) && s.trajectoryMetadata.tags.includes('memory-worker')) ||
+          (Array.isArray(s.tags) && s.tags.includes('memory-worker')))
+    );
+  const syncMemoryWorkerRowHidden = (row, sumsHint = null) => {
+    if (!row) return false;
+    const cid = ga(row, 'data-cascade-id') || '';
+    const sums = sumsHint || cachedStore?.getState?.()?.trajectorySummaries?.summaries || null;
+    const hide = MEM_WORKER_RE.test(String(row.textContent || '')) || (cid && sums ? isMemoryWorkerSummary(sums[cid]) : false);
+    const slot = row.parentElement && (ha(row.parentElement, 'data-index') || row.parentElement.childElementCount === 1) ? row.parentElement : null;
+    if (hide) {
+      setAttrIfChanged(row, 'data-ag-cs-mem-hidden', '1');
+      if (slot && !ha(slot, 'data-testid')) setAttrIfChanged(slot, 'data-ag-cs-mem-hidden', '1');
+    } else {
+      if (ha(row, 'data-ag-cs-mem-hidden')) ra(row, 'data-ag-cs-mem-hidden');
+      if (slot && ha(slot, 'data-ag-cs-mem-hidden')) ra(slot, 'data-ag-cs-mem-hidden');
+    }
+    return hide;
+  };
   const stampSidebarRowQuick = (row) => {
-    if (!row || cfg.sidebarRestyle === false) return;
+    if (!row) return;
+    if (syncMemoryWorkerRowHidden(row) || cfg.sidebarRestyle === false) return;
     const run = Boolean(streamChoreoCtl.stampSidebarRowRunningImmediate?.(row));
     const attn = !run && Boolean(qs(row, '[data-testid="attention-dot"], .agy-row-status > span.relative'));
     const unread = !run && !attn && Boolean(qs(row, '[data-testid="status-unread-dot"]'));
@@ -1975,7 +2000,7 @@
     dgCachedBuckets.clear();
     dgCachedIndent.clear();
     dgCachedProjEnd.clear();
-    qa(D, '[data-ag-date-grp],[data-ag-date-first],[data-ag-date-sep],[data-ag-dg-slot],[data-ag-proj-chat],[data-ag-proj-end],[data-ag-sb-sticky],[data-ag-sb-scrollbar]').forEach((e) => {
+    qa(D, '[data-ag-date-grp],[data-ag-date-first],[data-ag-date-sep],[data-ag-dg-slot],[data-ag-proj-chat],[data-ag-proj-end],[data-ag-sb-sticky],[data-ag-sb-scrollbar],[data-ag-cs-mem-hidden]').forEach((e) => {
       ra(e, 'data-ag-date-grp');
       ra(e, 'data-ag-date-first');
       ra(e, 'data-ag-date-sep');
@@ -1985,6 +2010,7 @@
       ra(e, 'data-ag-proj-end');
       ra(e, 'data-ag-sb-sticky');
       ra(e, 'data-ag-sb-scrollbar');
+      ra(e, 'data-ag-cs-mem-hidden');
       rp(e, '--ag-dg-off');
       if (e?.style?.translate) e.style.translate = '';
     });
@@ -2368,6 +2394,8 @@
     for (let i = 0; i < kids.length; i++) {
       const c = kids[i];
       if (!isElementLike(c)) continue;
+      const cRow = tidOf(c) === 'conversation-row-sidebar' ? c : qs(c, '[data-testid="conversation-row-sidebar"]');
+      if (cRow) syncMemoryWorkerRowHidden(cRow, sums);
       const isSticky = c.style?.position === 'sticky';
       const isPinned = wrapInPinned || ga(c, 'data-sidebar-section-id') === 'pinned';
       const slotIdx = readSlotIdx(c, i);

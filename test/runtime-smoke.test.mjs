@@ -19,6 +19,8 @@ const contextMenuBtw = require('../context-menu-btw.js');
 const streamChoreo = require('../stream-choreography.js');
 const modelGlyphCrystal = require('../model-glyph-crystal.js');
 const hostWorkbenchEnhancer = require('../host-workbench-enhancer.js');
+const chatExecViz = require('../chat-exec-viz.js');
+const cdp = require('../cdp.js');
 
 function createMiniDom() {
   const attrs = (el) => el._attrs;
@@ -250,6 +252,8 @@ test('i18n-locales.js has exact en/ru key parity, zero empty strings, and zero \
   const ruResolved = i18nLocales.resolveUiStrings('ru');
   assert.equal(enResolved.subTabAppearance, 'Appearance');
   assert.equal(ruResolved.subTabAppearance, 'Оформление');
+  assert.equal(enResolved.setExecVizTitle, 'Execution Visualizer');
+  assert.equal(ruResolved.setExecVizTitle, 'Визуализатор выполнения');
   assert.equal(enResolved.showMoreN(3), 'Show 3 more');
   assert.equal(ruResolved.showMoreN(3), 'Показать ещё 3');
   assert.equal(typeof ruResolved.swarmSplitSub(70, 30), 'string');
@@ -276,6 +280,7 @@ test('settings-panel.js exports schema/helpers, round-trips export/import, and h
   assert.equal(Object.keys(defaults).length, Object.keys(settingsPanel.PRISM_SETTINGS_SCHEMA).length);
   assert.equal(defaults.palette, 'host');
   assert.equal(defaults.language, 'auto');
+  assert.equal(defaults.execVizModule, 'on');
 
   const exported = settingsPanel.buildSanitizedConfigExport(
     {
@@ -296,6 +301,11 @@ test('settings-panel.js exports schema/helpers, round-trips export/import, and h
   assert.equal(roundTrip.settings.mascot, 'r:c1,k1,w1');
   assert.equal(roundTrip.settings.language, 'ru');
   assert.equal(roundTrip.settings.composerRestyle, false);
+  assert.equal(roundTrip.settings.execVizModule, 'on');
+
+  const boolExecViz = settingsPanel.validateImportedConfigJson('{"execVizModule":false}');
+  assert.equal(boolExecViz.ok, true);
+  assert.equal(boolExecViz.settings.execVizModule, 'off');
 
   // Reject invalid JSON, non-object JSON, oversized payload, and empty/unrecognized keys
   assert.deepEqual(settingsPanel.validateImportedConfigJson('{bad json'), { ok: false, error: 'invalid-json' });
@@ -349,6 +359,7 @@ test('settings-panel.js exports schema/helpers, round-trips export/import, and h
     assert.ok(mounted, 'Settings section should mount in minimal DOM');
     assert.equal(mounted.getAttribute('data-ag-cs-lang'), 'ru');
     assert.ok(mounted.querySelectorAll('button[data-ag-cs-key]').length >= 20);
+    assert.ok(mounted.querySelector('button[data-ag-cs-key="execVizModule"]'));
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;
@@ -645,4 +656,207 @@ test('AG 2.39.0 renderer-rpc-adapter RetrieveUserQuotaSummary resolves cloudCode
   assert.equal(res.data.response.groups.length, 1);
   assert.equal(res.data.response.groups[0].buckets.length, 2);
   assert.equal(res.data.response.groups[0].buckets[1].window, 'weekly');
+});
+
+test('chat-exec-viz.js extractWaterfallData detects parallel overlap, classifies kinds/statuses, and extracts path basenames', () => {
+  const baseSec = 1700000000;
+  const ts = (offsetMs) => ({
+    seconds: baseSec + Math.floor(offsetMs / 1000),
+    nanos: (offsetMs % 1000) * 1e6,
+  });
+  const steps = [
+    {
+      status: 3,
+      step: { case: 'plannerResponse', value: { response: 'Planning', toolCalls: [{}] } },
+      metadata: { createdAt: ts(0), completedAt: ts(100) },
+    },
+    {
+      status: 3,
+      step: {
+        case: 'read_file',
+        value: { args: { Path: 'C:\\Users\\dev\\obsidian-prism\\src\\styles\\08-modals-motion.css' } },
+      },
+      metadata: {
+        toolCall: { id: 'call-read', name: 'read_file' },
+        startedAt: ts(1000),
+        completedAt: ts(1400),
+      },
+    },
+    {
+      status: 3,
+      step: {
+        case: 'run_command',
+        value: { args: { CommandLine: 'npm test' } },
+      },
+      metadata: {
+        toolCall: { id: 'call-cmd', name: 'run_command' },
+        toolSummary: 'Run unit tests',
+        startedAt: ts(2000),
+        completedAt: ts(4000),
+      },
+    },
+    {
+      status: 3,
+      step: {
+        case: 'edit_file',
+        value: { args: { Path: '/workspace/app/settings-panel.js' } },
+      },
+      metadata: {
+        toolCall: { id: 'call-edit', name: 'edit_file' },
+        startedAt: ts(2200),
+        completedAt: ts(3800),
+      },
+    },
+    {
+      status: 7,
+      error: { message: 'Permission denied' },
+      step: {
+        case: 'write_file',
+        value: { args: { Path: '/workspace/app/locked.txt' } },
+      },
+      metadata: {
+        toolCall: { id: 'call-err', name: 'write_file' },
+        startedAt: ts(4100),
+        completedAt: ts(4500),
+      },
+    },
+    {
+      status: 2,
+      step: {
+        case: 'read_file',
+        value: { args: { Path: '/workspace/app/i18n-locales.js' } },
+      },
+      metadata: {
+        toolCall: { id: 'call-live', name: 'read_file' },
+        startedAt: ts(4600),
+      },
+    },
+  ];
+  const nowMs = baseSec * 1000 + 5600;
+  const wf = chatExecViz.extractWaterfallData(steps, true, nowMs);
+
+  assert.equal(wf.items.length, 5);
+  assert.equal(wf.hasParallel, true);
+  assert.ok(wf.maxConcurrency >= 2, `Expected maxConcurrency >= 2, got ${wf.maxConcurrency}`);
+  assert.ok(wf.speedup > 1, `Expected speedup > 1, got ${wf.speedup}`);
+  assert.equal(wf.hasRunning, true);
+
+  assert.equal(wf.items[0].kind, 'read');
+  assert.equal(wf.items[1].kind, 'cmd');
+  assert.equal(wf.items[2].kind, 'edit');
+  assert.equal(wf.items[3].kind, 'error');
+  assert.equal(wf.items[3].status, 'error');
+  assert.equal(wf.items[4].kind, 'read');
+  assert.equal(wf.items[4].status, 'running');
+
+  for (const item of wf.items) {
+    assert.ok(item.leftPct >= 0 && item.leftPct <= 100, `leftPct out of bounds: ${item.leftPct}`);
+    assert.ok(item.widthPct > 0 && item.widthPct <= 100, `widthPct out of bounds: ${item.widthPct}`);
+    assert.ok(item.leftPct + item.widthPct <= 100.01, `bar exceeds 100%: ${item.leftPct} + ${item.widthPct}`);
+  }
+
+  assert.equal(wf.items[0].label.includes('08-modals-motion.css'), true);
+  assert.equal(wf.items[0].label.includes('Users'), false);
+  assert.equal(wf.items[1].label, 'Run unit tests');
+  assert.equal(wf.items[2].label.includes('settings-panel.js'), true);
+
+  const winLabel = chatExecViz.extractStepLabel({
+    step: { case: 'read_file', value: { args: { Path: 'C:\\repo\\sub\\cdp.js' } } },
+    metadata: { toolCall: { name: 'read_file' } },
+  });
+  assert.equal(winLabel.includes('cdp.js'), true);
+  assert.equal(winLabel.includes('repo'), false);
+});
+
+test('chat-exec-viz.js extractSubagentGraphData parses swarm worker labels, sorts by state, and tallies counts', () => {
+  const cleaned = chatExecViz.cleanWorkerLabel('Swarm Worker (claude-chat-coder)', 'Subagent', '');
+  const cleanedLabel = typeof cleaned === 'string' ? cleaned : cleaned?.label;
+  assert.equal(cleanedLabel, 'claude-chat-coder');
+  if (cleaned && typeof cleaned === 'object') {
+    assert.equal(cleaned.isSwarm, true);
+  }
+
+  const parentId = 'parent-coord-1';
+  const baseSec = 1700001000;
+  const ts = (offsetSec) => ({ seconds: baseSec + offsetSec, nanos: 0 });
+  const trajectorySummaries = {
+    indexes: {
+      byParent: {
+        [parentId]: ['cid-killed', 'cid-done', 'cid-wait', 'cid-run'],
+      },
+    },
+    summaries: {
+      'cid-killed': {
+        killed: true,
+        summary: 'Swarm Worker (stale-helper)',
+        stepCount: 4,
+        createdTime: ts(10),
+        lastModifiedTime: ts(20),
+      },
+      'cid-done': {
+        status: 3,
+        summary: 'Swarm Worker (core-css-coder)',
+        stepCount: 11,
+        createdTime: ts(15),
+        lastModifiedTime: ts(40),
+      },
+      'cid-wait': {
+        waitingSteps: [{ id: 'wait-1' }],
+        summary: 'Swarm Worker (reviewer)',
+        stepCount: 7,
+        createdTime: ts(25),
+        lastModifiedTime: ts(30),
+      },
+      'cid-run': {
+        status: 2,
+        notFullyIdle: true,
+        summary: 'Swarm Worker (claude-chat-coder)',
+        stepCount: 16,
+        createdTime: ts(20),
+        lastModifiedTime: ts(50),
+      },
+    },
+  };
+
+  const graph = chatExecViz.extractSubagentGraphData(parentId, trajectorySummaries, null, (baseSec + 65) * 1000);
+  assert.equal(graph.parentId, parentId);
+  assert.equal(graph.isSwarm, true);
+  assert.equal(graph.totalCount, 4);
+  assert.equal(graph.activeCount, 1);
+  assert.equal(graph.waitingCount, 1);
+  const doneOnly = graph.nodes.filter((n) => n.status === 'done').length;
+  const terminalCount = graph.nodes.filter((n) => n.status === 'done' || n.status === 'killed' || n.status === 'error').length;
+  assert.ok(
+    graph.doneCount === terminalCount || graph.doneCount === doneOnly,
+    `Unexpected doneCount=${graph.doneCount} (expected ${doneOnly} or ${terminalCount})`
+  );
+
+  assert.deepEqual(
+    graph.nodes.map((n) => n.id),
+    ['cid-run', 'cid-wait', 'cid-done', 'cid-killed']
+  );
+  assert.equal(graph.nodes[0].label, 'claude-chat-coder');
+  assert.equal(graph.nodes[0].status, 'running');
+  assert.equal(graph.nodes[1].status, 'waiting');
+  assert.equal(graph.nodes[2].status, 'done');
+  assert.equal(graph.nodes[3].status, 'killed');
+});
+
+test('chat-exec-viz.js formatDurationMs formats intervals and minified bundle compiles cleanly in vm.Script', () => {
+  assert.equal(chatExecViz.formatDurationMs(42), '42ms');
+  assert.equal(chatExecViz.formatDurationMs(1850), '1.85s');
+  assert.equal(chatExecViz.formatDurationMs(12400), '12.4s');
+  assert.equal(chatExecViz.formatDurationMs(65000), '1m 5s');
+
+  const rawChatExecViz = fs.readFileSync(path.join(ROOT_DIR, 'chat-exec-viz.js'), 'utf8');
+  const minChatExecViz = cdp.minifyJs(rawChatExecViz);
+  assert.doesNotThrow(() => new vm.Script(minChatExecViz), 'Minified chat-exec-viz.js must compile cleanly');
+
+  const box = { globalThis: {} };
+  box.globalThis = box;
+  vm.runInNewContext(minChatExecViz, box);
+  assert.ok(box.globalThis.__agPrismExecViz, 'Minified chat-exec-viz.js must expose __agPrismExecViz');
+  assert.equal(typeof box.globalThis.__agPrismExecViz.extractWaterfallData, 'function');
+  assert.equal(typeof box.globalThis.__agPrismExecViz.extractSubagentGraphData, 'function');
+  assert.equal(typeof box.globalThis.__agPrismExecViz.formatDurationMs, 'function');
 });

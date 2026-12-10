@@ -26,13 +26,16 @@ const DELETED_MODULES = [
   'home-ripple-host',
 ];
 
-test('lib/manifest.cjs lists 12 live Ch1 modules, 5 deferred modules, 7 live channels, zero deleted modules, and all files exist on disk', () => {
+test('lib/manifest.cjs lists 12 live Ch1 modules, 6 deferred modules, 8 live channels, zero deleted modules, and all files exist on disk', () => {
   assert.equal(manifest.CH1_RUNTIME_PARTS.length, 12);
-  assert.equal(manifest.DEFERRED_ROOT_MODULES.length, 5);
-  assert.equal(manifest.LIVE_CHANNELS.length, 7);
+  assert.equal(manifest.DEFERRED_ROOT_MODULES.length, 6);
+  assert.equal(manifest.LIVE_CHANNELS.length, 8);
   assert.equal(manifest.CH1_RUNTIME_PARTS.includes('md-reader.js'), false);
   assert.equal(manifest.DEFERRED_ROOT_MODULES.includes('md-reader.js'), true);
   assert.equal(manifest.LIVE_CHANNELS.includes('mdReader'), true);
+  assert.equal(manifest.CH1_RUNTIME_PARTS.includes('chat-exec-viz.js'), false);
+  assert.equal(manifest.DEFERRED_ROOT_MODULES.includes('chat-exec-viz.js'), true);
+  assert.equal(manifest.LIVE_CHANNELS.includes('chatExecViz'), true);
 
   const allEntries = [
     ...manifest.CH1_RUNTIME_PARTS,
@@ -74,6 +77,8 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
     ['buildHomeStudioChannelExpression', cdp.buildHomeStudioChannelExpression(activeMascotCfg, noCacheOpts)],
     ['buildMdReaderChannelExpression', cdp.buildMdReaderChannelExpression(null, noCacheOpts)],
     ['MD_READER_REMOVE_EXPRESSION', cdp.MD_READER_REMOVE_EXPRESSION],
+    ['buildChatExecVizChannelExpression', cdp.buildChatExecVizChannelExpression(null, noCacheOpts)],
+    ['CHAT_EXEC_VIZ_REMOVE_EXPRESSION', cdp.CHAT_EXEC_VIZ_REMOVE_EXPRESSION],
     ['REMOVE_EXPRESSION', cdp.REMOVE_EXPRESSION],
   ];
 
@@ -85,6 +90,8 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
     assert.equal(typeof hash, 'string', `${name} hash must be string`);
     assert.ok(hash.length > 0, `${name} hash must be non-empty`);
   }
+
+  assert.equal(cdp.buildChatExecVizChannelExpression({ execVizModule: 'off' }, noCacheOpts), '');
 
   const ch1Expr = expressions[0][1];
   const ch1Bytes = Buffer.byteLength(ch1Expr, 'utf8');
@@ -128,7 +135,7 @@ test('cdp.readWindowsPreferredUiLanguage completes without spawning reg.exe (< 5
 
 test('100% parity between settings-panel.js PRISM_SETTINGS_SCHEMA and cdp.validateConfigEntry + legacy tolerance', () => {
   const schemaEntries = Object.entries(settingsPanel.PRISM_SETTINGS_SCHEMA);
-  assert.equal(schemaEntries.length, 22);
+  assert.equal(schemaEntries.length, 23);
 
   for (const [key, spec] of schemaEntries) {
     assert.equal(

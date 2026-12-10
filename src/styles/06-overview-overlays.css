@@ -768,7 +768,7 @@ html[data-ag-cs-style] {
     --_q5: color-mix(in srgb, var(--_q0) 14%, var(--_k0));
     position: relative;
     padding-left: 11px !important;
-    border-radius: 9px !important;
+    border-radius: var(--ag-cs-r-btn) !important;
     background: color-mix(in srgb, var(--foreground) 2.2%, transparent) !important;
     border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent) !important;
     color: var(--secondary-foreground) !important;
@@ -782,6 +782,7 @@ html[data-ag-cs-style] {
     }
 
     & [data-testid$="-shortcut-badge"] {
+      border-radius: var(--ag-cs-r-sm) !important;
       background: color-mix(in srgb, var(--foreground) 6.5%, transparent) !important;
       border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent) !important;
       color: var(--muted-foreground) !important;

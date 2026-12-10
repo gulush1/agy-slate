@@ -427,8 +427,16 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
         if (!usageBridge.isOnline?.()) lastOfflineWaitAt = Date.now();
       }
 
+      const isMemWorker = (s) => Boolean(
+        s && (
+          /^\s*\[memory-worker\]/i.test(String(s.summary || s.title || s.annotations?.customTitle || '')) ||
+          (Array.isArray(s.annotations?.tags) && s.annotations.tags.includes('memory-worker')) ||
+          (Array.isArray(s.trajectoryMetadata?.tags) && s.trajectoryMetadata.tags.includes('memory-worker')) ||
+          (Array.isArray(s.tags) && s.tags.includes('memory-worker'))
+        )
+      );
       const sumsMap = new Map();
-      for (const [id, s] of Object.entries(reduxSums)) if (s) sumsMap.set(id, s);
+      for (const [id, s] of Object.entries(reduxSums)) if (s && !isMemWorker(s)) sumsMap.set(id, s);
       let seededCache = false;
       let bridgeScopeKey = '';
       let bridgeRecs = null;
@@ -442,7 +450,7 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
           const bList = Array.isArray(bs) ? bs : bs && typeof bs === 'object' ? Object.entries(bs).map(([k, v]) => ({ id: k, ...v })) : [];
           for (const item of bList) {
             const sid = String(item?.id || item?.cascadeId || '').trim();
-            if (!sid) continue;
+            if (!sid || isMemWorker(item)) continue;
             if (!sumsMap.has(sid)) sumsMap.set(sid, item);
             else {
               const cur = { ...sumsMap.get(sid) }, im = extractMeta(item, sid), cm = extractMeta(cur, sid);

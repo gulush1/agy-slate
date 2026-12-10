@@ -13,10 +13,12 @@ const STYLE_CSS_PATH = path.join(ROOT_DIR, 'style.css');
 const SETTINGS_CSS_PATH = path.join(ROOT_DIR, 'lib', 'settings-panel.css');
 const MD_READER_CSS_PATH = path.join(ROOT_DIR, 'lib', 'md-reader.css');
 const HOME_STUDIO_CSS_PATH = path.join(ROOT_DIR, 'lib', 'home-studio.css');
+const CHAT_EXEC_VIZ_CSS_PATH = path.join(ROOT_DIR, 'lib', 'chat-exec-viz.css');
 const DEFERRED_CSS_TARGETS = [
   ['lib/settings-panel.css', SETTINGS_CSS_PATH],
   ['lib/md-reader.css', MD_READER_CSS_PATH],
   ['lib/home-studio.css', HOME_STUDIO_CSS_PATH],
+  ['lib/chat-exec-viz.css', CHAT_EXEC_VIZ_CSS_PATH],
 ];
 
 const { buildCss, lintCssSource, minifyCssCompact } = require('../tools/build-css.cjs');
@@ -35,13 +37,14 @@ const EXPECTED_STYLE_MODULES = [
   '10-light-theme.css',
   '11-md-reader.css',
   '12-home-studio-panel.css',
+  '13-chat-exec-viz.css',
 ];
 
 function hasUtf8Bom(buf) {
   return buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
 }
 
-test('all 13 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
+test('all 14 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
   const actual = fs
     .readdirSync(SRC_STYLES_DIR)
     .filter((name) => name.endsWith('.css'))
@@ -67,7 +70,7 @@ test('style.css and deferred lib/*.css on disk match freshly compiled output byt
 
   const compiled = buildCss({ write: false });
   assert.equal(compiled.ok, true);
-  assert.equal(compiled.files.length, 13);
+  assert.equal(compiled.files.length, 14);
   assert.equal(compiled.coreFiles.length, 10);
   assert.equal(diskCss, compiled.css, 'style.css on disk is out of sync with core src/styles/*.css');
 

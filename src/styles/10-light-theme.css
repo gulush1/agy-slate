@@ -1,6 +1,9 @@
 /* 10-light-theme.css - Daylight theme surface, popup, contrast, and semantic color overrides */
 html[data-ag-cs-style][data-ag-cs-theme="light"],
 html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
+  --ag-cs-spin-a: #2563EB;
+  --ag-cs-spin-b: #7C3AED;
+
   & :is([data-testid="conversation-navigator-turn"], [data-testid="conversation-navigator-group"]) > span {
     opacity: var(--ag-nav-o, .68);
   }
@@ -330,11 +333,9 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
     border-color: rgba(15, 23, 42, .10) !important;
   }
 
-  & [data-testid="step-plan"] {
-    background-color: transparent !important;
-    background-image: none !important;
-    border-color: rgba(15, 23, 42, .10) !important;
-    box-shadow: none !important;
+  & [data-ag-cs-qcard="1"] > div:first-child:not(.divide-y),
+  & [data-testid="ask-question-entry-readonly"] > :not(:first-child) {
+    background-color: rgba(15, 23, 42, .034) !important;
   }
 
   & :is([data-testid="queued-messages-card"], [data-testid="interaction-takeover-card"], .agy-takeover-frame) {
@@ -365,7 +366,7 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
     border-color: transparent !important;
   }
 
-  & :is([data-testid="artifact-card"], [data-testid="bubble-artifact-card"], .artifact-card):hover {
+  & :is([data-testid="artifact-card"], [data-testid="bubble-artifact-card"], .artifact-card, [data-testid="inline-card"]):hover {
     border-color: rgba(15, 23, 42, .14) !important;
   }
 
@@ -391,10 +392,7 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
   }
 
   & [data-testid="step-plan"][data-ag-sp-running="1"] {
-    background-color: transparent !important;
-    background-image: none !important;
-    border-color: rgba(15, 23, 42, .14) !important;
-    box-shadow: none !important;
+    border-color: color-mix(in srgb, var(--ag-cs-accent) 36%, rgba(15, 23, 42, .12)) !important;
   }
 
   & :is([data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]) :is(blockquote, .markdown-alert) {
@@ -592,4 +590,10 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
       background-color: var(--ag-tr-hov-bg, transparent) !important;
     }
   }
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"][data-ag-cs-theme="light"],
+html[data-ag-cs-style][data-ag-cs-palette="claude"] > body:is(.theme-light, .light-theme, .light) {
+  --ag-cs-spin-a: #C6613F;
+  --ag-cs-spin-b: #E08F72;
 }
