@@ -257,7 +257,7 @@ html[data-ag-cs-style] {
       & .agy-row-actions {
         top: 0 !important;
         bottom: 0 !important;
-        right: 4px !important;
+        right: -6px !important;
         transform: none !important;
         translate: none !important;
         display: inline-flex !important;
@@ -521,6 +521,11 @@ html[data-ag-cs-style] {
             background-color: color-mix(in srgb, var(--foreground) 12%, transparent) !important;
             color: var(--foreground) !important;
           }
+        }
+
+        & > button svg {
+          transform: rotate(90deg) !important;
+          transition: none !important;
         }
       }
     }

@@ -1514,16 +1514,6 @@
       scopeList.setAttribute('role', 'listbox');
       rail.appendChild(scopeList);
 
-      const railFoot = mk('div', 'ag-mem-rail-foot');
-      const daemonDot = mk('span', 'ag-mem-dot');
-      const daemonTxt = mk('span', 'ag-mem-foot-txt');
-      const daemonJobsBadge = mk('span', 'ag-mem-foot-jobs');
-      daemonJobsBadge.hidden = true;
-      railFoot.appendChild(daemonDot);
-      railFoot.appendChild(daemonTxt);
-      railFoot.appendChild(daemonJobsBadge);
-      rail.appendChild(railFoot);
-
       // Right Main Pane
       const main = mk('section', 'ag-mem-main');
 
@@ -1597,9 +1587,6 @@
         scopeCountPill,
         filterInput,
         scopeList,
-        daemonDot,
-        daemonTxt,
-        daemonJobsBadge,
         projTitle,
         projCwd,
         topToast,
@@ -1710,21 +1697,6 @@
     function renderRailFooterAndBanner() {
       if (!domRefs) return;
       const t = getCopy();
-      const isPaused = Boolean(state.overview.config?.paused);
-      const stMode = state.offline ? 'offline' : isPaused ? 'paused' : 'running';
-
-      domRefs.daemonDot.setAttribute('data-state', stMode);
-      domRefs.daemonTxt.textContent =
-        stMode === 'offline' ? t.daemonOffline : stMode === 'paused' ? t.daemonPaused : t.daemonRunning;
-
-      const jobs = Array.isArray(state.overview.jobs) ? state.overview.jobs : [];
-      const pendingCnt = jobs.filter((j) => j && (j.status === 'pending' || j.status === 'running')).length;
-      if (pendingCnt > 0 && !state.offline) {
-        domRefs.daemonJobsBadge.hidden = false;
-        domRefs.daemonJobsBadge.textContent = t.queuedShort(pendingCnt);
-      } else {
-        domRefs.daemonJobsBadge.hidden = true;
-      }
 
       if (state.offline || state.errorMsg) {
         domRefs.banner.hidden = false;

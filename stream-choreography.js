@@ -509,13 +509,11 @@
       if (views.length > 0) {
         for (let v = 0; v < views.length; v++) {
           const btns = qsa(views[v], '[data-testid="worked-for-collapsible"]:not(.hidden)');
-          const tail = btns.length > 3 ? btns.slice(-3) : btns;
-          for (let i = 0; i < tail.length; i++) processOuterWf(tail[i], pendingClicks);
+          for (let i = Math.max(0, btns.length - 3); i < btns.length; i++) processOuterWf(btns[i], pendingClicks);
         }
       } else {
         const btns = qsa(d, '[data-testid="worked-for-collapsible"]');
-        const tail = btns.length > 3 ? btns.slice(-3) : btns;
-        for (let i = 0; i < tail.length; i++) processOuterWf(tail[i], pendingClicks);
+        for (let i = Math.max(0, btns.length - 3); i < btns.length; i++) processOuterWf(btns[i], pendingClicks);
       }
       return flushPendingUnfoldClicks(pendingClicks);
     };

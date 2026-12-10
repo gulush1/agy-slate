@@ -366,6 +366,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 6px 8px 8px 8px;
   display: flex;
   flex-direction: column;
@@ -380,6 +381,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
 
 .ag-mem-scope-item {
   appearance: none;
+  flex-shrink: 0;
   width: 100%;
   min-height: 32px;
   padding: 5px 9px;
@@ -714,6 +716,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 14px 16px 18px 16px;
   display: flex;
   flex-direction: column;
@@ -932,6 +935,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .ag-mem-sec-label {
@@ -949,6 +953,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .ag-mem-fact-textarea {
@@ -982,6 +987,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .ag-mem-item-card {
@@ -991,6 +997,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   border-style: solid;
   border-color: var(--ag-mem-bd);
   overflow: hidden;
+  flex-shrink: 0;
   transition: border-color 60ms ease;
 
   &:hover {
@@ -1104,6 +1111,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   background-color: var(--ag-mem-surface);
   border: 1px solid var(--ag-mem-bd);
   overflow: hidden;
+  flex-shrink: 0;
 
   & > summary {
     padding: 9px 12px;
@@ -1140,6 +1148,7 @@ html[data-ag-cs-motion="off"] .ag-mem-shell {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .ag-mem-search-input-wrap {
