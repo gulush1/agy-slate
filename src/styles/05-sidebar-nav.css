@@ -132,7 +132,7 @@ html[data-ag-cs-style] {
     justify-content: center;
     height: 21px;
     padding: 0 7px;
-    border-radius: 999px;
+    border-radius: var(--ag-cs-r-btn-sm, 6px);
     border: 1px solid var(--ag-cs-border-1);
     background: var(--ag-cs-pill-bg);
     color: var(--secondary-foreground);

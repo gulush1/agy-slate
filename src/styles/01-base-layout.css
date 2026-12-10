@@ -214,8 +214,37 @@ html[data-ag-cs-style] {
     overscroll-behavior-y: auto !important;
   }
 
-  & :is([data-testid="pane-titlebar-toolbar"] button, [data-testid="toggle-aux-sidebar"], [data-testid="toggle-maximize-pane"], [data-testid="title-menu-bar"] button, .agy-aux-tab) {
-    border-radius: var(--ag-cs-r-sm) !important;
+  & :is([data-testid="pane-titlebar-toolbar"] button, [data-testid="toggle-aux-sidebar"], [data-testid="toggle-maximize-pane"], [data-testid="title-menu-bar"] button:not([data-testid^="window-control-"]), .agy-aux-tab) {
+    border-radius: var(--ag-cs-r-btn, 8px) !important;
+  }
+
+  & :is(
+    button,
+    a.agy-button,
+    [role="button"]
+  ):is(
+    .rounded-full,
+    [class*="rounded-full"],
+    .agy-button-sm,
+    .agy-button-md,
+    .agy-button-lg,
+    .agy-button-icon-lg
+  ):not([role="switch"]):not([role="radio"]):not([role="slider"]):not([role="checkbox"]):not([data-testid^="window-control-"]):not(.ag-v2-mascot-actor):not(.ces-root):not(.agy-button-xs):not(.agy-button-icon-sm):not(.agy-button-icon):not([class*="rounded-none"]):not([class*="rounded-l-none"]):not([class*="rounded-r-none"]) {
+    border-radius: var(--ag-cs-r-btn, 8px) !important;
+  }
+
+  & :is(
+    button,
+    a.agy-button,
+    [role="button"]
+  ):is(
+    .agy-button-xs,
+    .agy-button-icon-sm,
+    .agy-button-icon,
+    [data-testid="input-attachment-remove"],
+    [data-testid="attached-context-pill-remove"]
+  ):not([class*="rounded-none"]):not([class*="rounded-l-none"]):not([class*="rounded-r-none"]) {
+    border-radius: var(--ag-cs-r-btn-sm, 6px) !important;
   }
 }
 

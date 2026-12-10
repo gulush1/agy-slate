@@ -992,7 +992,7 @@ html[data-ag-cs-style] {
       height: 24px !important;
       min-height: 24px !important;
       padding: 0 10px !important;
-      border-radius: 999px !important;
+      border-radius: var(--ag-cs-r-btn-sm, 6px) !important;
       font-size: 11.5px !important;
       font-weight: 500 !important;
       line-height: 1 !important;

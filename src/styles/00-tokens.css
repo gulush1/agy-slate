@@ -12,6 +12,9 @@ html[data-ag-cs-style] {
   --ag-cs-r-sm: 4px;
   --ag-cs-r-md: 6px;
   --ag-cs-r-lg: 10px;
+  --ag-cs-r-btn: 8px;
+  --ag-cs-r-btn-sm: 6px;
+  --nux-radius-pill: var(--ag-cs-r-btn) !important;
   -webkit-font-smoothing: antialiased;
   --font-sans: 'Google Sans Flex', 'Google Sans', 'Google Sans Text', 'Inter', 'Segoe UI Variable', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', system-ui, sans-serif;
   --ag-cs-serif-stack: 'Lora', 'PT Serif', 'Noto Serif', 'Georgia', ui-serif, serif;
@@ -725,6 +728,9 @@ html[data-ag-cs-style] {
     --ag-cs-r-sm: 2px;
     --ag-cs-r-md: 4px;
     --ag-cs-r-lg: 6px;
+    --ag-cs-r-btn: 4px;
+    --ag-cs-r-btn-sm: 3px;
+    --nux-radius-pill: 4px !important;
     --nux-radius-md: 8px !important;
     --nux-radius-lg: 10px !important;
     --nux-radius-xl: 14px !important;
@@ -737,6 +743,9 @@ html[data-ag-cs-style] {
     --ag-cs-r-sm: 4px;
     --ag-cs-r-md: 6px;
     --ag-cs-r-lg: 10px;
+    --ag-cs-r-btn: 8px;
+    --ag-cs-r-btn-sm: 6px;
+    --nux-radius-pill: 8px !important;
     --nux-radius-md: 10px !important;
     --nux-radius-lg: 13px !important;
     --nux-radius-xl: 16px !important;
@@ -749,6 +758,9 @@ html[data-ag-cs-style] {
     --ag-cs-r-sm: 6px;
     --ag-cs-r-md: 10px;
     --ag-cs-r-lg: 14px;
+    --ag-cs-r-btn: 10px;
+    --ag-cs-r-btn-sm: 8px;
+    --nux-radius-pill: 10px !important;
     --nux-radius-md: 12px !important;
     --nux-radius-lg: 16px !important;
     --nux-radius-xl: 20px !important;

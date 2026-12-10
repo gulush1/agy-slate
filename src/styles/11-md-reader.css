@@ -250,7 +250,7 @@
   height: 40px;
   padding: 0;
   line-height: 1;
-  border-radius: 999px;
+  border-radius: var(--ag-cs-r-btn, 8px);
   border-width: 1px;
   border-style: solid;
   border-color: var(--ag-cs-border-2, color-mix(in srgb, var(--foreground) 12%, transparent));
@@ -1940,7 +1940,7 @@
     height: 36px;
     padding: 0;
     line-height: 1;
-    border-radius: 999px;
+    border-radius: var(--ag-cs-r-btn, 8px);
     border-width: 1px;
     border-style: solid;
     border-color: var(--ag-cs-border-2, color-mix(in srgb, var(--foreground) 12%, transparent));

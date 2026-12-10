@@ -80,6 +80,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     line-height: 1 !important;
     background-color: var(--card) !important;
     border: 1px solid var(--ag-cs-border-2) !important;
+    border-radius: var(--ag-cs-r-btn-sm, 6px) !important;
     opacity: .88 !important;
 
     & svg {
@@ -1234,7 +1235,7 @@ html[data-ag-cs-style] {
       height: 28px !important;
       min-width: 28px !important;
       padding: 0 !important;
-      border-radius: 999px !important;
+      border-radius: var(--ag-cs-r-btn, 8px) !important;
       border: 0 !important;
       display: inline-flex !important;
       align-items: center !important;
@@ -1415,7 +1416,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
   }
 
   & :is(.agy-scroll-bottom, button[aria-label="Scroll to Bottom"]) {
-    border-radius: 999px !important;
+    border-radius: var(--ag-cs-r-btn, 8px) !important;
     background-color: #303030 !important;
     background-image: none !important;
     border: 1px solid rgba(255, 255, 255, .10) !important;

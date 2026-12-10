@@ -244,7 +244,7 @@ html[data-ag-cs-style] {
       box-sizing: border-box !important;
       background: rgba(255, 255, 255, .06) !important;
       border: 1px solid rgba(255, 255, 255, .10) !important;
-      border-radius: 999px !important;
+      border-radius: var(--ag-cs-r-btn-sm, 6px) !important;
       padding: 0 6px !important;
       height: 17px !important;
       color: var(--muted-foreground) !important;
@@ -805,8 +805,8 @@ html[data-ag-cs-style] {
     }
   }
 
-  & .agy-scroll-bottom {
-    border-radius: 9px !important;
+  & :is(.agy-scroll-bottom, button[aria-label="Scroll to Bottom"]) {
+    border-radius: var(--ag-cs-r-btn, 8px) !important;
     background-color: var(--ag-cs-tonal-3, var(--card, #141418)) !important;
     background-image: none !important;
     backdrop-filter: none !important;
