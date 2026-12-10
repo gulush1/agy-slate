@@ -435,6 +435,7 @@
 
   // ── Antigravity React Fiber & Store Bridge ─────────────────────────────
   let cachedSvc = null, cachedStore = null, storeUnsub = null, storeDebounce = null;
+  let lastUiConvSlice, lastUiTrajSlice, lastUiCascSlice, lastUiUserSlice;
 
   const findFiber = (el) => {
     const k = el && O.keys(el).find((s) => s.startsWith('__reactFiber'));
@@ -461,8 +462,24 @@
       if (cachedSvc && cachedStore) break;
     }
     if (cachedStore && !storeUnsub) {
+      const initSt = cachedStore.getState?.();
+      if (initSt) {
+        lastUiConvSlice = initSt.conversation;
+        lastUiTrajSlice = initSt.trajectorySummaries;
+        lastUiCascSlice = initSt.cascadeTrajectorySummaries;
+        lastUiUserSlice = initSt.userStatus;
+      }
       storeUnsub = cachedStore.subscribe(() => {
-        if (destroyed || storeDebounce) return;
+        if (destroyed) return;
+        const st = cachedStore?.getState?.();
+        if (st && st.conversation === lastUiConvSlice && st.trajectorySummaries === lastUiTrajSlice && st.cascadeTrajectorySummaries === lastUiCascSlice && st.userStatus === lastUiUserSlice) return;
+        if (st) {
+          lastUiConvSlice = st.conversation;
+          lastUiTrajSlice = st.trajectorySummaries;
+          lastUiCascSlice = st.cascadeTrajectorySummaries;
+          lastUiUserSlice = st.userStatus;
+        }
+        if (storeDebounce) return;
         storeDebounce = ST(() => { storeDebounce = null; if (!destroyed) onStoreChanged(); }, 400);
       });
     }
@@ -3738,10 +3755,18 @@
     resetEnhancerDirty();
     try { hostEnhancerCtl.sync?.(mask.f ? undefined : mask); } catch {}
   };
+  let lastSyncMutAt = 0;
   const queueHostEnhancerAsync = () => {
     if (destroyed || enhancerSyncRaf) return;
     if (!D.hidden && typeof requestAnimationFrame === 'function') {
-      enhancerSyncRaf = requestAnimationFrame(() => { enhancerSyncRaf = 0; flushHostEnhancerSync(); });
+      enhancerSyncRaf = requestAnimationFrame(() => {
+        enhancerSyncRaf = 0;
+        if (!destroyed && performance.now() - lastSyncMutAt < 2.2) {
+          enhancerSyncRaf = requestAnimationFrame(() => { enhancerSyncRaf = 0; flushHostEnhancerSync(); });
+          return;
+        }
+        flushHostEnhancerSync();
+      });
     } else if (!enhancerSyncTimer) enhancerSyncTimer = ST(flushHostEnhancerSync, 0);
   };
   const scheduleHostEnhancerSync = (immediate, srcFlags) => {
@@ -3948,6 +3973,7 @@
       if (measured.ovCenterPlans) {
         try { hostEnhancerCtl.applyOverviewChatCenter?.(measured.ovCenterPlans); } catch {}
       }
+      lastSyncMutAt = performance.now();
     });
     if (!deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.c || flags.b || flags.t || flags.s || flags.g || flags.o)) {
       const enhFlags = routeJumped ? { ...flags, f: true } : flags;
@@ -4262,7 +4288,7 @@
   const dispatchComposerSubmit = (scopeEl) => {
     const box = cl(scopeEl, `${S_IB}, .surface-composer-card, [data-testid="${T_SQ}"], [data-side-panel-focus-scope="true"]`);
     const ed = (box && qs(box, '[contenteditable="true"], textarea, input')) || scopeEl;
-    const m = SLASH_CMD_RE.exec(String(ed?.innerText ?? ed?.[K_TC] ?? ed?.value ?? '').trim());
+    const m = SLASH_CMD_RE.exec(String(ed?.[K_TC] ?? ed?.value ?? '').trim());
     if (m) {
       const cmd = m[1].toLowerCase(), now = Date.now();
       if (cmd !== lastSlashNotifyCmd || now - lastSlashNotifyAt >= 800) { lastSlashNotifyCmd = cmd; lastSlashNotifyAt = now; notifyMascot('slash-cmd', { cmd }); }
@@ -4425,7 +4451,7 @@
       if (type === 'focusin') trackActivePaneFromTarget(ev?.target, true);
       if (type === 'keyup' && (!ev?.key || !CARET_NAV_KEYS.has(ev.key))) return;
       if (type === 'keydown' && ev?.key && MODIFIER_ONLY_KEYS.has(ev.key)) return;
-      if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup') {
+      if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup' || type === 'mouseup') {
         const ae = D.activeElement;
         if (!ae || (ae.contentEditable !== 'true' && ga(ae, 'contenteditable') !== 'true' && ae.tagName !== 'TEXTAREA' && ae.tagName !== 'INPUT')) return;
         if (!cl(ae, S_IB)) return;
@@ -4435,8 +4461,7 @@
         }
       }
       const isTyping = type === 'input' || type === 'compositionupdate' || type === 'compositionend';
-      const immediate = type === 'mouseup';
-      smoothCaretCtl.queue(isTyping, immediate, type === 'focusin', type === 'scroll');
+      smoothCaretCtl.queue(isTyping, false, type === 'focusin', type === 'scroll');
       if (type === 'input' && cl(ev?.target, S_IB)) {
         try { msRig?.onUserType?.(typeof ev?.data === 'string' ? ev.data : ''); } catch {}
       }
@@ -4848,6 +4873,7 @@
     safe(teardownFreezeFlight);
     safe(() => imageLightboxCtl.destroy());
     safe(storeUnsub); storeUnsub = null;
+    lastUiConvSlice = lastUiTrajSlice = lastUiCascSlice = lastUiUserSlice = undefined;
     safe(() => observer.disconnect());
     safe(() => { axO?.disconnect?.(); axE?.removeAttribute?.(AX_A); });
     axO = axE = null;
