@@ -240,9 +240,13 @@ html[data-ag-cs-style] {
     }
 
     & [data-testid="conversation-row-sidebar"] {
+      --ag-sb-row-pr: 3.5px;
+      --ag-sb-act-inset: 4px;
+      --ag-sb-act-sz: 24px;
+      --ag-sb-dot-sz: 7px;
       min-height: 29px !important;
       height: auto !important;
-      padding: 3.5px 3.5px 3.5px 8px !important;
+      padding: 3.5px var(--ag-sb-row-pr) 3.5px 8px !important;
       border: 0 !important;
       --ag-row-solid: var(--sidebar, var(--ag-cs-sidebar));
       --row-bg: var(--ag-row-solid) !important;
@@ -257,7 +261,7 @@ html[data-ag-cs-style] {
       & .agy-row-actions {
         top: 0 !important;
         bottom: 0 !important;
-        right: -6px !important;
+        right: calc(var(--ag-sb-act-inset) - var(--ag-sb-row-pr)) !important;
         transform: none !important;
         translate: none !important;
         display: inline-flex !important;
@@ -281,8 +285,8 @@ html[data-ag-cs-style] {
           display: inline-flex !important;
           align-items: center !important;
           justify-content: center !important;
-          width: 24px !important;
-          height: 24px !important;
+          width: var(--ag-sb-act-sz) !important;
+          height: var(--ag-sb-act-sz) !important;
           padding: 0 !important;
           border-radius: 7px !important;
           background: transparent !important;
@@ -360,10 +364,10 @@ html[data-ag-cs-style] {
       &[data-ag-cs-row-unread="1"]:not([data-ag-cs-row-running="1"]):not([data-ag-cs-row-attn="1"]) .agy-row-status::after {
         content: "" !important;
         display: block !important;
-        width: 7px !important;
-        height: 7px !important;
+        width: var(--ag-sb-dot-sz) !important;
+        height: var(--ag-sb-dot-sz) !important;
         border-radius: 999px !important;
-        margin: 0 8.5px 0 6px !important;
+        margin: 0 calc(var(--ag-sb-act-inset) + var(--ag-sb-act-sz) / 2 - var(--ag-sb-dot-sz) / 2 - var(--ag-sb-row-pr)) 0 6px !important;
         background: #22c55e !important;
         flex: 0 0 auto !important;
       }
@@ -371,10 +375,10 @@ html[data-ag-cs-style] {
       &[data-ag-cs-row-attn="1"]:not([data-ag-cs-row-running="1"]) .agy-row-status::after {
         content: "" !important;
         display: block !important;
-        width: 7px !important;
-        height: 7px !important;
+        width: var(--ag-sb-dot-sz) !important;
+        height: var(--ag-sb-dot-sz) !important;
         border-radius: 999px !important;
-        margin: 0 8.5px 0 6px !important;
+        margin: 0 calc(var(--ag-sb-act-inset) + var(--ag-sb-act-sz) / 2 - var(--ag-sb-dot-sz) / 2 - var(--ag-sb-row-pr)) 0 6px !important;
         background: #f59e0b !important;
         flex: 0 0 auto !important;
       }
@@ -493,6 +497,9 @@ html[data-ag-cs-style] {
     }
 
     & [data-testid="project-header-container"] {
+      --ag-sb-act-inset: 4px;
+      --ag-sb-act-sz: 24px;
+
       &:is(:hover, :focus-within) button[data-testid="project-header"] {
         background-color: color-mix(in srgb, var(--foreground) 5%, var(--sidebar, var(--ag-cs-sidebar))) !important;
         color: var(--foreground) !important;
@@ -501,7 +508,7 @@ html[data-ag-cs-style] {
       }
 
       & [data-testid="project-header-actions"] {
-        right: 4px !important;
+        right: var(--ag-sb-act-inset) !important;
         flex-direction: row-reverse !important;
         align-items: center !important;
         gap: 2px !important;
@@ -510,8 +517,8 @@ html[data-ag-cs-style] {
           display: inline-flex !important;
           align-items: center !important;
           justify-content: center !important;
-          width: 24px !important;
-          height: 24px !important;
+          width: var(--ag-sb-act-sz) !important;
+          height: var(--ag-sb-act-sz) !important;
           padding: 0 !important;
           border-radius: 7px !important;
           background: transparent !important;
@@ -941,8 +948,8 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       }
 
       & [data-testid="conversation-kebab"] {
-        width: 24px !important;
-        height: 24px !important;
+        width: var(--ag-sb-act-sz, 24px) !important;
+        height: var(--ag-sb-act-sz, 24px) !important;
         border-radius: 8px !important;
         background-color: var(--ag-kebab-bg, #2E2E2E) !important;
         background-image: none !important;
@@ -956,17 +963,25 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     }
 
     &:not([data-ag-cs-sidebar-compact="on"]) :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
+      --ag-sb-row-pr: 10px;
+      --ag-sb-act-sz: 24px;
       min-height: 32px !important;
-      padding: 4px 10px !important;
+      padding: 4px var(--ag-sb-row-pr) !important;
       font-size: 13.5px !important;
       line-height: 20px !important;
     }
 
     &[data-ag-cs-sidebar-compact="on"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
+      --ag-sb-row-pr: 10px;
+      --ag-sb-act-sz: 20px;
       min-height: 24px !important;
-      padding-block: 1.5px !important;
+      padding: 1.5px var(--ag-sb-row-pr) !important;
       font-size: 12.5px !important;
       line-height: 16px !important;
+    }
+
+    &[data-ag-cs-sidebar-compact="on"] [data-testid="project-header-container"] {
+      --ag-sb-act-sz: 20px;
     }
 
     &[data-ag-cs-sidebar-compact="on"] button[data-testid="project-header"] {
@@ -978,8 +993,6 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     }
 
     &[data-ag-cs-sidebar-compact="on"] :is([data-testid="conversation-kebab"], [data-testid="project-header-actions"] :is(button, a)) {
-      width: 20px !important;
-      height: 20px !important;
       border-radius: 6px !important;
     }
 
@@ -1021,8 +1034,8 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       }
 
       & [data-testid="project-header-actions"] :is(button, a) {
-        width: 24px !important;
-        height: 24px !important;
+        width: var(--ag-sb-act-sz, 24px) !important;
+        height: var(--ag-sb-act-sz, 24px) !important;
         border-radius: 8px !important;
         background-color: transparent !important;
         background-image: none !important;
