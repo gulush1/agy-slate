@@ -26,16 +26,19 @@ const DELETED_MODULES = [
   'home-ripple-host',
 ];
 
-test('lib/manifest.cjs lists 12 live Ch1 modules, 6 deferred modules, 8 live channels, zero deleted modules, and all files exist on disk', () => {
+test('lib/manifest.cjs lists 12 live Ch1 modules, 7 deferred modules, 9 live channels, zero deleted modules, and all files exist on disk', () => {
   assert.equal(manifest.CH1_RUNTIME_PARTS.length, 12);
-  assert.equal(manifest.DEFERRED_ROOT_MODULES.length, 6);
-  assert.equal(manifest.LIVE_CHANNELS.length, 8);
+  assert.equal(manifest.DEFERRED_ROOT_MODULES.length, 7);
+  assert.equal(manifest.LIVE_CHANNELS.length, 9);
   assert.equal(manifest.CH1_RUNTIME_PARTS.includes('md-reader.js'), false);
   assert.equal(manifest.DEFERRED_ROOT_MODULES.includes('md-reader.js'), true);
   assert.equal(manifest.LIVE_CHANNELS.includes('mdReader'), true);
   assert.equal(manifest.CH1_RUNTIME_PARTS.includes('chat-exec-viz.js'), false);
   assert.equal(manifest.DEFERRED_ROOT_MODULES.includes('chat-exec-viz.js'), true);
   assert.equal(manifest.LIVE_CHANNELS.includes('chatExecViz'), true);
+  assert.equal(manifest.CH1_RUNTIME_PARTS.includes('memory-panel.js'), false);
+  assert.equal(manifest.DEFERRED_ROOT_MODULES.includes('memory-panel.js'), true);
+  assert.equal(manifest.LIVE_CHANNELS.includes('memoryPanel'), true);
 
   const allEntries = [
     ...manifest.CH1_RUNTIME_PARTS,
@@ -79,6 +82,8 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
     ['MD_READER_REMOVE_EXPRESSION', cdp.MD_READER_REMOVE_EXPRESSION],
     ['buildChatExecVizChannelExpression', cdp.buildChatExecVizChannelExpression(null, noCacheOpts)],
     ['CHAT_EXEC_VIZ_REMOVE_EXPRESSION', cdp.CHAT_EXEC_VIZ_REMOVE_EXPRESSION],
+    ['buildMemoryPanelChannelExpression', cdp.buildMemoryPanelChannelExpression(null, noCacheOpts)],
+    ['MEMORY_PANEL_REMOVE_EXPRESSION', cdp.MEMORY_PANEL_REMOVE_EXPRESSION],
     ['REMOVE_EXPRESSION', cdp.REMOVE_EXPRESSION],
   ];
 
@@ -92,6 +97,7 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
   }
 
   assert.equal(cdp.buildChatExecVizChannelExpression({ execVizModule: 'off' }, noCacheOpts), '');
+  assert.equal(cdp.buildMemoryPanelChannelExpression({ memoryPanel: 'off' }, noCacheOpts), '');
 
   const ch1Expr = expressions[0][1];
   const ch1Bytes = Buffer.byteLength(ch1Expr, 'utf8');
@@ -199,6 +205,7 @@ test('sidecars/daemon/main.mjs exports daemon symbols and instantiates PrismDaem
     'METRICS_BINDING',
     'USAGE_BINDING',
     'INLINE_DIFF_BINDING',
+    'MEMORY_BINDING',
     'OMNI_BINDING',
     'OmniServer',
     'resolveUsageCachePath',
@@ -218,6 +225,102 @@ test('sidecars/daemon/main.mjs exports daemon symbols and instantiates PrismDaem
     });
     assert.equal(daemon.rootDir, ROOT_DIR);
     assert.equal(daemon.running, false);
+    assert.equal(daemonMod.MEMORY_BINDING, '__agPrismMemoryCall');
+    assert.equal(cdp.MEMORY_BINDING, '__agPrismMemoryCall');
+
+    // Verify memoryPanel channel disk-cache roundtrip
+    const cacheFile = path.join(tmpDir, 'mem-channel-cache.json');
+    cdp.resetBundleCacheStats();
+    const expr1 = cdp.buildMemoryPanelChannelExpression(null, { cachePath: cacheFile });
+    assert.ok(expr1.includes('ag-prism-memory-panel-css'));
+    assert.ok(expr1.includes('__agPrismMemoryPanel'));
+    assert.equal(cdp.getBundleCacheStats().channelDiskMisses, 1);
+    cdp.clearPathFromAllChannelCaches(cacheFile);
+    // Force disk hit by clearing RAM cache sig via fresh read after clearing cachedPaths
+    const hitDiskRaw = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    assert.ok(hitDiskRaw.channels?.memoryPanel?.codeHash, 'memoryPanel channel cache entry must be persisted');
+
+    // Verify CHAT_EXEC_VIZ_REMOVE_EXPRESSION and MEMORY_PANEL_REMOVE_EXPRESSION cover memory DOM artifacts
+    assert.ok(cdp.CHAT_EXEC_VIZ_REMOVE_EXPRESSION.includes('.ag-viz-mem-host'));
+    assert.ok(cdp.CHAT_EXEC_VIZ_REMOVE_EXPRESSION.includes('data-ag-mem-card'));
+    assert.ok(cdp.CHAT_EXEC_VIZ_REMOVE_EXPRESSION.includes('data-ag-mem-project'));
+    assert.ok(cdp.MEMORY_PANEL_REMOVE_EXPRESSION.includes('ag-prism-memory-panel-css'));
+    assert.ok(cdp.MEMORY_PANEL_REMOVE_EXPRESSION.includes('ag-prism-memory-modal'));
+    assert.ok(cdp.MEMORY_PANEL_REMOVE_EXPRESSION.includes('ag-prism-memory-button'));
+    assert.ok(cdp.MEMORY_PANEL_REMOVE_EXPRESSION.includes('__agPrismMemoryResolve'));
+
+    // Verify PrismDaemon.handleBindingCall MEMORY_BINDING trusted main-frame guard, 256KB cap, and contextId resolution
+    const sentCommands = [];
+    const mockEntry = {
+      mainFrameId: 'frame-main',
+      hasFrameTree: true,
+      hostDomVerified: true,
+      docGen: 0,
+      verifiedDocGen: 0,
+      contextFrames: new Map([
+        [7, { frameId: 'frame-main', isDefault: true, type: 'default', docGen: 0 }],
+        [8, { frameId: 'frame-sub', isDefault: true, type: 'default', docGen: 0 }],
+      ]),
+      session: {
+        closed: false,
+        send: async (method, params) => {
+          sentCommands.push({ method, params });
+          return {};
+        },
+      },
+    };
+
+    // Unverified host DOM must be ignored
+    mockEntry.hostDomVerified = false;
+    await daemon.handleBindingCall(mockEntry, {
+      name: daemonMod.MEMORY_BINDING,
+      executionContextId: 7,
+      payload: JSON.stringify({ id: 99, method: 'GET', path: '/api/health' }),
+    });
+    assert.equal(sentCommands.length, 0);
+    mockEntry.hostDomVerified = true;
+
+    // Untrusted subframe must be ignored
+    await daemon.handleBindingCall(mockEntry, {
+      name: daemonMod.MEMORY_BINDING,
+      executionContextId: 8,
+      payload: JSON.stringify({ id: 1, method: 'GET', path: '/api/health' }),
+    });
+    assert.equal(sentCommands.length, 0);
+
+    // Oversized payload (> 256KB) must be ignored
+    await daemon.handleBindingCall(mockEntry, {
+      name: daemonMod.MEMORY_BINDING,
+      executionContextId: 7,
+      payload: JSON.stringify({ id: 2, method: 'POST', path: '/api/save-fact', body: { pad: 'x'.repeat(270 * 1024) } }),
+    });
+    assert.equal(sentCommands.length, 0);
+
+    // Negative id must be ignored
+    await daemon.handleBindingCall(mockEntry, {
+      name: daemonMod.MEMORY_BINDING,
+      executionContextId: 7,
+      payload: JSON.stringify({ id: -1, method: 'GET', path: '/api/health' }),
+    });
+    assert.equal(sentCommands.length, 0);
+
+    // Valid trusted main-frame call resolves back to executionContextId via __agPrismMemoryResolve
+    const prevEnv = process.env.AGY_MEMORY_API_JSON;
+    process.env.AGY_MEMORY_API_JSON = path.join(tmpDir, 'nonexistent-api.json');
+    try {
+      await daemon.handleBindingCall(mockEntry, {
+        name: daemonMod.MEMORY_BINDING,
+        executionContextId: 7,
+        payload: JSON.stringify({ id: 42, method: 'GET', path: '/api/health' }),
+      });
+    } finally {
+      if (prevEnv === undefined) delete process.env.AGY_MEMORY_API_JSON;
+      else process.env.AGY_MEMORY_API_JSON = prevEnv;
+    }
+    assert.equal(sentCommands.length, 1);
+    assert.equal(sentCommands[0].method, 'Runtime.evaluate');
+    assert.equal(sentCommands[0].params.contextId, 7);
+    assert.match(sentCommands[0].params.expression, /^window\.__agPrismMemoryResolve\?\.\(42,/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

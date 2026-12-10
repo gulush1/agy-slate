@@ -809,7 +809,6 @@ html[data-ag-cs-style] {
     code,
     .code-block,
     .code-line,
-    kbd,
     [data-lexical-editor="true"] code,
     .monaco-editor .view-lines,
     .xterm,

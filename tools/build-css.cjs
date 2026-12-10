@@ -17,6 +17,7 @@ const DEFERRED_STYLE_BUNDLES = Object.freeze({
   '11-md-reader.css': 'lib/md-reader.css',
   '12-home-studio-panel.css': 'lib/home-studio.css',
   '13-chat-exec-viz.css': 'lib/chat-exec-viz.css',
+  '14-memory-panel.css': 'lib/memory-panel.css',
 });
 
 const BG_LONGHAND_RE = /^background-(?:color|image|position|size|repeat)$/;

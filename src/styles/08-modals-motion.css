@@ -70,11 +70,34 @@
   }
 }
 
-html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_) {
-  --ag-row-shimmer-play: paused;
+@keyframes ag-shimmer-mask {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
 
+  72%,
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+@keyframes ag-shimmer-track {
+  0% {
+    transform: translate3d(50%, 0, 0);
+  }
+
+  72%,
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(#_) {
   & [data-ag-cs-row-running="1"],
-  & .animate-shimmer-text {
+  & .animate-shimmer-text,
+  & [data-ag-cs-live-spin="1"],
+  & [data-ag-cs-spark-streaming="1"],
+  & [data-ag-sp-running="1"] {
     --ag-row-shimmer-play: paused;
   }
 
@@ -85,12 +108,13 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
   & [data-ag-spin-host="1"]::before,
   & [data-ag-cs-live-spin]::before,
   & [data-ag-cs-live-spin]::after,
-  & [data-testid="step-plan"][data-ag-sp-running="1"] [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after,
   & .animate-spin,
   & .ag-ov-swm-spin,
   & :is(
     [data-agent-state-dot],
     .animate-shimmer-text,
+    .shimmer-text-mask,
+    .shimmer-text-track,
     .skeleton-shimmer,
     .ag-cs-smooth-caret,
     [data-skeleton],
@@ -131,46 +155,50 @@ html[data-ag-cs-style] {
     will-change: auto !important;
   }
 
-  & .animate-shimmer-text {
-    position: relative !important;
-    overflow: hidden !important;
+  & :is(
+    .animate-shimmer-text,
+    [data-testid="tool-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+    [data-testid="subagent-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+    [data-testid="thinking-collapsible-trigger"][data-ag-cs-spark-streaming="1"] > span:first-of-type
+  ) {
+    display: inline-block;
+    max-width: 100%;
+    overflow: clip !important;
     animation: none !important;
     will-change: auto !important;
     color: var(--foreground) !important;
 
-    &::before {
-      content: "" !important;
+    & > .shimmer-text-mask {
       display: block !important;
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 0;
-      width: 300%;
-      z-index: 1;
-      pointer-events: none;
-      contain: strict;
-      background-color: transparent;
-      background-image: linear-gradient(
-        100deg,
-        color-mix(in srgb, var(--ag-shimmer-bg, var(--background)) 56%, transparent) 35%,
-        transparent 43%,
-        transparent 57%,
-        color-mix(in srgb, var(--ag-shimmer-bg, var(--background)) 56%, transparent) 65%
-      );
-      will-change: transform;
-      animation: ag-cs-row-text-shimmer 1.5s linear infinite !important;
+      width: 400% !important;
+      -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .42) 0%, rgba(0, 0, 0, .42) 26%, rgba(0, 0, 0, .78) 32%, rgb(0, 0, 0) 37.5%, rgba(0, 0, 0, .78) 43%, rgba(0, 0, 0, .42) 49%, rgba(0, 0, 0, .42) 100%) !important;
+      mask-image: linear-gradient(90deg, rgba(0, 0, 0, .42) 0%, rgba(0, 0, 0, .42) 26%, rgba(0, 0, 0, .78) 32%, rgb(0, 0, 0) 37.5%, rgba(0, 0, 0, .78) 43%, rgba(0, 0, 0, .42) 49%, rgba(0, 0, 0, .42) 100%) !important;
+      -webkit-mask-size: 100% 100% !important;
+      mask-size: 100% 100% !important;
+      -webkit-mask-repeat: no-repeat !important;
+      mask-repeat: no-repeat !important;
+      animation: ag-shimmer-mask 1.7s linear infinite !important;
       animation-play-state: var(--ag-row-shimmer-play, running) !important;
+      will-change: transform !important;
     }
-  }
 
-  & .animate-shimmer-text > .shimmer-text-mask,
-  & .animate-shimmer-text > .shimmer-text-mask > .shimmer-text-track,
-  & .animate-shimmer-text > .shimmer-text-mask > .shimmer-text-track > .shimmer-text-content {
-    display: contents !important;
-    animation: none !important;
-    mask-image: none !important;
-    -webkit-mask-image: none !important;
-    will-change: auto !important;
+    & > .shimmer-text-mask > .shimmer-text-track {
+      display: block !important;
+      width: 100% !important;
+      animation: ag-shimmer-track 1.7s linear infinite !important;
+      animation-play-state: var(--ag-row-shimmer-play, running) !important;
+      will-change: transform !important;
+    }
+
+    & > .shimmer-text-mask > .shimmer-text-track > .shimmer-text-content {
+      display: inline-block !important;
+      max-width: 25% !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      vertical-align: top !important;
+      animation: none !important;
+      will-change: auto !important;
+    }
   }
 
   &[data-ag-cs-motion="off"] {
@@ -183,18 +211,30 @@ html[data-ag-cs-style] {
       animation: none !important;
     }
 
-    & .animate-shimmer-text {
+    & :is(
+      .animate-shimmer-text,
+      [data-testid="tool-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+      [data-testid="subagent-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+      [data-testid="thinking-collapsible-trigger"][data-ag-cs-spark-streaming="1"] > span:first-of-type
+    ) {
       animation: none !important;
       opacity: 1 !important;
       will-change: auto !important;
       color: var(--muted-foreground) !important;
     }
 
-    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before,
-    &:not(#_) .animate-shimmer-text::before {
+    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before {
       content: none !important;
       display: none !important;
       animation: none !important;
+      will-change: auto !important;
+    }
+
+    &:not(#_) :is(.shimmer-text-mask, .shimmer-text-track, .shimmer-text-content) {
+      display: contents !important;
+      animation: none !important;
+      mask-image: none !important;
+      -webkit-mask-image: none !important;
       will-change: auto !important;
     }
 
@@ -234,15 +274,27 @@ html[data-ag-cs-style] {
       filter: none !important;
     }
 
-    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before,
-    &:not(#_) .animate-shimmer-text::before {
+    &:not(#_) [data-ag-cs-row-running="1"] > div.grow::before {
       content: none !important;
       display: none !important;
       animation: none !important;
       will-change: auto !important;
     }
 
-    & .animate-shimmer-text {
+    &:not(#_) :is(.shimmer-text-mask, .shimmer-text-track, .shimmer-text-content) {
+      display: contents !important;
+      animation: none !important;
+      mask-image: none !important;
+      -webkit-mask-image: none !important;
+      will-change: auto !important;
+    }
+
+    & :is(
+      .animate-shimmer-text,
+      [data-testid="tool-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+      [data-testid="subagent-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+      [data-testid="thinking-collapsible-trigger"][data-ag-cs-spark-streaming="1"] > span:first-of-type
+    ) {
       color: var(--muted-foreground) !important;
     }
 
@@ -382,22 +434,22 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
 :is(.ag-cs-ctx-menu, .ag-cs-ctx-toast) {
   position: fixed;
   box-sizing: border-box;
-  border-radius: 12px !important;
+  border-radius: 14px !important;
   background-color: var(--ag-cs-popover-bg, #303030) !important;
   background-image: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
+  border: 0 !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 8px 24px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .20) !important;
   color: var(--foreground);
-  font: 12.5px / 1.35 var(--font-sans, system-ui, sans-serif);
+  font: 13px / 1.35 var(--font-sans, Inter, system-ui, sans-serif);
 }
 
 .ag-cs-ctx-menu {
   z-index: 9990;
-  min-width: 224px;
-  max-width: 296px;
-  padding: 5px;
+  min-width: 214px;
+  max-width: 288px;
+  padding: 6px !important;
   backdrop-filter: none;
   user-select: none;
   outline: 0;
@@ -412,46 +464,46 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
   & > p {
     margin: 0 2px 4px;
     padding: 5px 8px;
-    border-radius: var(--ag-cs-r-md);
-    background: rgba(255, 255, 255, .045);
-    border-left: 2px solid color-mix(in srgb, var(--foreground) 24%, transparent);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, .04);
     color: var(--secondary-foreground);
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   & > hr,
   & .ag-cs-ctx-sep {
     height: 1px !important;
     border: 0 !important;
-    margin: 4px 8px !important;
-    background-color: color-mix(in srgb, var(--foreground) 6%, transparent) !important;
+    margin: 4px 6px !important;
+    background-color: rgba(255, 255, 255, .08) !important;
     background-image: none !important;
   }
 
   & > button {
     appearance: none;
     width: 100%;
-    height: 32px;
-    padding: 0 10px;
+    min-height: 30px;
+    height: 30px;
+    padding: 4px 9px !important;
     border: 0 !important;
     border-radius: 8px !important;
     background: transparent;
     box-shadow: none !important;
-    color: color-mix(in srgb, var(--foreground) 90%, transparent);
+    color: color-mix(in srgb, var(--foreground) 84%, transparent);
     font-family: inherit;
     font-size: 13px;
-    font-weight: 450;
+    font-weight: 400 !important;
     line-height: 1.35;
     text-align: left;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px !important;
     cursor: pointer;
     outline: 0 !important;
     transition: none !important;
 
     &:is(:hover, [data-active="1"]) {
-      background: var(--ag-cs-hover-wash, rgba(255, 255, 255, .08)) !important;
+      background-color: rgba(255, 255, 255, .075) !important;
       box-shadow: none !important;
       color: var(--foreground) !important;
       --ag-ctx-ico-c: var(--foreground);
@@ -469,7 +521,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
       box-shadow: none !important;
 
       &:is(:hover, [data-active="1"]) {
-        background: var(--ag-cs-hover-wash, rgba(255, 255, 255, .08)) !important;
+        background-color: rgba(255, 255, 255, .075) !important;
         box-shadow: none !important;
       }
     }
@@ -479,10 +531,13 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
     width: 16px;
     height: 16px;
     flex: none;
-    fill: currentColor;
-    stroke: none;
-    color: var(--ag-ctx-ico-c, color-mix(in srgb, var(--foreground) 78%, transparent)) !important;
-    opacity: var(--ag-ctx-ico-o, .82);
+    fill: none !important;
+    stroke: currentColor !important;
+    stroke-width: 1.75 !important;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    color: var(--ag-ctx-ico-c, color-mix(in srgb, var(--foreground) 62%, transparent)) !important;
+    opacity: var(--ag-ctx-ico-o, 1);
     transition: none !important;
   }
 
@@ -492,12 +547,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
   }
 
   & > footer {
-    margin-top: 3px;
-    padding: 5px 10px 3px;
-    border-top: 1px solid color-mix(in srgb, var(--foreground) 6%, transparent);
-    color: var(--muted-foreground);
-    font-size: 10.5px;
-    opacity: .5;
+    display: none !important;
   }
 }
 
@@ -509,12 +559,12 @@ html[data-ag-cs-style] .ag-cs-ctx-menu kbd {
   border-radius: 0 !important;
   display: inline-flex;
   align-items: center;
-  font: 450 11.5px / 1 var(--ag-cs-mono-stack) !important;
-  color: var(--muted-foreground) !important;
+  font: 400 12px / 1 var(--font-sans, Inter, system-ui, sans-serif) !important;
+  color: color-mix(in srgb, var(--foreground) 44%, transparent) !important;
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
-  opacity: .62 !important;
+  opacity: 1 !important;
 }
 
 .ag-cs-ctx-toast {
@@ -566,15 +616,27 @@ html[data-ag-cs-style]:is([data-ag-cs-motion="off"], [data-ag-cs-win-blur="1"]) 
     animation: none !important;
   }
 
-  html[data-ag-cs-style]:not(#_) [data-ag-cs-row-running="1"] > div.grow::before,
-  html[data-ag-cs-style]:not(#_) .animate-shimmer-text::before {
+  html[data-ag-cs-style]:not(#_) [data-ag-cs-row-running="1"] > div.grow::before {
     content: none !important;
     display: none !important;
     animation: none !important;
     will-change: auto !important;
   }
 
-  html[data-ag-cs-style]:not(#_) .animate-shimmer-text {
+  html[data-ag-cs-style]:not(#_) :is(.shimmer-text-mask, .shimmer-text-track, .shimmer-text-content) {
+    display: contents !important;
+    animation: none !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+    will-change: auto !important;
+  }
+
+  html[data-ag-cs-style]:not(#_) :is(
+    .animate-shimmer-text,
+    [data-testid="tool-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+    [data-testid="subagent-group-collapsible"][data-ag-cs-live-spin="1"] > span:first-child,
+    [data-testid="thinking-collapsible-trigger"][data-ag-cs-spark-streaming="1"] > span:first-of-type
+  ) {
     color: var(--muted-foreground) !important;
   }
 

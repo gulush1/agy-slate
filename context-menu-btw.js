@@ -20,14 +20,14 @@
   const SLASH = '[id^="typeahead-item-"][role="option"],[role="listbox"] [role="option"],[data-testid="slash-command-menu"] [role="option"]';
   const SEND = 'button.agy-send-button,[data-testid="input-send-button"],[data-testid="send-button"],' + BOX + ' button[type="submit"]';
 
-  // [copy, btw, plan, compact, learn, grill-me] (24x24 solid Solar-style monochrome icons)
+  // [copy, btw, plan, compact, learn, grill-me] (24x24 thin outline icons matching native AG menus)
   const ICONS = [
-    'M8 3.5A2.5 2.5 0 0 1 10.5 1h7A2.5 2.5 0 0 1 20 3.5v11a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 8 14.5v-11ZM4 7.5A2.5 2.5 0 0 1 6.5 5H7v10.5A3.5 3.5 0 0 0 10.5 19H16v.5A2.5 2.5 0 0 1 13.5 22h-7A2.5 2.5 0 0 1 4 19.5v-12Z',
-    'M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H9.6l-3.9 3.1A1 1 0 0 1 4 19.3V5.5Zm10.5 0v9h1.5v-9h-1.5Z',
-    'M5.5 4A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a2.5 2.5 0 0 0 2.5-2.5v-11A2.5 2.5 0 0 0 18.5 4h-13ZM7 8.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm3.5.25h6.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5ZM7 13.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm3.5.25h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5Z',
-    'M12 2.5a1 1 0 0 1 1 1v3.09l1.29-1.3a1 1 0 1 1 1.42 1.42l-3 3a1 1 0 0 1-1.42 0l-3-3a1 1 0 1 1 1.42-1.42L11 6.59V3.5a1 1 0 0 1 1-1ZM4 11a1 1 0 0 1 1-1h14a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1Zm7.29 3.29a1 1 0 0 1 1.42 0l3 3a1 1 0 0 1-1.42 1.42L13 17.41v3.09a1 1 0 1 1-2 0v-3.09l-1.29 1.3a1 1 0 1 1-1.42-1.42l3-3Z',
-    'M12 2.2c.46 0 .87.3.99.75l1.36 4.9c.15.56.59 1 1.15 1.15l4.9 1.36a1.03 1.03 0 0 1 0 1.98l-4.9 1.36a1.65 1.65 0 0 0-1.15 1.15l-1.36 4.9a1.03 1.03 0 0 1-1.98 0l-1.36-4.9a1.65 1.65 0 0 0-1.15-1.15l-4.9-1.36a1.03 1.03 0 0 1 0-1.98l4.9-1.36a1.65 1.65 0 0 0 1.15-1.15l1.36-4.9c.12-.45.53-.75.99-.75Z',
-    'M4.5 3.5A2.5 2.5 0 0 0 2 6v6.5A2.5 2.5 0 0 0 4.5 15H6v2.1a.7.7 0 0 0 1.14.55L10.4 15h3.1a2.5 2.5 0 0 0 2.5-2.5V6a2.5 2.5 0 0 0-2.5-2.5h-9ZM17.5 8.5H19.5A2.5 2.5 0 0 1 22 11v5.5a2.5 2.5 0 0 1-2.5 2.5H18v1.9a.7.7 0 0 1-1.14.55L13.8 19H11a2.5 2.5 0 0 1-2.34-1.63l2.24-1.87H13.5a4 4 0 0 0 4-4V8.5Z',
+    'M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2ZM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
+    'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 3V5ZM15 3v14',
+    'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    'M4 12h16M12 3v6m0 0-3-3m3 3 3-3M12 21v-6m0 0-3 3m3-3 3 3',
+    'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z',
+    'M7.5 14H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2M10 10h8a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1.5l-3 2.5V19H10a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z',
   ];
 
   // 2 语种 (en / ru)：[copy, copied, btwPlain, btwSel, planSel, compact, learn, grill, draftBusy, noConv, noComposer, hintSuffix]
@@ -470,7 +470,7 @@
         const btn = sa(mk('button'), { role: 'menuitem', 'data-ctx-action': id, type: 'button' });
         const idx = items.length;
         btn.className = id === 'btw' ? 'ag-cs-ctx-item is-primary' : 'ag-cs-ctx-item';
-        const svg = sa(mkS('svg'), { class: 'ag-cs-ctx-ico', width: '16', height: '16', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+        const svg = sa(mkS('svg'), { class: 'ag-cs-ctx-ico', width: '16', height: '16', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
         svg.appendChild(sa(mkS('path'), { d: ICONS[ii] }));
         btn.appendChild(svg);
         btn.appendChild(mk('span', p[li]));
@@ -480,7 +480,6 @@
         items.push({ id, el: btn });
         el.appendChild(btn);
       }
-      el.appendChild(mk('footer', 'Shift+' + p[11]));
       doc.body.appendChild(el);
       menuEl = el;
 

@@ -121,6 +121,13 @@
       hideTimeline: 'Hide execution timeline',
       openWorker: 'Open worker conversation',
       moreWorkers: (n) => `+${n} more`,
+      memRemembered: 'Remembered',
+      memSaving: 'Saving to memory…',
+      memForgot: (n) => `Forgot · ${n} ${n === 1 ? 'entry' : 'entries'}`,
+      memNotFound: 'Not found in memory',
+      memSearching: 'Searching memory…',
+      memWhy: 'Why: ',
+      memOpenTitle: 'Open Memory panel',
     },
     ru: {
       timeline: 'Таймлайн',
@@ -142,6 +149,13 @@
       hideTimeline: 'Скрыть таймлайн вызовов',
       openWorker: 'Открыть диалог воркера',
       moreWorkers: (n) => `+${n} ещё`,
+      memRemembered: 'Запомнил',
+      memSaving: 'Запоминаю…',
+      memForgot: (n) => `Забыл · ${n} зап.`,
+      memNotFound: 'Не найдено в памяти',
+      memSearching: 'Ищу в памяти…',
+      memWhy: 'Причина: ',
+      memOpenTitle: 'Открыть память',
     },
   };
 
@@ -716,6 +730,9 @@
   let hasAnyLiveRunning = false;
   let explicitLang = '';
   let explicitEnabled = null;
+  let lastTrajSlice = undefined;
+  let lastConvSlice = undefined;
+  let didPurgeLegacyWf = false;
 
   const wfOpenMap = new WeakMap();
   const subInlineOpenMap = new WeakMap();
@@ -747,6 +764,10 @@
     if (explicitEnabled === false) return true;
     const attr = doc?.documentElement?.getAttribute?.('data-ag-cs-exec-viz');
     return attr === 'off' || attr === '0' || attr === 'false';
+  }
+
+  function isDocInactive(doc) {
+    return Boolean(!doc || doc.hidden || doc.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1');
   }
 
   function markNoTranslate(el) {
@@ -859,8 +880,20 @@
         }
       }
       if (cachedStore && !storeUnsub && typeof cachedStore.subscribe === 'function') {
+        const initSt = cachedStore.getState?.();
+        if (initSt) {
+          lastTrajSlice = initSt.trajectorySummaries;
+          lastConvSlice = initSt.conversation;
+        }
         storeUnsub = cachedStore.subscribe(() => {
-          if (!destroyed && mounted) scheduleScan(90);
+          if (destroyed || !mounted) return;
+          const st = cachedStore?.getState?.();
+          if (!st) return;
+          if (st.trajectorySummaries === lastTrajSlice && st.conversation === lastConvSlice) return;
+          lastTrajSlice = st.trajectorySummaries;
+          lastConvSlice = st.conversation;
+          if (isDocInactive(getDoc())) return;
+          scheduleScan(90);
         });
       }
     } catch {}
@@ -1082,6 +1115,20 @@
         desiredSpin.add(host);
         foundLiveSpin = true;
       }
+    }
+
+    const elapsedNodes = doc.querySelectorAll('[data-testid="tool-group-elapsed"]');
+    for (let i = 0; i < elapsedNodes.length; i++) {
+      const elNode = elapsedNodes[i];
+      const tg =
+        elNode.closest?.('[data-testid="tool-group-collapsible"]') ||
+        elNode.closest?.('[data-testid="subagent-group-collapsible"]');
+      if (!tg || desiredSpin.has(tg)) continue;
+      if (tg.getAttribute?.('aria-expanded') !== 'true') continue;
+      const groupWrap = tg.parentElement;
+      if (groupWrap?.querySelector?.('[data-testid="interaction-takeover-card"], [data-testid="ask-question-option"]')) continue;
+      desiredSpin.add(tg);
+      foundLiveSpin = true;
     }
 
     const existingSpins = doc.querySelectorAll('[data-ag-cs-live-spin="1"]');
@@ -1447,6 +1494,600 @@
   }
 
   const wfDataMemo = new WeakMap();
+  const inlineAgentsMemo = new WeakMap();
+  const memEventsMemo = new WeakMap();
+  const EMPTY_MEM_EVENTS = Object.freeze([]);
+
+  const MEM_TOOL_NAME_RE = /(?:^|_)memory_(save|forget)$/i;
+  const MEM_INNER_TOOL_RE = /^memory_(save|forget)$/i;
+  const CALL_MCP_TOOL_RE = /^(?:call_mcp_tool|callMcpTool|mcp_tool|mcpTool)$/i;
+  const MD_ARGS_FENCE_STRICT_RE = /\*\*Arguments\*\*[: \t]*\r?\n+```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```(?=[ \t]*(?:\r?\n|$))/i;
+  const MD_ARGS_FENCE_RE = /\*\*Arguments\*\*[: \t]*\r?\n+```(?:json)?[ \t]*\r?\n([\s\S]*?)```/i;
+  const MD_RESULT_FENCE_STRICT_RE = /\*\*Result\*\*[: \t]*\r?\n+```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```(?=[ \t]*(?:\r?\n|$))/i;
+  const MD_RESULT_FENCE_RE = /\*\*Result\*\*[: \t]*\r?\n+```(?:json)?[ \t]*\r?\n([\s\S]*?)```/i;
+  const MD_RESULT_PLAIN_RE = /\*\*Result\*\*[: \t]*\r?\n+([\s\S]+?)(?=\r?\n+\*\*|$)/i;
+  const HOOK_CARD_TEXT_RE = /^(Память|Вспомнил)\s*[·•]\s*([^\n]+)/;
+  const HOOK_CARD_STRONG_RE = /^(Память|Вспомнил)\s*[·•]\s*([^\n]*)/;
+  const HOOK_CARD_SKIP_SEL =
+    '[data-testid="planner-response-text"], [data-testid="user-message-bubble"], [data-testid="agent-response"] .leading-relaxed, .ag-viz-root, pre, code, aside, [data-testid="conversation-list-sidebar"], [data-testid="overview-panel"]';
+
+  function safeJsonParse(raw) {
+    if (typeof raw !== 'string') return null;
+    const s = raw.trim();
+    if (!s || (s[0] !== '{' && s[0] !== '[')) return null;
+    try {
+      return JSON.parse(s);
+    } catch {
+      return null;
+    }
+  }
+
+  function collectRenderBlocksText(raw) {
+    if (!raw) return '';
+    if (typeof raw === 'string') return raw;
+    if (Array.isArray(raw)) {
+      const parts = [];
+      for (let i = 0; i < raw.length; i++) {
+        const s = collectRenderBlocksText(raw[i]);
+        if (s) parts.push(s);
+      }
+      return parts.join('\n');
+    }
+    if (typeof raw === 'object') {
+      if (typeof raw.text === 'string') return raw.text;
+      if (typeof raw.markdown === 'string') return raw.markdown;
+      if (typeof raw.content === 'string') return raw.content;
+      if (typeof raw.value === 'string') return raw.value;
+      if (raw.value && typeof raw.value === 'object') return collectRenderBlocksText(raw.value);
+      if (raw.part && typeof raw.part === 'object') return collectRenderBlocksText(raw.part);
+      if (raw.block && typeof raw.block === 'object') return collectRenderBlocksText(raw.block);
+    }
+    return '';
+  }
+
+  function unwrapToolArgs(raw) {
+    const obj = typeof raw === 'string' ? safeJsonParse(raw) : raw;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      return { serverName: '', toolName: '', args: null };
+    }
+    const serverName = String(obj.ServerName ?? obj.serverName ?? '').trim();
+    const toolName = String(obj.ToolName ?? obj.toolName ?? '').trim();
+    const rawInner = obj.Arguments !== undefined ? obj.Arguments : obj.arguments;
+    if (rawInner !== undefined) {
+      const inner = typeof rawInner === 'string' ? safeJsonParse(rawInner) : rawInner;
+      if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
+        return { serverName, toolName, args: inner };
+      }
+    }
+    return { serverName, toolName, args: obj };
+  }
+
+  function pickStr(...vals) {
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (typeof v === 'string') {
+        const s = v.trim();
+        if (s) return s;
+      } else if (typeof v === 'number' && Number.isFinite(v)) {
+        return String(v);
+      }
+    }
+    return '';
+  }
+
+  function mergeNonEmptyArgs(...objs) {
+    const out = {};
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i];
+      if (!o || typeof o !== 'object') continue;
+      for (const [k, v] of Object.entries(o)) {
+        if (v !== undefined && v !== null && v !== '') out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  function extractMemoryEventsFromSteps(steps) {
+    if (!Array.isArray(steps) || !steps.length) return EMPTY_MEM_EVENTS;
+    const cached = memEventsMemo.get(steps);
+    if (cached && cached.len === steps.length) return cached.events;
+
+    const events = [];
+    let anyRunning = false;
+    let anyUnsettled = false;
+
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      if (!st || typeof st !== 'object') continue;
+
+      const rawStatus = st.status ?? st.metadata?.status;
+      const statusStr = typeof rawStatus === 'string' ? rawStatus.trim() : '';
+      const isStepRunning =
+        rawStatus === 2 ||
+        rawStatus === 1 ||
+        /^(?:CORTEX_STEP_STATUS_)?(?:RUNNING|PENDING|GENERATING|QUEUED)$/i.test(statusStr);
+      if (isStepRunning) anyRunning = true;
+
+      const meta = st.metadata && typeof st.metadata === 'object' ? st.metadata : null;
+      const val = st.step?.value && typeof st.step.value === 'object' ? st.step.value : null;
+
+      const nameCandidates = [
+        meta?.toolCall?.name,
+        val?.toolName,
+        val?.name,
+        st.step?.case,
+      ];
+      let kind = '';
+      let isCallMcpTool = false;
+      for (let c = 0; c < nameCandidates.length; c++) {
+        const cand = typeof nameCandidates[c] === 'string' ? nameCandidates[c].trim() : '';
+        if (!cand) continue;
+        const dm = MEM_TOOL_NAME_RE.exec(cand);
+        if (dm) {
+          kind = dm[1].toLowerCase();
+          break;
+        }
+        if (CALL_MCP_TOOL_RE.test(cand)) {
+          isCallMcpTool = true;
+        }
+      }
+
+      if (!kind && !isCallMcpTool) continue;
+
+      const resObj = val?.result && typeof val.result === 'object' ? val.result : null;
+      const callArgsWrapped = unwrapToolArgs(meta?.toolCall?.argumentsJson ?? meta?.toolCall?.arguments);
+      const valArgsWrapped = unwrapToolArgs(val?.args);
+      let mdText = '';
+      let mdArgsWrapped = { args: {}, serverName: '', toolName: '' };
+
+      if (!kind) {
+        let serverName = valArgsWrapped.serverName || callArgsWrapped.serverName;
+        let innerTool = valArgsWrapped.toolName || callArgsWrapped.toolName;
+        if (!serverName || !innerTool) {
+          mdText = collectRenderBlocksText(
+            resObj?.stepRenderInfo?.contentBlocks ?? val?.renderInfo?.contentBlocks
+          );
+          const mdArgsMatch = mdText ? (MD_ARGS_FENCE_STRICT_RE.exec(mdText) || MD_ARGS_FENCE_RE.exec(mdText)) : null;
+          mdArgsWrapped = unwrapToolArgs(mdArgsMatch ? mdArgsMatch[1] : '');
+          serverName = mdArgsWrapped.serverName || serverName;
+          innerTool = mdArgsWrapped.toolName || innerTool;
+        }
+        const im = /memory/i.test(serverName) ? MEM_INNER_TOOL_RE.exec(innerTool) : null;
+        if (!im) continue;
+        kind = im[1].toLowerCase();
+      }
+
+      if (
+        (typeof rawStatus === 'number' && rawStatus >= 4) ||
+        (statusStr && /(?:ERROR|FAIL|CANCEL|INTERRUPT|REJECT|SKIP|WAITING)/i.test(statusStr)) ||
+        st.error ||
+        meta?.error ||
+        resObj?.isError ||
+        resObj?.error
+      ) {
+        continue;
+      }
+
+      if (!mdText) {
+        mdText = collectRenderBlocksText(
+          resObj?.stepRenderInfo?.contentBlocks ?? val?.renderInfo?.contentBlocks
+        );
+        const mdArgsMatch = mdText ? (MD_ARGS_FENCE_STRICT_RE.exec(mdText) || MD_ARGS_FENCE_RE.exec(mdText)) : null;
+        if (mdArgsMatch) mdArgsWrapped = unwrapToolArgs(mdArgsMatch[1]);
+      }
+
+      const args = mergeNonEmptyArgs(callArgsWrapped.args, valArgsWrapped.args, mdArgsWrapped.args);
+
+      let structured = null;
+      if (resObj?.data?.structuredContent && typeof resObj.data.structuredContent === 'object') {
+        structured = resObj.data.structuredContent;
+      } else if (resObj?.structuredContent && typeof resObj.structuredContent === 'object') {
+        structured = resObj.structuredContent;
+      } else if (
+        resObj?.data &&
+        typeof resObj.data === 'object' &&
+        ('action' in resObj.data || 'ok' in resObj.data)
+      ) {
+        structured = resObj.data;
+      }
+
+      let isError = Boolean(structured && structured.ok === false);
+      let parsedType = '';
+      let parsedScopeId = '';
+      let parsedRelPath = '';
+      let parsedRemovedCount = null;
+      let parsedQuery = '';
+      let hasParsedResult = Boolean(structured);
+
+      if (!structured) {
+        const mdResFence = mdText
+          ? (MD_RESULT_FENCE_STRICT_RE.exec(mdText) || MD_RESULT_FENCE_RE.exec(mdText))
+          : null;
+        const mdResPlain = !mdResFence && mdText ? MD_RESULT_PLAIN_RE.exec(mdText) : null;
+        const rawResText = mdResFence
+          ? mdResFence[1]
+          : mdResPlain
+            ? mdResPlain[1]
+            : collectRenderBlocksText(resObj?.data?.content ?? resObj?.content);
+
+        if (rawResText && rawResText.trim()) {
+          hasParsedResult = true;
+          let plainRes = rawResText;
+          const jsonRes = safeJsonParse(rawResText);
+          if (jsonRes && typeof jsonRes === 'object' && !Array.isArray(jsonRes)) {
+            if (jsonRes.isError === true || jsonRes.ok === false || jsonRes.structuredContent?.ok === false) {
+              isError = true;
+            }
+            const sc =
+              jsonRes.structuredContent && typeof jsonRes.structuredContent === 'object'
+                ? jsonRes.structuredContent
+                : ('action' in jsonRes || 'ok' in jsonRes || 'relPath' in jsonRes || 'removedCount' in jsonRes || 'scopeId' in jsonRes)
+                  ? jsonRes
+                  : null;
+            if (sc) {
+              structured = sc;
+            } else if (Array.isArray(jsonRes.content)) {
+              plainRes = collectRenderBlocksText(jsonRes.content) || rawResText;
+            }
+          }
+
+          if (!structured && !isError) {
+            if (/\bEncountered error\b|(?:^|\r?\n)\s*Error:/i.test(plainRes)) {
+              isError = true;
+            } else {
+              const mSave = /Saved\s+\[(\w+)\]\s+memory\s+to\s+`([^/`]+)\/([^`]+)`/i.exec(plainRes);
+              if (mSave) {
+                parsedType = mSave[1];
+                parsedScopeId = mSave[2];
+                parsedRelPath = mSave[3];
+              }
+              const mRem = /Removed\s+(\d+)\s+matching\s+entr(?:y|ies)\s+from\s+`([^`]+)`/i.exec(plainRes);
+              if (mRem) {
+                parsedRemovedCount = Number(mRem[1]);
+                parsedScopeId = parsedScopeId || mRem[2];
+              }
+              const mNone = /No match(?:es|ing entries) found for "([^"]+)"/i.exec(plainRes);
+              if (mNone) {
+                parsedRemovedCount = 0;
+                parsedQuery = mNone[1];
+              }
+            }
+          }
+        }
+      }
+
+      if (isError) continue;
+
+      const settledDone =
+        rawStatus === 3 ||
+        /^(?:CORTEX_STEP_STATUS_)?DONE$/i.test(statusStr) ||
+        (rawStatus == null && hasParsedResult);
+      if (!isStepRunning && !settledDone) anyUnsettled = true;
+
+      const id = String(meta?.stepId || meta?.toolCall?.id || st.id || `mem-${i}`);
+      const scope = pickStr(args.scope);
+      const scopeId = pickStr(structured?.scopeId, parsedScopeId, args.scopeId);
+      const projectTitle = pickStr(structured?.projectTitle, structured?.project);
+
+      if (kind === 'save') {
+        const fact = pickStr(structured?.fact, args.fact, structured?.text, args.text);
+        const type = pickStr(structured?.type, args.type, parsedType);
+        const title = pickStr(structured?.title, args.title);
+        const why = pickStr(structured?.why, args.why);
+        const topic = pickStr(structured?.topic, args.topic);
+        const relPath = pickStr(structured?.relPath, parsedRelPath);
+        events.push({
+          id,
+          kind: 'save',
+          running: isStepRunning,
+          status: isStepRunning ? 'running' : 'done',
+          fact,
+          type,
+          title,
+          why,
+          topic,
+          scope,
+          scopeId,
+          projectTitle,
+          relPath,
+        });
+      } else {
+        const query = pickStr(structured?.query, parsedQuery, args.query);
+        const removed = Array.isArray(structured?.removed) ? structured.removed : [];
+        let removedCount = 0;
+        if (structured && structured.removedCount != null && Number.isFinite(Number(structured.removedCount))) {
+          removedCount = Math.max(0, Number(structured.removedCount));
+        } else if (removed.length > 0) {
+          removedCount = removed.length;
+        } else if (parsedRemovedCount !== null && Number.isFinite(parsedRemovedCount)) {
+          removedCount = Math.max(0, parsedRemovedCount);
+        }
+        const relPathSet = new Set();
+        if (typeof structured?.relPath === 'string' && structured.relPath.trim()) {
+          relPathSet.add(structured.relPath.trim());
+        }
+        if (Array.isArray(structured?.relPaths)) {
+          for (let r = 0; r < structured.relPaths.length; r++) {
+            const rp = String(structured.relPaths[r] || '').trim();
+            if (rp) relPathSet.add(rp);
+          }
+        }
+        for (let r = 0; r < removed.length; r++) {
+          const rp = String(removed[r]?.relPath || '').trim();
+          if (rp) relPathSet.add(rp);
+        }
+        events.push({
+          id,
+          kind: 'forget',
+          running: isStepRunning,
+          status: isStepRunning ? 'running' : 'done',
+          query,
+          scope,
+          scopeId,
+          projectTitle,
+          removedCount,
+          removed,
+          relPaths: Array.from(relPathSet),
+        });
+      }
+    }
+
+    const out = events.length ? events : EMPTY_MEM_EVENTS;
+    if (!anyRunning && !anyUnsettled) {
+      memEventsMemo.set(steps, { len: steps.length, events: out });
+    }
+    return out;
+  }
+
+  function createMemoryLayersSvg(doc) {
+    const svg = createSvgEl(doc, 'svg', {
+      viewBox: '0 0 24 24',
+      width: 15,
+      height: 15,
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 1.7,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+      class: 'ag-viz-mem-ico',
+    });
+    svg.appendChild(createSvgEl(doc, 'path', { d: 'M12 3 3.5 7.5 12 12l8.5-4.5L12 3Z' }));
+    svg.appendChild(createSvgEl(doc, 'path', { d: 'M3.5 12 12 16.5 20.5 12' }));
+    svg.appendChild(createSvgEl(doc, 'path', { d: 'M3.5 16.5 12 21l8.5-4.5' }));
+    return svg;
+  }
+
+  function buildMemEventsSig(events, langKey) {
+    const bits = [langKey];
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (ev.kind === 'save') {
+        bits.push(
+          `s:${ev.id}:${ev.running ? 1 : 0}:${ev.type}:${ev.title}:${ev.fact}:${ev.why}:${ev.scopeId}:${ev.projectTitle}:${ev.scope}:${ev.relPath}`
+        );
+      } else {
+        const snippet = ev.removed?.[0]?.text || '';
+        const paths = (ev.relPaths || []).join(',');
+        bits.push(
+          `f:${ev.id}:${ev.running ? 1 : 0}:${ev.removedCount}:${ev.query}:${snippet}:${ev.scopeId}:${ev.projectTitle}:${ev.scope}:${paths}`
+        );
+      }
+    }
+    return bits.join('|');
+  }
+
+  function renderMemoryHost(doc, host, events, ui, langKey) {
+    const sig = buildMemEventsSig(events, langKey);
+    if (host.__agVizMemSig === sig && host.childElementCount === events.length) return;
+    host.__agVizMemSig = sig;
+    host.textContent = '';
+
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      const card = markNoTranslate(doc.createElement('div'));
+      card.className = 'ag-viz-mem-card';
+      card.setAttribute('data-mem-kind', ev.kind);
+      if (ev.running) card.setAttribute('data-live', '1');
+      const scopeHint = ev.scopeId || ev.projectTitle || ev.scope || '';
+      if (scopeHint) card.setAttribute('data-scope-id', scopeHint);
+      card.title = ui.memOpenTitle;
+
+      const head = doc.createElement('div');
+      head.className = 'ag-viz-mem-head';
+      const headLeft = doc.createElement('div');
+      headLeft.className = 'ag-viz-mem-head-l';
+      headLeft.appendChild(createMemoryLayersSvg(doc));
+
+      const titleEl = doc.createElement('div');
+      titleEl.className = 'ag-viz-mem-title';
+      if (ev.kind === 'save') {
+        if (ev.running) {
+          titleEl.textContent = ev.title ? `${ui.memSaving} · ${ev.title}` : ui.memSaving;
+        } else {
+          const suffix = ev.title || ev.type;
+          titleEl.textContent = suffix ? `${ui.memRemembered} · ${suffix}` : ui.memRemembered;
+        }
+      } else if (ev.running) {
+        titleEl.textContent = ui.memSearching;
+      } else if (ev.removedCount > 0) {
+        titleEl.textContent = ui.memForgot(ev.removedCount);
+      } else {
+        titleEl.textContent = ui.memNotFound;
+      }
+      headLeft.appendChild(titleEl);
+      head.appendChild(headLeft);
+
+      if (ev.kind === 'save' && ev.type) {
+        const badge = doc.createElement('span');
+        badge.className = 'ag-viz-mem-badge';
+        badge.textContent = ev.type;
+        head.appendChild(badge);
+      }
+      card.appendChild(head);
+
+      const primaryText = ev.kind === 'save' ? ev.fact : ev.query;
+      const secondaryText =
+        ev.kind === 'save'
+          ? (ev.why ? `${ui.memWhy}${ev.why}` : '')
+          : String(ev.removed?.[0]?.text || '').trim();
+
+      if (primaryText || secondaryText) {
+        const body = doc.createElement('div');
+        body.className = 'ag-viz-mem-body';
+        if (primaryText) {
+          const p = doc.createElement('div');
+          p.className = 'ag-viz-mem-fact';
+          p.textContent = primaryText;
+          body.appendChild(p);
+        }
+        if (secondaryText) {
+          const s = doc.createElement('div');
+          s.className = 'ag-viz-mem-why';
+          s.textContent = secondaryText;
+          body.appendChild(s);
+        }
+        card.appendChild(body);
+      }
+
+      const footBits = [];
+      const scopeLabel = ev.projectTitle || ev.scopeId || ev.scope;
+      if (scopeLabel) footBits.push(scopeLabel);
+      if (ev.kind === 'save') {
+        if (ev.relPath) footBits.push(ev.relPath);
+      } else if (Array.isArray(ev.relPaths) && ev.relPaths.length) {
+        for (let r = 0; r < ev.relPaths.length; r++) footBits.push(ev.relPaths[r]);
+      }
+      if (footBits.length) {
+        const foot = doc.createElement('div');
+        foot.className = 'ag-viz-mem-foot';
+        foot.textContent = footBits.join(' · ');
+        card.appendChild(foot);
+      }
+
+      host.appendChild(card);
+    }
+  }
+
+  function syncMemoryToolCards(doc) {
+    if (!doc?.querySelectorAll) return false;
+    let anyRunning = false;
+    const tgs = doc.querySelectorAll('[data-testid="tool-group-collapsible"]') || [];
+    const activeHosts = new Set();
+    const ui = getUi(doc);
+    const langKey = isRuLang(doc) ? 'ru' : 'en';
+
+    for (let i = 0; i < tgs.length; i++) {
+      const tg = tgs[i];
+      const parent = tg.parentElement;
+      if (!parent) continue;
+      if (tg.closest?.('aside, [data-testid="conversation-list-sidebar"], [data-testid="overview-panel"]')) continue;
+
+      let existingHost = null;
+      const nextEl = tg.nextElementSibling;
+      if (nextEl && nextEl.classList?.contains('ag-viz-mem-host')) {
+        existingHost = nextEl;
+      } else {
+        for (const ch of parent.children || []) {
+          if (ch.classList?.contains('ag-viz-mem-host') && ch.__agVizMemTargetTg === tg) {
+            existingHost = ch;
+            break;
+          }
+        }
+      }
+
+      const steps = findStepsFromFiber(tg);
+      const events = extractMemoryEventsFromSteps(steps);
+      if (!events.length) {
+        if (existingHost) existingHost.remove?.();
+        continue;
+      }
+
+      for (let e = 0; e < events.length; e++) {
+        if (events[e].running) {
+          anyRunning = true;
+          break;
+        }
+      }
+
+      let host = existingHost;
+      if (!host) {
+        host = markNoTranslate(doc.createElement('div'));
+        host.className = 'ag-viz-mem-host ag-viz-root';
+        host.setAttribute('data-ag-owned', '1');
+        host.setAttribute('data-ag-cs-exec-viz', '1');
+        if (tg.nextSibling && typeof parent.insertBefore === 'function') {
+          parent.insertBefore(host, tg.nextSibling);
+        } else {
+          parent.appendChild(host);
+        }
+      } else if (tg.nextElementSibling !== host && typeof parent.insertBefore === 'function') {
+        parent.insertBefore(host, tg.nextSibling);
+      }
+      host.__agVizMemTargetTg = tg;
+      activeHosts.add(host);
+      renderMemoryHost(doc, host, events, ui, langKey);
+    }
+
+    const allMemHosts = doc.querySelectorAll('.ag-viz-mem-host') || [];
+    for (let i = 0; i < allMemHosts.length; i++) {
+      if (!activeHosts.has(allMemHosts[i])) allMemHosts[i].remove?.();
+    }
+    return anyRunning;
+  }
+
+  const hookCardMemo = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+  function syncMemoryHookCards(doc) {
+    if (!doc?.querySelectorAll) return;
+    const candidates = doc.querySelectorAll('[data-testid="autoscroll-viewport"] div.w-full.my-0\\.5.px-2') || [];
+    const desired = new Map();
+
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!el || el.closest?.(HOOK_CARD_SKIP_SEL)) continue;
+      const strongEl = el.querySelector?.('strong, b');
+      if (!strongEl) {
+        if (hookCardMemo) hookCardMemo.delete(el);
+        continue;
+      }
+      const strongTxt = (strongEl.textContent || '').trim();
+      const cached = hookCardMemo?.get(el);
+      if (cached && cached.strongTxt === strongTxt) {
+        if (cached.info) desired.set(el, cached.info);
+        continue;
+      }
+      const sm = HOOK_CARD_STRONG_RE.exec(strongTxt);
+      if (!sm) {
+        if (hookCardMemo) hookCardMemo.set(el, { strongTxt, info: null });
+        continue;
+      }
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt.length >= 700 || !HOOK_CARD_TEXT_RE.test(txt)) {
+        if (hookCardMemo) hookCardMemo.set(el, { strongTxt, info: null });
+        continue;
+      }
+      const cardKind = sm[1] === 'Память' ? 'session' : 'recall';
+      const projectTitle = (sm[2] || '').trim();
+      const info = { cardKind, projectTitle };
+      if (hookCardMemo) hookCardMemo.set(el, { strongTxt, info });
+      desired.set(el, info);
+    }
+
+    const existing = doc.querySelectorAll('[data-ag-mem-card]') || [];
+    for (let i = 0; i < existing.length; i++) {
+      if (!desired.has(existing[i])) {
+        removeAttrIfPresent(existing[i], 'data-ag-mem-card');
+        removeAttrIfPresent(existing[i], 'data-ag-mem-project');
+      }
+    }
+
+    for (const [el, info] of desired.entries()) {
+      setAttrIfChanged(el, 'data-ag-mem-card', info.cardKind);
+      if (info.projectTitle) setAttrIfChanged(el, 'data-ag-mem-project', info.projectTitle);
+      else removeAttrIfPresent(el, 'data-ag-mem-project');
+    }
+  }
 
   function syncToolWaterfalls(doc, nowMs) {
     let anyRunning = false;
@@ -1543,7 +2184,28 @@
       if (sg.closest?.('aside, [data-testid="conversation-list-sidebar"], [data-testid="overview-panel"]')) continue;
 
       const steps = findStepsFromFiber(sg);
-      const inlineAgents = extractInlineAgentsFromSteps(steps);
+      let inlineAgents;
+      if (Array.isArray(steps)) {
+        const cached = inlineAgentsMemo.get(steps);
+        if (cached && cached.len === steps.length) {
+          inlineAgents = cached.list;
+        } else {
+          inlineAgents = extractInlineAgentsFromSteps(steps);
+          const sgRunning = Boolean(
+            sg.getAttribute?.('data-ag-cs-live-spin') === '1' ||
+            sg.querySelector?.('.animate-shimmer-text, [data-testid="status-loading-spinner"]')
+          );
+          const hasLiveInline = inlineAgents.some((a) => {
+            const st = mapInlineWorkerStatus(a.status);
+            return st === 'running' || st === 'waiting';
+          });
+          if (!sgRunning && !hasLiveInline) {
+            inlineAgentsMemo.set(steps, { len: steps.length, list: inlineAgents });
+          }
+        }
+      } else {
+        inlineAgents = [];
+      }
       let existingHost = null;
       for (const ch of parent.children || []) {
         if (ch.classList?.contains('ag-viz-graph-inline')) {
@@ -1818,12 +2480,43 @@
     }
   }
 
+  function openMemoryPanelFromEl(hint) {
+    const api = getWin()?.__agPrismMemoryPanel || G?.__agPrismMemoryPanel;
+    if (api && typeof api.open === 'function') {
+      api.open(hint || '');
+      return true;
+    }
+    return false;
+  }
+
+  function hasActiveSelectionIn(el) {
+    try {
+      const sel = getWin()?.getSelection?.();
+      const txt = sel ? String(sel).trim() : '';
+      if (!txt) return false;
+      if (sel.anchorNode && typeof el?.contains === 'function') {
+        return el.contains(sel.anchorNode);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function onDocClick(ev) {
     if (destroyed || !mounted) return;
     const tgt = ev?.target;
     if (!tgt || typeof tgt.closest !== 'function') return;
     const rootViz = tgt.closest('.ag-viz-root');
     if (!rootViz) {
+      const hookCard = tgt.closest('[data-ag-mem-card]');
+      if (hookCard) {
+        if (tgt.closest('a, button, input, textarea, select') || hasActiveSelectionIn(hookCard)) return;
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        openMemoryPanelFromEl(hookCard.getAttribute('data-ag-mem-project') || '');
+        return;
+      }
       const doc = getDoc();
       const openDocks = doc?.querySelectorAll?.('.ag-viz-graph-dock[data-open="1"]') || [];
       if (openDocks.length) {
@@ -1840,6 +2533,15 @@
           }
         });
       }
+      return;
+    }
+
+    const memCard = tgt.closest('.ag-viz-mem-card');
+    if (memCard) {
+      if (tgt.closest('a, button') || hasActiveSelectionIn(memCard)) return;
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      openMemoryPanelFromEl(memCard.getAttribute('data-scope-id') || '');
       return;
     }
 
@@ -1940,7 +2642,7 @@
 
   function syncLiveTimer() {
     const doc = getDoc();
-    const shouldRun = mounted && !destroyed && hasAnyLiveRunning && !doc?.hidden && !isFeatureDisabled(doc);
+    const shouldRun = mounted && !destroyed && hasAnyLiveRunning && !isDocInactive(doc) && !isFeatureDisabled(doc);
     if (!shouldRun) {
       stopLiveTimer();
       return;
@@ -1948,7 +2650,8 @@
     if (liveTimer) return;
     const setInt = getWin()?.setInterval || setInterval;
     liveTimer = setInt(() => {
-      if (destroyed || !mounted || getDoc()?.hidden || !hasAnyLiveRunning || isFeatureDisabled(getDoc())) {
+      const curDoc = getDoc();
+      if (destroyed || !mounted || isDocInactive(curDoc) || !hasAnyLiveRunning || isFeatureDisabled(curDoc)) {
         stopLiveTimer();
         return;
       }
@@ -1960,12 +2663,19 @@
   function cleanupDom(doc) {
     if (!doc) return;
     runSelfMut(() => {
-      const nodes = doc.querySelectorAll?.('[data-ag-cs-exec-viz], .ag-viz-wf-host, .ag-viz-graph-host') || [];
+      const nodes = doc.querySelectorAll?.('[data-ag-cs-exec-viz], .ag-viz-wf-host, .ag-viz-graph-host, .ag-viz-mem-host') || [];
       for (let i = 0; i < nodes.length; i++) nodes[i].remove?.();
       const spins = doc.querySelectorAll?.('[data-ag-cs-live-spin]') || [];
       for (let i = 0; i < spins.length; i++) spins[i].removeAttribute?.('data-ag-cs-live-spin');
       const qcards = doc.querySelectorAll?.('[data-ag-cs-qcard]') || [];
       for (let i = 0; i < qcards.length; i++) qcards[i].removeAttribute?.('data-ag-cs-qcard');
+      const memCards = doc.querySelectorAll?.('[data-ag-mem-card]') || [];
+      for (let i = 0; i < memCards.length; i++) {
+        memCards[i].removeAttribute?.('data-ag-mem-card');
+        memCards[i].removeAttribute?.('data-ag-mem-project');
+      }
+      const memProj = doc.querySelectorAll?.('[data-ag-mem-project]') || [];
+      for (let i = 0; i < memProj.length; i++) memProj[i].removeAttribute?.('data-ag-mem-project');
       const flashes = doc.querySelectorAll?.('.ag-viz-jump-flash') || [];
       for (let i = 0; i < flashes.length; i++) flashes[i].classList?.remove('ag-viz-jump-flash');
     });
@@ -1974,7 +2684,10 @@
   function runScanNow() {
     if (destroyed || !mounted) return;
     const doc = getDoc();
-    if (!doc || doc.hidden) return;
+    if (isDocInactive(doc)) {
+      stopLiveTimer();
+      return;
+    }
     lastScanAt = Date.now();
     if (isFeatureDisabled(doc)) {
       hasAnyLiveRunning = false;
@@ -1986,13 +2699,18 @@
     let liveSpin = false;
     let liveWf = false;
     let liveSub = false;
+    let liveMem = false;
     runSelfMut(() => {
-      const staleWf = doc.querySelectorAll?.('.ag-viz-wf-host') || [];
-      for (let i = 0; i < staleWf.length; i++) staleWf[i].remove?.();
+      if (!didPurgeLegacyWf) {
+        const staleWf = doc.querySelectorAll?.('.ag-viz-wf-host, .ag-viz-graph-host') || [];
+        for (let i = 0; i < staleWf.length; i++) staleWf[i].remove?.();
+        didPurgeLegacyWf = true;
+      }
       liveSpin = syncLiveSpinAndQCards(doc);
-      liveSub = syncSubagentGraphs(doc, nowMs);
+      liveMem = syncMemoryToolCards(doc);
+      syncMemoryHookCards(doc);
     });
-    hasAnyLiveRunning = Boolean(liveSpin || liveWf || liveSub);
+    hasAnyLiveRunning = Boolean(liveSpin || liveWf || liveSub || liveMem);
     syncLiveTimer();
   }
 
@@ -2012,7 +2730,7 @@
   }
 
   function scheduleScan(delayMs = 0) {
-    if (destroyed || !mounted || getDoc()?.hidden) return;
+    if (destroyed || !mounted || isDocInactive(getDoc())) return;
     const now = Date.now();
     const wait = Math.max(delayMs, lastScanAt ? Math.max(0, 64 - (now - lastScanAt)) : 0);
     if (wait > 0) {
@@ -2044,50 +2762,103 @@
 
   function onVisibilityChange() {
     if (destroyed || !mounted) return;
-    if (getDoc()?.hidden) stopLiveTimer();
+    if (isDocInactive(getDoc())) stopLiveTimer();
     else runScanNow();
   }
+
+  const IGNORED_ZONE_SEL =
+    '[data-testid="agent-input-box"], [data-testid="conversation-list-sidebar"], aside, .agy-overlay, [data-hover-card-popup], [data-base-ui-portal], #ag-cs-settings-sec, #ag-prism-chat-veil, [data-testid="overlay-scrollbar"], .ag-cs-smooth-caret';
+  const CONV_SUBTREE_SEL =
+    '[data-testid="conversation-view"], [data-testid="subagent-group-collapsible"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"]';
 
   function isOwnVizNode(node) {
     if (!node || node.nodeType !== 1) return false;
     return Boolean(node.closest?.('[data-ag-cs-exec-viz="1"], .ag-viz-root'));
   }
 
+  function isIgnoredZone(node) {
+    if (!node || node.nodeType !== 1 || isOwnVizNode(node)) return true;
+    const id = node.id;
+    if (id === 'ag-cs-settings-sec' || id === 'ag-prism-chat-veil') return true;
+    const tid = node.getAttribute?.('data-testid');
+    if (tid === 'agent-input-box' || tid === 'conversation-list-sidebar' || tid === 'overlay-scrollbar') return true;
+    return Boolean(node.closest?.(IGNORED_ZONE_SEL));
+  }
+
+  function isRelevantChildList(nodes, inConv) {
+    if (!nodes || !nodes.length) return false;
+    for (let j = 0; j < nodes.length; j++) {
+      const n = nodes[j];
+      if (!n || n.nodeType !== 1 || isIgnoredZone(n)) continue;
+      if (inConv) return true;
+      if (n.matches?.(CONV_SUBTREE_SEL) || Boolean(n.querySelector?.(CONV_SUBTREE_SEL))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function onMutations(records) {
     if (destroyed || !mounted || isSelfMutating || !Array.isArray(records)) return;
-    let relevant = false;
     const doc = getDoc();
     const de = doc?.documentElement;
     for (let i = 0; i < records.length; i++) {
       const r = records[i];
+      if (r && r.type === 'attributes' && de && r.target === de && r.attributeName === 'data-ag-cs-win-blur') {
+        if (de.getAttribute?.('data-ag-cs-win-blur') === '1') {
+          cancelScheduledScan();
+          stopLiveTimer();
+        } else {
+          scheduleScan(16);
+        }
+        return;
+      }
+    }
+    if (isDocInactive(doc)) return;
+
+    let relevant = false;
+    let docHasConvView;
+    const hasConvView = () => {
+      if (docHasConvView === undefined) {
+        docHasConvView = Boolean(doc?.querySelector?.('[data-testid="conversation-view"]'));
+      }
+      return docHasConvView;
+    };
+
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
       if (!r) continue;
       if (r.type === 'attributes') {
-        if (r.target === de && (r.attributeName === 'data-ag-cs-exec-viz' || r.attributeName === 'data-ag-cs-lang')) {
+        if (de && r.target === de && (r.attributeName === 'data-ag-cs-exec-viz' || r.attributeName === 'data-ag-cs-lang')) {
           relevant = true;
           break;
         }
-        if (isOwnVizNode(r.target)) continue;
-        relevant = true;
-        break;
-      }
-      if (r.type === 'childList') {
-        if (isOwnVizNode(r.target)) continue;
-        let onlyOwn = true;
-        for (let j = 0; j < (r.addedNodes?.length || 0); j++) {
-          if (!isOwnVizNode(r.addedNodes[j])) {
-            onlyOwn = false;
+        if (isIgnoredZone(r.target)) continue;
+        if (hasConvView() && !r.target.closest?.('[data-testid="conversation-view"]')) continue;
+        if (r.attributeName === 'class') {
+          const cl = r.target.classList;
+          if (
+            r.target.hasAttribute?.('data-testid') ||
+            cl?.contains('animate-shimmer-text') ||
+            cl?.contains('animate-spin') ||
+            r.target.getAttribute?.('role') === 'button' ||
+            Boolean(r.target.closest?.('[data-ag-cs-live-spin="1"]'))
+          ) {
+            relevant = true;
             break;
           }
+          continue;
         }
-        if (onlyOwn) {
-          for (let j = 0; j < (r.removedNodes?.length || 0); j++) {
-            if (!isOwnVizNode(r.removedNodes[j])) {
-              onlyOwn = false;
-              break;
-            }
-          }
+        if (r.attributeName === 'aria-expanded' || r.attributeName === 'data-cascade-id') {
+          relevant = true;
+          break;
         }
-        if (!onlyOwn) {
+        continue;
+      }
+      if (r.type === 'childList') {
+        if (r.target && r.target.nodeType === 1 && isIgnoredZone(r.target)) continue;
+        const inConv = !hasConvView() || (r.target?.nodeType === 1 && Boolean(r.target.closest?.('[data-testid="conversation-view"]')));
+        if (isRelevantChildList(r.addedNodes, inConv) || isRelevantChildList(r.removedNodes, inConv)) {
           relevant = true;
           break;
         }
@@ -2110,6 +2881,7 @@
     if (!doc) return exportedApi;
 
     destroyed = false;
+    didPurgeLegacyWf = false;
     if (!mounted) {
       mounted = true;
       if (typeof doc.addEventListener === 'function') {
@@ -2125,7 +2897,7 @@
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['class', 'aria-expanded', 'data-cascade-id', 'data-ag-cs-exec-viz', 'data-ag-cs-lang'],
+          attributeFilter: ['class', 'aria-expanded', 'data-cascade-id', 'data-ag-cs-exec-viz', 'data-ag-cs-lang', 'data-ag-cs-win-blur'],
         });
       } catch {}
     }
@@ -2144,6 +2916,7 @@
     destroyed = true;
     mounted = false;
     hasAnyLiveRunning = false;
+    didPurgeLegacyWf = false;
     cancelScheduledScan();
     stopLiveTimer();
 
@@ -2168,6 +2941,8 @@
       storeUnsub = null;
     }
     cachedStore = null;
+    lastTrajSlice = undefined;
+    lastConvSlice = undefined;
 
     const doc = getDoc();
     if (doc && typeof doc.removeEventListener === 'function') {
@@ -2190,6 +2965,7 @@
     extractWaterfallData,
     cleanWorkerLabel,
     extractSubagentGraphData,
+    extractMemoryEventsFromSteps,
     mount,
     refresh,
     destroy,

@@ -28,12 +28,18 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const defaultCdp = require(path.join(DEFAULT_ROOT_DIR, 'cdp.js'));
+const { MEMORY_BINDING: BRIDGE_MEMORY_BINDING, handleMemoryBridgeCall } = require(
+  path.join(DEFAULT_ROOT_DIR, 'lib', 'memory-bridge.cjs')
+);
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
 export const USAGE_BINDING = '__agPrismUsageCall';
 export const FREEZE_REPORT_BINDING = '__agPrismReportFreeze';
 export const INLINE_DIFF_BINDING = defaultCdp?.INLINE_DIFF_BINDING || '__agPrismInlineDiffCall';
+export const MEMORY_BINDING = BRIDGE_MEMORY_BINDING || defaultCdp?.MEMORY_BINDING || '__agPrismMemoryCall';
 export { OmniServer, OMNI_BINDING };
+
+const MEMORY_BRIDGE_MAX_PAYLOAD_BYTES = 256 * 1024;
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RPC_ROUTE_STORAGE = new AsyncLocalStorage();
@@ -1814,6 +1820,8 @@ export class PrismDaemon {
     this.mdReaderHash = '';
     this.chatExecVizExpr = '';
     this.chatExecVizHash = '';
+    this.memoryPanelExpr = '';
+    this.memoryPanelHash = '';
     this.mascotExpr = '';
     this.mascotCodeHash = '';
     this._mascotHashSource = '';
@@ -2058,6 +2066,9 @@ export class PrismDaemon {
     this.chatExecVizExpr = '';
     this.chatExecVizHash = '';
     this._ensureChatExecVizExpr(cfg, cacheOpts);
+    this.memoryPanelExpr = '';
+    this.memoryPanelHash = '';
+    this._ensureMemoryPanelExpr(cfg, cacheOpts);
     this._buildMascotExprForConfig(cfg, cacheOpts);
     this.homeStudioExpr = '';
     this.homeStudioCodeHash = '';
@@ -2446,7 +2457,7 @@ export class PrismDaemon {
   _getChatExecVizCleanupExpression() {
     return (
       this.cdp?.CHAT_EXEC_VIZ_REMOVE_EXPRESSION ||
-      "(() => { try { (window.__agPrismExecViz || globalThis.__agPrismExecViz)?.destroy?.(); } catch {} try { document.getElementById?.('ag-prism-exec-viz-css')?.remove?.(); } catch {} try { document.querySelectorAll?.('.ag-viz-wf-host, .ag-viz-graph-host')?.forEach?.((n) => n.remove?.()); } catch {} try { document.querySelectorAll?.('[data-ag-cs-live-spin], [data-ag-cs-qcard]')?.forEach?.((el) => { el.removeAttribute?.('data-ag-cs-live-spin'); el.removeAttribute?.('data-ag-cs-qcard'); }); } catch {} try { delete window.__agPrismExecViz; delete globalThis.__agPrismExecViz; delete window.__agPrismExecVizHash; delete globalThis.__agPrismExecVizHash; } catch {} return { ok: true, status: 'off' }; })()"
+      "(() => { try { (window.__agPrismExecViz || globalThis.__agPrismExecViz)?.destroy?.(); } catch {} try { document.getElementById?.('ag-prism-exec-viz-css')?.remove?.(); } catch {} try { document.querySelectorAll?.('.ag-viz-wf-host, .ag-viz-graph-host, .ag-viz-mem-host')?.forEach?.((n) => n.remove?.()); } catch {} try { document.querySelectorAll?.('[data-ag-cs-live-spin], [data-ag-cs-qcard], [data-ag-mem-card], [data-ag-mem-project]')?.forEach?.((el) => { el.removeAttribute?.('data-ag-cs-live-spin'); el.removeAttribute?.('data-ag-cs-qcard'); el.removeAttribute?.('data-ag-mem-card'); el.removeAttribute?.('data-ag-mem-project'); }); } catch {} try { delete window.__agPrismExecViz; delete globalThis.__agPrismExecViz; delete window.__agPrismExecVizHash; delete globalThis.__agPrismExecVizHash; } catch {} return { ok: true, status: 'off' }; })()"
     );
   }
 
@@ -2550,6 +2561,177 @@ export class PrismDaemon {
       return false;
     } finally {
       entry.chatExecVizInFlight = false;
+    }
+  }
+
+  // ── Channel 15: Memory Panel (auto-delivered) ──────────────────────────────
+  _hasMemoryPanelFile() {
+    try {
+      return fs.existsSync(path.join(this.rootDir, 'memory-panel.js'));
+    } catch {
+      return false;
+    }
+  }
+
+  _hasMemoryPanelCssFile() {
+    try {
+      return fs.existsSync(path.join(this.rootDir, 'lib', 'memory-panel.css'));
+    } catch {
+      return false;
+    }
+  }
+
+  _isMemoryPanelEnabled(cfgOverride = null) {
+    try {
+      const cfg = cfgOverride || this.cdp?.readConfig?.();
+      return cfg?.memoryPanel !== 'off' && cfg?.memoryPanel !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  _ensureMemoryPanelExpr(cfgOverride = null, cacheOpts = undefined) {
+    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
+    if (
+      typeof this.cdp?.buildMemoryPanelChannelExpression !== 'function' ||
+      !this._hasMemoryPanelFile() ||
+      !this._isMemoryPanelEnabled(cfg)
+    ) {
+      this.memoryPanelExpr = '';
+      this.memoryPanelHash = '';
+      return '';
+    }
+    if (this.memoryPanelExpr && this.memoryPanelHash) {
+      return this.memoryPanelExpr;
+    }
+    const opts = cacheOpts !== undefined ? cacheOpts : this._getChannelCacheOpts(true);
+    const expr = opts
+      ? this.cdp.buildMemoryPanelChannelExpression(cfg, opts)
+      : this.cdp.buildMemoryPanelChannelExpression(cfg);
+    if (cacheOpts === undefined && opts && this.running) {
+      this._scheduleBundleCacheFlush();
+    }
+    const next = typeof expr === 'string' ? expr : '';
+    this.memoryPanelExpr = next;
+    this.memoryPanelHash = next ? this._resolveExprHash(next) : '';
+    return this.memoryPanelExpr;
+  }
+
+  _getMemoryPanelCleanupExpression() {
+    return (
+      this.cdp?.MEMORY_PANEL_REMOVE_EXPRESSION ||
+      "(() => { try { (window.__agPrismMemoryPanel || globalThis.__agPrismMemoryPanel)?.destroy?.(); } catch {} try { document.getElementById?.('ag-prism-memory-panel-css')?.remove?.(); } catch {} try { document.getElementById?.('ag-prism-memory-modal')?.remove?.(); } catch {} try { document.querySelectorAll?.('[data-testid=\"ag-prism-memory-button\"], .ag-mem-sb-btn')?.forEach?.((n) => n.remove?.()); } catch {} try { delete window.__agPrismMemoryPanel; delete globalThis.__agPrismMemoryPanel; delete window.__agPrismMemoryPanelHash; delete globalThis.__agPrismMemoryPanelHash; delete window.__agPrismMemoryResolve; delete globalThis.__agPrismMemoryResolve; } catch {} return { ok: true, status: 'off' }; })()"
+    );
+  }
+
+  async _resetMemoryPanelEntryState(entry, session = entry?.session) {
+    if (!entry) return;
+    if (entry.memoryPanelScriptId && session && !session.closed) {
+      await session
+        .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.memoryPanelScriptId })
+        .catch(() => {});
+    }
+    entry.memoryPanelScriptId = null;
+    entry.memoryPanelHash = '';
+    entry.memoryPanelScriptHash = '';
+    entry.memoryPanelInFlight = false;
+  }
+
+  async _deliverMemoryPanelToEntry(
+    entry,
+    cfgOverride = null,
+    { forceReplaceScript = false, forceEval = false, runCleanup = false, executionContextId = null, evalTimeoutMs = 4500 } = {}
+  ) {
+    if (!entry || entry.session.closed) return false;
+    if (entry.memoryPanelInFlight) return false;
+    const cfg = cfgOverride || (typeof this.cdp?.readConfig === 'function' ? this.cdp.readConfig() : null);
+    const enabled = this._isMemoryPanelEnabled(cfg) && this._hasMemoryPanelFile();
+    entry.memoryPanelInFlight = true;
+    try {
+      if (!enabled) {
+        if (entry.memoryPanelScriptId) {
+          await entry.session
+            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.memoryPanelScriptId })
+            .catch(() => {});
+          entry.memoryPanelScriptId = null;
+        }
+        entry.memoryPanelScriptHash = '';
+        if ((runCleanup || entry.memoryPanelHash) && !entry.session.closed) {
+          await entry.session.evaluate(this._getMemoryPanelCleanupExpression(), false, 3500).catch(() => null);
+        }
+        const disabledMemBinding = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+        if (disabledMemBinding && !entry.session.closed) {
+          await entry.session.send('Runtime.removeBinding', { name: disabledMemBinding }, 2000).catch(() => {});
+        }
+        entry.memoryPanelHash = '';
+        return false;
+      }
+      const expr = this._ensureMemoryPanelExpr(cfg);
+      if (!expr) return false;
+      const memoryBindingName = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+      if (memoryBindingName && !entry.session.closed) {
+        await entry.session.send('Runtime.addBinding', { name: memoryBindingName }, 2600).catch(() => {});
+      }
+      const hash = this.memoryPanelHash || this._resolveExprHash(expr);
+      if (hash && !this.memoryPanelHash) {
+        this.memoryPanelHash = hash;
+      }
+      if (forceReplaceScript || !entry.memoryPanelScriptId || entry.memoryPanelScriptHash !== hash) {
+        if (entry.memoryPanelScriptId) {
+          await entry.session
+            .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.memoryPanelScriptId })
+            .catch(() => {});
+          entry.memoryPanelScriptId = null;
+        }
+        const addRes = await entry.session
+          .send('Page.addScriptToEvaluateOnNewDocument', { source: expr })
+          .catch(() => null);
+        if (addRes && addRes.identifier) {
+          entry.memoryPanelScriptId = addRes.identifier;
+          entry.memoryPanelScriptHash = hash;
+        } else {
+          entry.memoryPanelScriptHash = '';
+        }
+      }
+      const resolvedCtxId =
+        typeof executionContextId === 'number' && executionContextId > 0
+          ? executionContextId
+          : this._findCurrentMainDefaultContextId(entry);
+      const hasCssFile = this._hasMemoryPanelCssFile();
+      if (!forceEval && hash && entry.memoryPanelHash === hash) {
+        const probeParams = {
+          expression: `(() => Boolean((globalThis.__agPrismMemoryPanel || window.__agPrismMemoryPanel) && (window.__agPrismMemoryPanelHash === ${serializeJsonForEval(hash)} || globalThis.__agPrismMemoryPanelHash === ${serializeJsonForEval(hash)}) && (${hasCssFile ? "Boolean(document.getElementById('ag-prism-memory-panel-css'))" : 'true'})))()`,
+          returnByValue: true,
+        };
+        if (typeof resolvedCtxId === 'number' && resolvedCtxId > 0) {
+          probeParams.contextId = resolvedCtxId;
+        }
+        const probeRes = await entry.session.send('Runtime.evaluate', probeParams, 2000).catch(() => null);
+        if (probeRes?.result?.value === true) {
+          return true;
+        }
+      }
+      if (typeof resolvedCtxId === 'number' && resolvedCtxId > 0) {
+        const res = await entry.session
+          .send('Runtime.evaluate', { expression: expr, contextId: resolvedCtxId, returnByValue: true }, evalTimeoutMs > 0 ? evalTimeoutMs : 5000)
+          .catch(() => null);
+        if (res && res.result && res.result.value && res.result.value.ok) {
+          entry.memoryPanelHash = res.result.value.codeHash || hash;
+          return true;
+        }
+        return false;
+      }
+      const evalRes =
+        evalTimeoutMs > 0
+          ? await entry.session.evaluate(expr, false, evalTimeoutMs).catch(() => null)
+          : await entry.session.evaluate(expr).catch(() => null);
+      if (evalRes && evalRes.ok) {
+        entry.memoryPanelHash = evalRes.codeHash || hash;
+        return true;
+      }
+      return false;
+    } finally {
+      entry.memoryPanelInFlight = false;
     }
   }
 
@@ -4489,6 +4671,7 @@ export class PrismDaemon {
         let mascotSnap = this.mascotExpr;
         let homeStudioSnap = this.homeStudioExpr;
         let chatExecVizSnap = this.chatExecVizExpr;
+        let memoryPanelSnap = this.memoryPanelExpr;
         const currentCfg = typeof this.cdp.readConfig === 'function' ? this.cdp.readConfig() : {};
         if (this._isTelemetryDisabled(currentCfg)) {
           this._releaseIdleTelemetry(true);
@@ -4522,6 +4705,13 @@ export class PrismDaemon {
           chatExecVizSnap = this._ensureChatExecVizExpr(currentCfg);
         }
         const chatExecVizHash = chatExecVizEnabled && chatExecVizSnap ? (this.chatExecVizHash || this._resolveExprHash(chatExecVizSnap)) : '';
+
+        const memoryBindingName = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+        const memoryPanelEnabled = this._hasMemoryPanelFile() && this._isMemoryPanelEnabled(currentCfg);
+        if (memoryPanelEnabled && !memoryPanelSnap && typeof this.cdp.buildMemoryPanelChannelExpression === 'function') {
+          memoryPanelSnap = this._ensureMemoryPanelExpr(currentCfg);
+        }
+        const memoryPanelHash = memoryPanelEnabled && memoryPanelSnap ? (this.memoryPanelHash || this._resolveExprHash(memoryPanelSnap)) : '';
 
         const canFastRefresh = typeof this.cdp.buildConfigRefreshExpression === 'function';
         const baseRefreshExpr = canFastRefresh ? this.cdp.buildConfigRefreshExpression() : null;
@@ -4660,6 +4850,31 @@ export class PrismDaemon {
                 await entry.session.evaluate(this._getChatExecVizCleanupExpression()).catch(() => {});
                 entry.chatExecVizHash = '';
               }
+              if (abortIfStale()) return;
+
+              const hadMemoryPanel = Boolean(entry.memoryPanelScriptId || entry.memoryPanelHash);
+              const memoryPanelChanged = Boolean(
+                memoryPanelEnabled &&
+                  memoryPanelSnap &&
+                  (entry.memoryPanelHash !== memoryPanelHash || !entry.memoryPanelScriptId)
+              );
+              if (memoryPanelEnabled && memoryPanelSnap) {
+                if (!skippedStale && !entry.session.closed && (!refreshedFast || memoryPanelChanged)) {
+                  if (memoryBindingName) {
+                    await entry.session.send('Runtime.addBinding', { name: memoryBindingName }).catch(() => {});
+                  }
+                  const evalRes = await entry.session.evaluate(memoryPanelSnap).catch(() => null);
+                  if (evalRes && evalRes.ok) {
+                    entry.memoryPanelHash = evalRes.codeHash || memoryPanelHash;
+                  }
+                }
+              } else if (hadMemoryPanel && !memoryPanelEnabled && !skippedStale && !entry.session.closed) {
+                await entry.session.evaluate(this._getMemoryPanelCleanupExpression()).catch(() => {});
+                if (memoryBindingName) {
+                  await entry.session.send('Runtime.removeBinding', { name: memoryBindingName }).catch(() => {});
+                }
+                entry.memoryPanelHash = '';
+              }
 
               // Coalesce persistent NewDocument script replacement if a newer mutation is already queued
               if (this._broadcastPending || this._configSeq !== snapSeq || entry.session.closed) {
@@ -4795,6 +5010,30 @@ export class PrismDaemon {
                 if (evAdd && evAdd.identifier) {
                   entry.chatExecVizScriptId = evAdd.identifier;
                   entry.chatExecVizScriptHash = chatExecVizHash;
+                }
+              }
+
+              if (!memoryPanelEnabled || !memoryPanelSnap) {
+                if (entry.memoryPanelScriptId) {
+                  await entry.session
+                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.memoryPanelScriptId })
+                    .catch(() => {});
+                  entry.memoryPanelScriptId = null;
+                }
+                entry.memoryPanelScriptHash = '';
+              } else if ((entry.memoryPanelScriptHash !== memoryPanelHash || !entry.memoryPanelScriptId) && !entry.session.closed) {
+                if (entry.memoryPanelScriptId) {
+                  await entry.session
+                    .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.memoryPanelScriptId })
+                    .catch(() => {});
+                  entry.memoryPanelScriptId = null;
+                }
+                const mpAdd = await entry.session
+                  .send('Page.addScriptToEvaluateOnNewDocument', { source: memoryPanelSnap })
+                  .catch(() => null);
+                if (mpAdd && mpAdd.identifier) {
+                  entry.memoryPanelScriptId = mpAdd.identifier;
+                  entry.memoryPanelScriptHash = memoryPanelHash;
                 }
               }
             })
@@ -4988,6 +5227,10 @@ export class PrismDaemon {
           this._ensureChatExecVizExpr(curCfg, chOpts);
           if (chOpts && this.chatExecVizExpr) usedChCache = true;
         }
+        if (!this.memoryPanelExpr && this._isMemoryPanelEnabled(curCfg) && typeof this.cdp.buildMemoryPanelChannelExpression === 'function') {
+          this._ensureMemoryPanelExpr(curCfg, chOpts);
+          if (chOpts && this.memoryPanelExpr) usedChCache = true;
+        }
         if (usedChCache && this.running) {
           this._scheduleBundleCacheFlush();
         }
@@ -5038,6 +5281,7 @@ export class PrismDaemon {
         await this._resetHomeStudioEntryState(entry);
         this._resetMdReaderEntryState(entry);
         await this._resetChatExecVizEntryState(entry);
+        await this._resetMemoryPanelEntryState(entry);
         return mainRes;
       }
 
@@ -5131,6 +5375,12 @@ export class PrismDaemon {
         forceReplaceScript: true,
         forceEval: true,
         runCleanup: Boolean(entry.chatExecVizHash || entry.chatExecVizScriptId),
+        evalTimeoutMs: 0,
+      });
+      await this._deliverMemoryPanelToEntry(entry, getCurrentCfg(), {
+        forceReplaceScript: true,
+        forceEval: true,
+        runCleanup: Boolean(entry.memoryPanelHash || entry.memoryPanelScriptId),
         evalTimeoutMs: 0,
       });
 
@@ -5426,6 +5676,76 @@ export class PrismDaemon {
       }
       return;
     }
+
+    // 6. MEMORY_BINDING
+    const activeMemoryBinding = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+    if (name === MEMORY_BINDING || name === activeMemoryBinding) {
+      const context = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
+      const expectedDocGen = typeof entry.docGen === 'number' ? entry.docGen : null;
+      const isCurrentMemoryContext = () => {
+        if (!entry || entry.session?.closed) return false;
+        if (entry.hostDomVerified !== true) return false;
+        if (!this._isMemoryPanelEnabled()) return false;
+        if (!this._isTrustedMainFrameBindingCall(entry, executionContextId)) return false;
+        if (typeof executionContextId !== 'number' || executionContextId <= 0 || !context) return false;
+        if (context.isDefault !== true || (context.type && context.type !== 'default')) return false;
+        if (!entry.mainFrameId || context.frameId !== entry.mainFrameId) return false;
+        if (!(entry.contextFrames instanceof Map) || entry.contextFrames.get(executionContextId) !== context) {
+          return false;
+        }
+        if (typeof entry.docGen === 'number') {
+          if (typeof entry.verifiedDocGen === 'number' && entry.verifiedDocGen !== entry.docGen) {
+            return false;
+          }
+          if (expectedDocGen !== null && entry.docGen !== expectedDocGen) {
+            return false;
+          }
+          if (typeof context.docGen === 'number' && context.docGen !== entry.docGen) {
+            return false;
+          }
+        }
+        if (typeof entry.hostContextId === 'number' && entry.hostContextId !== executionContextId) {
+          return false;
+        }
+        return true;
+      };
+      if (!isCurrentMemoryContext()) return;
+      if (typeof payload !== 'string') return;
+      if (payload.length > MEMORY_BRIDGE_MAX_PAYLOAD_BYTES || Buffer.byteLength(payload, 'utf8') > MEMORY_BRIDGE_MAX_PAYLOAD_BYTES) {
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      if (!Number.isSafeInteger(parsed.id) || parsed.id < 0) return;
+      const safeId = Math.trunc(Number(parsed.id));
+      let res;
+      try {
+        res = await handleMemoryBridgeCall(parsed);
+      } catch (err) {
+        res = {
+          ok: false,
+          status: 500,
+          data: null,
+          error: sanitizeSecretText(err?.message || err),
+        };
+      }
+      if (isCurrentMemoryContext()) {
+        const resolveExpr = `window.__agPrismMemoryResolve?.(${safeId}, ${serializeJsonForEval(res)})`;
+        await entry.session
+          .send('Runtime.evaluate', {
+            expression: resolveExpr,
+            contextId: executionContextId,
+            returnByValue: true,
+          })
+          .catch(() => {});
+      }
+      return res;
+    }
   }
 
   // ── Target Attach, Self-Heal & Discovery ───────────────────────────────────
@@ -5462,6 +5782,10 @@ export class PrismDaemon {
       chatExecVizHash: '',
       chatExecVizScriptHash: '',
       chatExecVizInFlight: false,
+      memoryPanelScriptId: null,
+      memoryPanelHash: '',
+      memoryPanelScriptHash: '',
+      memoryPanelInFlight: false,
       mascotScriptId: null,
       mascotMounted: false,
       lastMascotSig: '',
@@ -5564,6 +5888,7 @@ export class PrismDaemon {
         entry.settingsChannelDelivered = false;
         entry.mdReaderHash = '';
         entry.chatExecVizHash = '';
+        entry.memoryPanelHash = '';
       });
       session.on('Page.frameNavigated', (params) => {
         const frame = params?.frame;
@@ -5575,6 +5900,7 @@ export class PrismDaemon {
           entry.settingsChannelDelivered = false;
           entry.mdReaderHash = '';
           entry.chatExecVizHash = '';
+          entry.memoryPanelHash = '';
           entry.verifyDirty = true;
           entry.healthyStreak = 0;
           if (typeof frame.url === 'string' && frame.url) {
@@ -5592,10 +5918,14 @@ export class PrismDaemon {
 
       const inlineDiffBindingName = this.cdp?.INLINE_DIFF_BINDING || INLINE_DIFF_BINDING;
       const omniBindingName = this.cdp?.OMNI_BINDING || OMNI_BINDING;
+      const memoryBindingName = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
       await session.send('Runtime.addBinding', { name: this.cdp.SETTING_BINDING });
       await session.send('Runtime.addBinding', { name: this.cdp.LEGACY_SETTING_BINDING }).catch(() => {});
       await session.send('Runtime.addBinding', { name: METRICS_BINDING });
       await session.send('Runtime.addBinding', { name: USAGE_BINDING });
+      if (memoryBindingName && this._isMemoryPanelEnabled()) {
+        await session.send('Runtime.addBinding', { name: memoryBindingName }).catch(() => {});
+      }
       await session.send('Runtime.addBinding', { name: FREEZE_REPORT_BINDING }).catch(() => {});
       if (this._isInlineDiffEnabled()) {
         await session.send('Runtime.addBinding', { name: inlineDiffBindingName });
@@ -5656,6 +5986,7 @@ export class PrismDaemon {
         await this._resetHomeStudioEntryState(entry, session);
         this._resetMdReaderEntryState(entry);
         await this._resetChatExecVizEntryState(entry, session);
+        await this._resetMemoryPanelEntryState(entry, session);
       } catch {}
       this._closeEntrySession(session);
       this.sessions.delete(wsUrl);
@@ -5708,6 +6039,14 @@ export class PrismDaemon {
         Boolean(expectedChatExecVizHash && (entry.chatExecVizHash !== expectedChatExecVizHash || entry.chatExecVizScriptHash !== expectedChatExecVizHash))
       : Boolean(entry.chatExecVizScriptId || entry.chatExecVizHash);
 
+    const memoryPanelAvailable = this._isMemoryPanelEnabled(cfg) && this._hasMemoryPanelFile();
+    const expectedMemoryPanelHash = memoryPanelAvailable && this.memoryPanelHash ? this.memoryPanelHash : '';
+    const memoryPanelNeedsSync = memoryPanelAvailable
+      ? !entry.memoryPanelScriptId ||
+        !entry.memoryPanelHash ||
+        Boolean(expectedMemoryPanelHash && (entry.memoryPanelHash !== expectedMemoryPanelHash || entry.memoryPanelScriptHash !== expectedMemoryPanelHash))
+      : Boolean(entry.memoryPanelScriptId || entry.memoryPanelHash);
+
     const now = Date.now();
     const hashMatches = !this.codeHash || entry.lastVerifiedCodeHash === this.codeHash;
     if (
@@ -5717,6 +6056,7 @@ export class PrismDaemon {
       !mascotNeedsSync &&
       !homeStudioNeedsSync &&
       !chatExecVizNeedsSync &&
+      !memoryPanelNeedsSync &&
       !entry.verifyDirty &&
       hashMatches &&
       entry.lastVerifyAt > 0 &&
@@ -5742,6 +6082,10 @@ export class PrismDaemon {
           await entry.session.send('Runtime.disable', {}, 2000).catch(() => {});
           await entry.session.send('Runtime.enable', {}, 2600).catch(() => {});
           await entry.session.send('Runtime.addBinding', { name: FREEZE_REPORT_BINDING }, 2000).catch(() => {});
+          const resyncMemoryBinding = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+          if (resyncMemoryBinding && this._isMemoryPanelEnabled()) {
+            await entry.session.send('Runtime.addBinding', { name: resyncMemoryBinding }, 2000).catch(() => {});
+          }
           if (entry.hostDomVerified === true && entry.hostContextId == null) {
             entry.hostContextId = this._findCurrentMainDefaultContextId(entry);
           }
@@ -5792,6 +6136,9 @@ export class PrismDaemon {
           hasExecViz: Boolean(window.__agPrismExecViz || globalThis.__agPrismExecViz),
           hasExecVizCss: Boolean(document.getElementById('ag-prism-exec-viz-css')),
           execVizCodeHash: String(window.__agPrismExecVizHash || globalThis.__agPrismExecVizHash || ''),
+          hasMemoryPanel: Boolean(window.__agPrismMemoryPanel || globalThis.__agPrismMemoryPanel),
+          hasMemoryPanelCss: Boolean(document.getElementById('ag-prism-memory-panel-css')),
+          memoryPanelCodeHash: String(window.__agPrismMemoryPanelHash || globalThis.__agPrismMemoryPanelHash || ''),
           hasHomeStudio: Boolean(
             (window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel) &&
               document.getElementById('ag-prism-home-studio-css')
@@ -5904,6 +6251,26 @@ export class PrismDaemon {
       const needsChatExecVizCleanup =
         !chatExecVizEnabled && Boolean(probe.hasExecViz || probe.hasExecVizCss || probe.execVizCodeHash || entry.chatExecVizScriptId || entry.chatExecVizHash);
 
+      const memoryBindingName = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+      const memoryPanelEnabled = this._isMemoryPanelEnabled(cfg);
+      const hasMemoryPanelOnDisk = memoryPanelEnabled && this._hasMemoryPanelFile();
+      const hasMemoryPanelCssOnDisk = hasMemoryPanelOnDisk && this._hasMemoryPanelCssFile();
+      if (hasMemoryPanelOnDisk && !this.memoryPanelExpr) {
+        this._ensureMemoryPanelExpr(cfg);
+      }
+      const expectedMemoryPanelProbeHash = hasMemoryPanelOnDisk && this.memoryPanelHash ? this.memoryPanelHash : '';
+      const memoryPanelHashMismatch = Boolean(
+        this._hasStructuredExprHash() && expectedMemoryPanelProbeHash && probe.memoryPanelCodeHash !== expectedMemoryPanelProbeHash
+      );
+      const memoryPanelScriptStale = Boolean(
+        !entry.memoryPanelScriptId || (expectedMemoryPanelProbeHash && entry.memoryPanelScriptHash !== expectedMemoryPanelProbeHash)
+      );
+      const needsMemoryPanelHeal =
+        hasMemoryPanelOnDisk &&
+        (!probe.hasMemoryPanel || (hasMemoryPanelCssOnDisk && !probe.hasMemoryPanelCss) || memoryPanelHashMismatch || memoryPanelScriptStale);
+      const needsMemoryPanelCleanup =
+        !memoryPanelEnabled && Boolean(probe.hasMemoryPanel || probe.hasMemoryPanelCss || probe.memoryPanelCodeHash || entry.memoryPanelScriptId || entry.memoryPanelHash);
+
       let healed = false;
       const mainCodeHashMismatch = Boolean(
         this._hasStructuredExprHash() && this.codeHash && probe.codeHash && probe.codeHash !== this.codeHash
@@ -5924,6 +6291,9 @@ export class PrismDaemon {
         await entry.session.send('Runtime.addBinding', { name: this.cdp.LEGACY_SETTING_BINDING }, 2600).catch(() => {});
         await entry.session.send('Runtime.addBinding', { name: METRICS_BINDING }, 2600).catch(() => {});
         await entry.session.send('Runtime.addBinding', { name: USAGE_BINDING }, 2600).catch(() => {});
+        if (memoryBindingName && memoryPanelEnabled) {
+          await entry.session.send('Runtime.addBinding', { name: memoryBindingName }, 2600).catch(() => {});
+        }
         await entry.session.send('Runtime.addBinding', { name: FREEZE_REPORT_BINDING }, 2600).catch(() => {});
         if (inlineDiffAvailable) {
           await this._ensureInlineDiffBinding(entry, 2600, true);
@@ -5957,6 +6327,7 @@ export class PrismDaemon {
           await this._resetHomeStudioEntryState(entry);
           this._resetMdReaderEntryState(entry);
           await this._resetChatExecVizEntryState(entry);
+          await this._resetMemoryPanelEntryState(entry);
           this._markTargetIgnored({ id: entry.pageId, webSocketDebuggerUrl: entry.wsUrl }, probe.href || entry.url);
           this._closeEntrySession(entry.session);
           this.sessions.delete(entry.wsUrl);
@@ -6048,6 +6419,12 @@ export class PrismDaemon {
           await this._deliverChatExecVizToEntry(entry, cfg, {
             forceEval: Boolean(chatExecVizEnabled && (!probe.hasExecViz || (hasChatExecVizCssOnDisk && !probe.hasExecVizCss) || chatExecVizHashMismatch)),
             runCleanup: needsChatExecVizCleanup,
+          });
+        }
+        if ((memoryPanelEnabled && needsMemoryPanelHeal) || (!memoryPanelEnabled && needsMemoryPanelCleanup)) {
+          await this._deliverMemoryPanelToEntry(entry, cfg, {
+            forceEval: Boolean(memoryPanelEnabled && (!probe.hasMemoryPanel || (hasMemoryPanelCssOnDisk && !probe.hasMemoryPanelCss) || memoryPanelHashMismatch)),
+            runCleanup: needsMemoryPanelCleanup,
           });
         }
         this.log(`[↻] Hot-healed window to Obsidian Prism v${this.cdp.PLUGIN_VERSION}: ${this._formatSafeTargetLogLabel(entry)}`);
@@ -6149,6 +6526,13 @@ export class PrismDaemon {
           await this._deliverChatExecVizToEntry(entry, cfg, {
             forceEval: Boolean(chatExecVizEnabled && (!probe.hasExecViz || (hasChatExecVizCssOnDisk && !probe.hasExecVizCss) || chatExecVizHashMismatch)),
             runCleanup: needsChatExecVizCleanup,
+          });
+        }
+        if (needsMemoryPanelHeal || needsMemoryPanelCleanup) {
+          healed = true;
+          await this._deliverMemoryPanelToEntry(entry, cfg, {
+            forceEval: Boolean(memoryPanelEnabled && (!probe.hasMemoryPanel || (hasMemoryPanelCssOnDisk && !probe.hasMemoryPanelCss) || memoryPanelHashMismatch)),
+            runCleanup: needsMemoryPanelCleanup,
           });
         }
         if (probe.needsDashboardSync) {
@@ -6332,12 +6716,21 @@ export class PrismDaemon {
           this._resetMdReaderEntryState(entry);
           const hadChatExecViz = Boolean(entry.chatExecVizHash || entry.chatExecVizScriptId);
           await this._resetChatExecVizEntryState(entry);
+          const hadMemoryPanel = Boolean(entry.memoryPanelHash || entry.memoryPanelScriptId);
+          await this._resetMemoryPanelEntryState(entry);
+          const detachMemBinding = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+          if (detachMemBinding && !entry.session.closed) {
+            await entry.session.send('Runtime.removeBinding', { name: detachMemBinding }, 2000).catch(() => {});
+          }
           if (cleanPageDom && !entry.session.closed) {
             if (hadMdReader) {
               await entry.session.evaluate(this._getMdReaderCleanupExpression()).catch(() => {});
             }
             if (hadChatExecViz) {
               await entry.session.evaluate(this._getChatExecVizCleanupExpression()).catch(() => {});
+            }
+            if (hadMemoryPanel) {
+              await entry.session.evaluate(this._getMemoryPanelCleanupExpression()).catch(() => {});
             }
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
@@ -6743,6 +7136,15 @@ export class PrismDaemon {
             if (hadChatExecViz) {
               await entry.session.evaluate(this._getChatExecVizCleanupExpression()).catch(() => {});
             }
+            const hadMemoryPanel = Boolean(entry.memoryPanelHash || entry.memoryPanelScriptId);
+            await this._resetMemoryPanelEntryState(entry);
+            const staleMemBinding = this.cdp?.MEMORY_BINDING || MEMORY_BINDING;
+            if (staleMemBinding) {
+              await entry.session.send('Runtime.removeBinding', { name: staleMemBinding }, 2000).catch(() => {});
+            }
+            if (hadMemoryPanel) {
+              await entry.session.evaluate(this._getMemoryPanelCleanupExpression()).catch(() => {});
+            }
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
           this._closeEntrySession(entry.session);
@@ -7147,6 +7549,8 @@ export class PrismDaemon {
     this.mdReaderHash = '';
     this.chatExecVizExpr = '';
     this.chatExecVizHash = '';
+    this.memoryPanelExpr = '';
+    this.memoryPanelHash = '';
     this._setOmniExpr('');
     if (this.omniServer) {
       const srv = this.omniServer;

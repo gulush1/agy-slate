@@ -1507,20 +1507,8 @@
       return pop;
     }
 
-    function openNavOutline(railOverride = null) {
-      if (isDead() || !doc || isHostGroupCardVisible()) return false;
-      cancelHideOutlineTimer();
-      const navRail = railOverride || qs(doc, '[data-testid="conversation-navigator"]');
-      if (!navRail) return false;
-      activeNavRail = navRail;
-      const pop = renderOutlinePopover();
-      if (!pop) return false;
-      outlineOpen = true;
-      mut(() => {
-        pop.hidden = false;
-        sa(pop, 'data-open', '1');
-      });
-      return true;
+    function openNavOutline() {
+      return false;
     }
 
     function closeNavOutline() {
@@ -1528,110 +1516,21 @@
       outlineOpen = false;
       if (!outlinePopover) return;
       mut(() => {
-        ra(outlinePopover, 'data-open');
-        outlinePopover.hidden = true;
+        outlinePopover?.remove?.();
       });
+      outlinePopover = null;
     }
 
     function syncNavRails() {
       if (isDead() || !doc?.querySelectorAll) return;
-      pruneUnsubs(navRailUnsubscribers, false, boundNavRails);
-      const rails = qa(doc, '[data-testid="conversation-navigator"]');
-      const PASSIVE_OPT = { passive: true };
-      for (let i = 0; i < rails.length; i++) {
-        const rail = rails[i];
-        if (boundNavRails.has(rail) || typeof rail.addEventListener !== 'function') continue;
-        boundNavRails.add(rail);
-        let trigBtn = qs(rail, S_TRIG) || null;
-        if (!trigBtn && doc.createElement && rail.appendChild) {
-          trigBtn = markNoTr(mk('button', 'ag-cs-nav-outline-trigger', null, mkSvgIcon('menu', 12)));
-          trigBtn.type = 'button';
-          sa(trigBtn, 'data-ag-owned', '1');
-          sa(trigBtn, 'aria-label', getStrings().outlineBtn || 'Outline');
-          sa(trigBtn, 'data-no-press-spring', '1');
-          trigBtn.addEventListener('pointerenter', () => openNavOutline(rail), PASSIVE_OPT);
-          trigBtn.addEventListener('click', (ev) => {
-            ev?.stopPropagation?.();
-            outlineOpen ? closeNavOutline() : openNavOutline(rail);
-          });
-          mut(() => rail.appendChild(trigBtn));
-        }
-        let lastHoverTarget = null;
-        let lastHoverAt = 0;
-        let navHoverTm = 0;
-        const cancelNavHover = () => {
-          if (navHoverTm) {
-            clearTimeout(navHoverTm);
-            navHoverTm = 0;
-          }
-        };
-        const onPointerHover = (ev) => {
-          const tgt = ev?.target || null;
-          const onTrig = Boolean(cl(tgt, S_TRIG));
-          const onGrp = !onTrig && Boolean(cl(tgt, S_NG));
-          if (
-            !onTrig &&
-            (onGrp ||
-              qs(rail, `${S_NT}[data-base-ui-tooltip-trigger],${S_NT}[data-trigger-disabled],${S_NT}[data-turn-index]`))
-          ) {
-            cancelNavHover();
-            lastHoverTarget = tgt;
-            if (outlineOpen && doc.activeElement !== outlineSearchInput) {
-              if (onGrp || cl(tgt, S_NT)) closeNavOutline();
-              else scheduleHideOutline();
-            }
-            return;
-          }
-          if (outlineOpen && activeNavRail === rail && outlinePopover && outlinePopover.isConnected !== false) {
-            cancelNavHover();
-            cancelHideOutlineTimer();
-            lastHoverTarget = tgt;
-            return;
-          }
-          const now = Date.now();
-          if (tgt && tgt === lastHoverTarget && now - lastHoverAt < 24) return;
-          lastHoverTarget = tgt;
-          lastHoverAt = now;
-          if (isHostGroupCardVisible()) return;
-          if (!navHoverTm) {
-            navHoverTm = setTimeout(() => {
-              navHoverTm = 0;
-              if (!isDead() && !isHostGroupCardVisible()) openNavOutline(rail);
-            }, 130);
-          }
-        };
-        const onLeave = () => {
-          cancelNavHover();
-          lastHoverTarget = null;
-          scheduleHideOutline();
-        };
-        rail.addEventListener('pointerenter', onPointerHover, PASSIVE_OPT);
-        rail.addEventListener('pointerover', onPointerHover, PASSIVE_OPT);
-        rail.addEventListener('pointerleave', onLeave, PASSIVE_OPT);
-        navRailUnsubscribers.push({
-          el: rail,
-          unsub: () => {
-            try {
-              cancelNavHover();
-              rail.removeEventListener('pointerenter', onPointerHover, PASSIVE_OPT);
-              rail.removeEventListener('pointerover', onPointerHover, PASSIVE_OPT);
-              rail.removeEventListener('pointerleave', onLeave, PASSIVE_OPT);
-              trigBtn?.remove?.();
-            } catch {}
-          },
+      const stale = qa(doc, '.ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger');
+      if (stale.length) {
+        mut(() => {
+          stale.forEach((n) => n.remove());
         });
       }
-      if (outlineOpen && outlinePopover && outlinePopover.isConnected !== false) {
-        if (isHostGroupCardVisible() && doc.activeElement !== outlineSearchInput) {
-          closeNavOutline();
-        } else {
-          const now = Date.now();
-          if (!checkConvRunning() || now - lastOutlineStreamSyncAt >= 200) {
-            lastOutlineStreamSyncAt = now;
-            renderOutlineListOnly();
-          }
-        }
-      }
+      outlineOpen = false;
+      outlinePopover = null;
     }
 
     // ── 4. Permissions Menu, Subagent Ambient, Sidebar Fold, Scroll Glide, Overlay Mirrors & OverviewSection GPU Fold ──
@@ -1935,10 +1834,25 @@
       const sysPct = Math.min(Math.max(0, 100 - msgPct - toolPct), (sysTok / limit) * 100);
       const freePct = Math.max(0, 100 - msgPct - toolPct - sysPct);
 
+      const rawPct = (active / limit) * 100;
+      const isLight = doc?.documentElement?.getAttribute?.('data-ag-cs-theme') === 'light';
+      const [cMsg, cTool, cSys] =
+        rawPct >= 88
+          ? isLight
+            ? ['#dc2626', '#ef4444', '#f87171']
+            : ['#ef4444', '#f87171', '#fca5a5']
+          : rawPct >= 75
+            ? isLight
+              ? ['#d97706', '#f59e0b', '#fbbf24']
+              : ['#f59e0b', '#fbbf24', '#fde68a']
+            : isLight
+              ? ['#2589ff', '#60a5fa', '#60a5fa']
+              : ['#2589ff', '#60a5fa', '#93c5fd'];
+
       const rows = [
-        { label: isRu ? 'Сообщения' : 'Messages', tok: msgTok, pct: msgPct, color: '#2589ff', inBar: true },
-        { label: isRu ? 'Вывод инструментов' : 'Tool output', tok: toolTok, pct: toolPct, color: '#60a5fa', inBar: true },
-        { label: isRu ? 'Система и правила' : 'System & rules', tok: sysTok, pct: sysPct, color: '#93c5fd', inBar: true },
+        { label: isRu ? 'Сообщения' : 'Messages', tok: msgTok, pct: msgPct, color: cMsg, inBar: true },
+        { label: isRu ? 'Вывод инструментов' : 'Tool output', tok: toolTok, pct: toolPct, color: cTool, inBar: true },
+        { label: isRu ? 'Система и правила' : 'System & rules', tok: sysTok, pct: sysPct, color: cSys, inBar: true },
         { label: isRu ? 'Свободно' : 'Free space', tok: freeTok, pct: freePct, color: '#52525b', inBar: false },
       ];
 

@@ -99,13 +99,13 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
     .floating-comment-card,
     .ag-cs-ctx-menu,
     .ag-cs-ctx-toast,
-    .ag-cs-nav-outline-popover,
     .ag-cs-home-heat-hint,
     #context-card
   ) {
     background-color: #FFFFFF !important;
     background-image: none !important;
-    border-color: rgba(15, 23, 42, .10) !important;
+    border: 1px solid rgba(15, 23, 42, .10) !important;
+    color: var(--foreground, #0F172A) !important;
     box-shadow: 0 8px 24px rgba(15, 23, 42, .12), 0 2px 6px rgba(15, 23, 42, .06) !important;
   }
 
@@ -118,31 +118,39 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
     border-color: rgba(15, 23, 42, .10) !important;
   }
 
-  & .reactTooltipComponentarrow {
-    background-color: #FFFFFF !important;
-    border-color: rgba(15, 23, 42, .10) !important;
-  }
-
   & :is(kbd, .agy-shortcut-keycap) {
-    border-radius: 5px !important;
-    background-color: rgba(15, 23, 42, .03) !important;
-    border-color: rgba(15, 23, 42, .14) !important;
-    color: rgba(15, 23, 42, .68) !important;
-    box-shadow: none !important;
-  }
-
-  & .ag-cs-ctx-menu kbd {
     border-radius: 0 !important;
     background-color: transparent !important;
     border: 0 !important;
-    color: rgba(15, 23, 42, .68) !important;
+    color: rgba(15, 23, 42, .48) !important;
+    box-shadow: none !important;
+  }
+
+  & .agy-selection-pill {
+    & > button {
+      color: var(--foreground, #0F172A) !important;
+
+      &:hover {
+        background-color: rgba(15, 23, 42, .065) !important;
+        color: var(--foreground, #0F172A) !important;
+      }
+
+      & > span.opacity-50 {
+        color: rgba(15, 23, 42, .46) !important;
+      }
+    }
+
+    & > div {
+      background-color: rgba(15, 23, 42, .10) !important;
+      border-color: rgba(15, 23, 42, .10) !important;
+    }
   }
 
   & .agy-overlay[data-hover-card-popup],
   & .agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]),
   & .surface-glass,
   & [role="menu"]:not([data-testid="model-selector-panel"]),
-  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]),
+  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]):not(.ag-mem-scope-list),
   & [data-testid="model-selector-panel"],
   & [data-testid="permissions-menu"],
   & [data-testid="context-menu-popup"],
@@ -180,10 +188,6 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
   & :is(.ag-cs-ctx-menu > hr, .ag-cs-ctx-sep, .ag-cs-diff-ctx-sep) {
     background: rgba(15, 23, 42, .09) !important;
     background-image: none !important;
-  }
-
-  & .ag-cs-ctx-menu > footer {
-    border-top-color: rgba(15, 23, 42, .09) !important;
   }
 
   & :is(.agy-overlay-item, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], .ag-cs-ctx-item, .ag-cs-diff-ctx-item, .ag-cs-ctx-menu > button):not([data-ces-orch-row="1"]) {

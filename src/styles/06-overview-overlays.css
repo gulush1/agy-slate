@@ -628,26 +628,27 @@ html[data-ag-cs-style] {
   }
 
   & .agy-overlay:not([data-testid="model-selector-panel"]),
-  & .surface-glass:where(:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip)),
+  & .surface-glass:where(:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip):not(.agy-selection-pill)),
   & [role="menu"]:not([data-testid="model-selector-panel"]),
-  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]),
+  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]):not(.ag-mem-scope-list),
   & [data-testid="model-selector-panel"],
   & [data-testid="permissions-menu"],
   & [data-testid="context-menu-popup"],
   & [data-testid="context-menu-submenu-popup"],
   & [data-hover-card-popup],
+  & .ag-cs-ctx-menu,
   & .ag-cs-diff-ctx-menu,
   & .ag-omni-menu,
   & .aux-drawer-popup,
   & .agy-toast,
   & .toast-root,
   & #context-card {
-    border-radius: 12px !important;
-    background-color: var(--ag-cs-menu-bg, rgba(14, 16, 22, .94)) !important;
+    border-radius: 14px !important;
+    background-color: var(--ag-cs-menu-bg, #303030) !important;
     background-image: none !important;
     backdrop-filter: none !important;
-    border: 1px solid var(--ag-cs-menu-bd, rgba(255, 255, 255, .08)) !important;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28) !important;
+    border: 0 !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 8px 24px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .20) !important;
   }
 
   & :is(
@@ -660,8 +661,8 @@ html[data-ag-cs-style] {
     display: none !important;
   }
 
-  & :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]) {
-    padding: 5px !important;
+  & :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"], .ag-cs-ctx-menu, .ag-cs-diff-ctx-menu, .ag-omni-menu) {
+    padding: 6px !important;
     transition: opacity 85ms cubic-bezier(.23, 1, .32, 1) !important;
 
     &[data-starting-style],
@@ -1142,9 +1143,9 @@ html[data-ag-cs-style] {
 
 html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
   & .agy-overlay:not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]),
-  & .surface-glass:where(:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip)),
+  & .surface-glass:where(:not(.compact-tooltip):not([role="tooltip"]):not(.reactTooltipComponenttooltip):not(.react-tooltip):not(.agy-selection-pill)),
   & [role="menu"]:not([data-testid="model-selector-panel"]),
-  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]),
+  & [role="listbox"]:not(:empty):not([aria-label="Typeahead menu"]):not(.ag-mem-scope-list),
   & [data-testid="model-selector-panel"],
   & [data-testid="permissions-menu"],
   & [data-testid="context-menu-popup"],
@@ -1179,7 +1180,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     transition: none !important;
   }
 
-  & :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]):not([data-ag-cs-model-overlay="1"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]) {
+  & :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]):not([data-ag-cs-model-overlay="1"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"], .ag-cs-ctx-menu, .ag-cs-diff-ctx-menu, .ag-omni-menu) {
     padding: 6px !important;
   }
 

@@ -64,7 +64,6 @@ html[data-ag-cs-style] {
 
     &:hover {
       background: var(--_whs) !important;
-      --ag-shimmer-bg: var(--_whs);
     }
   }
 
@@ -171,6 +170,7 @@ html[data-ag-cs-style] {
     [data-testid="tool-group-collapsible"],
     [data-testid="progress-updates-collapsible"],
     [data-testid="subagent-group-collapsible"],
+    [data-testid="idle-status-text"],
     [data-testid="autoscroll-viewport"] div[aria-expanded]:not([data-testid]),
     [data-testid="autoscroll-viewport"] button[aria-expanded]:not([data-testid]):not(.agy-button-icon)
   ) {
@@ -212,7 +212,6 @@ html[data-ag-cs-style] {
 
     &:hover {
       background: var(--_whs) !important;
-      --ag-shimmer-bg: var(--_whs);
       color: var(--foreground) !important;
     }
 
@@ -257,7 +256,6 @@ html[data-ag-cs-style] {
 
     &:hover {
       background: var(--_whs) !important;
-      --ag-shimmer-bg: var(--_whs);
     }
   }
 
@@ -357,7 +355,6 @@ html[data-ag-cs-style] {
 
       &:hover {
         background: var(--_whs) !important;
-        --ag-shimmer-bg: var(--_whs);
         color: var(--secondary-foreground) !important;
       }
 
@@ -1443,6 +1440,7 @@ html[data-ag-cs-style] {
     contain: strict;
     will-change: transform;
     animation: ag-cs-orbit-spin .85s linear infinite !important;
+    animation-play-state: var(--ag-row-shimmer-play, running) !important;
   }
 
   &:not(#_) [data-testid="step-plan-chip"] {

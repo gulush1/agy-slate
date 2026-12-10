@@ -88,8 +88,7 @@ html[data-ag-cs-style] {
     .ag-cs-home-panel,
     [data-lexical-editor="true"],
     .md-table-scroll,
-    .md-math-display,
-    .ag-cs-nav-outline-list
+    .md-math-display
   ) {
     &::-webkit-scrollbar {
       width: 6px;

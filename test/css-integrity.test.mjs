@@ -14,11 +14,13 @@ const SETTINGS_CSS_PATH = path.join(ROOT_DIR, 'lib', 'settings-panel.css');
 const MD_READER_CSS_PATH = path.join(ROOT_DIR, 'lib', 'md-reader.css');
 const HOME_STUDIO_CSS_PATH = path.join(ROOT_DIR, 'lib', 'home-studio.css');
 const CHAT_EXEC_VIZ_CSS_PATH = path.join(ROOT_DIR, 'lib', 'chat-exec-viz.css');
+const MEMORY_PANEL_CSS_PATH = path.join(ROOT_DIR, 'lib', 'memory-panel.css');
 const DEFERRED_CSS_TARGETS = [
   ['lib/settings-panel.css', SETTINGS_CSS_PATH],
   ['lib/md-reader.css', MD_READER_CSS_PATH],
   ['lib/home-studio.css', HOME_STUDIO_CSS_PATH],
   ['lib/chat-exec-viz.css', CHAT_EXEC_VIZ_CSS_PATH],
+  ['lib/memory-panel.css', MEMORY_PANEL_CSS_PATH],
 ];
 
 const { buildCss, lintCssSource, minifyCssCompact } = require('../tools/build-css.cjs');
@@ -38,13 +40,14 @@ const EXPECTED_STYLE_MODULES = [
   '11-md-reader.css',
   '12-home-studio-panel.css',
   '13-chat-exec-viz.css',
+  '14-memory-panel.css',
 ];
 
 function hasUtf8Bom(buf) {
   return buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
 }
 
-test('all 14 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
+test('all 15 src/styles/*.css modules exist, have LF-only encoding without BOM, and pass lintCssSource', () => {
   const actual = fs
     .readdirSync(SRC_STYLES_DIR)
     .filter((name) => name.endsWith('.css'))
@@ -70,7 +73,7 @@ test('style.css and deferred lib/*.css on disk match freshly compiled output byt
 
   const compiled = buildCss({ write: false });
   assert.equal(compiled.ok, true);
-  assert.equal(compiled.files.length, 14);
+  assert.equal(compiled.files.length, 15);
   assert.equal(compiled.coreFiles.length, 10);
   assert.equal(diskCss, compiled.css, 'style.css on disk is out of sync with core src/styles/*.css');
 
@@ -400,4 +403,35 @@ test('bridge, omni-viewer, light-theme, token weight, and claude toggle regressi
   assert.ok(claudeSidebarGated.includes('[data-testid="section-header"]'));
   assert.ok(claudeSidebarGated.includes('button[data-testid="project-header"]'));
   assert.ok(claudeSidebarGated.includes('svg[fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic)'));
+});
+
+test('src/styles modules and ui-runtime eliminate universal sibling bombs, broad :hover descendants, and pace 300Hz animations', () => {
+  for (const name of [
+    '00-tokens.css',
+    '01-base-layout.css',
+    '02-home-studio.css',
+    '03-composer-effort.css',
+    '04-messages-markdown.css',
+    '05-sidebar-nav.css',
+    '06-overview-overlays.css',
+    '07-settings-panel.css',
+    '08-modals-motion.css',
+    '09-host-surfaces.css',
+    '10-light-theme.css',
+    '12-home-studio-panel.css',
+  ]) {
+    const css = fs.readFileSync(path.join(SRC_STYLES_DIR, name), 'utf8');
+    assert.equal(/>\s*\*\s*\+\s*\*/.test(css), false, `${name} must not use universal sibling > * + * rules`);
+    assert.equal(/:hover\s+:is\(svg\b/.test(css), false, `${name} must not use broad :hover :is(svg, ...) descendant rules`);
+  }
+
+  const veilCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '02-home-studio.css'), 'utf8');
+  assert.match(veilCss, /#ag-prism-chat-veil\s*\{[^}]*pointer-events:\s*none\s*!important/, 'chat-switch veil must remain non-blocking');
+
+  const uiRuntimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+  for (const animName of ['ag-cs-row-text-shimmer', 'ag-cs-orbit-spin', 'ag-cs-unread-spark', 'ag-cs-pulse', 'ag-viz-dot-pulse', 'ag-viz-bar-live']) {
+    assert.ok(uiRuntimeSrc.includes(`'${animName}'`), `STEPPED_ANIM_PACER must include ${animName}`);
+  }
+  assert.ok(uiRuntimeSrc.includes("':has(:is(:focus-visible))'"), 'patchHostTailwindHas must rewrite AG 2.39 :has(:is(:focus-visible)) rules');
+  assert.ok(uiRuntimeSrc.includes('__agPrismFreezeFlight'), 'ui-runtime.js must expose passive __agPrismFreezeFlight recorder');
 });
