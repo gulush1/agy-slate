@@ -10,11 +10,9 @@ html[data-ag-cs-style] {
     color: inherit;
   }
 
-  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] :is(*, *::before, *::after):is(:focus, :focus-visible),
-  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] .focus-within-ring:focus-within,
-  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] .group:focus-visible [class*="group-focus-visible:ring"],
-  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] [class*="group/"]:focus-visible [class*="group-focus-visible/"],
-  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] .peer:focus-visible ~ [class*="peer-focus-visible:ring"] {
+  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] :focus,
+  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] :focus-visible,
+  &[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] .focus-within-ring:focus-within {
     outline: none !important;
     outline-offset: 0 !important;
     --tw-outline-style: none !important;
@@ -117,7 +115,7 @@ html[data-ag-cs-style] {
     background-color: var(--_s8) !important;
     min-height: 28px;
     border-radius: 999px !important;
-    transition: background-color 140ms ease, opacity 140ms ease !important;
+    transition: background-color 65ms cubic-bezier(.2, 0, 0, 1), opacity 65ms cubic-bezier(.2, 0, 0, 1) !important;
   }
 
   & [data-testid="overlay-scrollbar-thumb"] {
@@ -224,12 +222,11 @@ html[data-ag-cs-style] {
     [role="button"]
   ):is(
     .rounded-full,
-    [class*="rounded-full"],
     .agy-button-sm,
     .agy-button-md,
     .agy-button-lg,
     .agy-button-icon-lg
-  ):not([role="switch"]):not([role="radio"]):not([role="slider"]):not([role="checkbox"]):not([data-testid^="window-control-"]):not(.ag-v2-mascot-actor):not(.ces-root):not(.agy-button-xs):not(.agy-button-icon-sm):not(.agy-button-icon):not([class*="rounded-none"]):not([class*="rounded-l-none"]):not([class*="rounded-r-none"]) {
+  ):not([role="switch"]):not([role="radio"]):not([role="slider"]):not([role="checkbox"]):not([data-testid^="window-control-"]):not(.ag-v2-mascot-actor):not(.ces-root):not(.agy-button-xs):not(.agy-button-icon-sm):not(.agy-button-icon):not(.rounded-none, .rounded-l-none, .rounded-r-none, .rounded-s-none, .rounded-e-none) {
     border-radius: var(--ag-cs-r-btn, 8px) !important;
   }
 
@@ -243,8 +240,12 @@ html[data-ag-cs-style] {
     .agy-button-icon,
     [data-testid="input-attachment-remove"],
     [data-testid="attached-context-pill-remove"]
-  ):not([class*="rounded-none"]):not([class*="rounded-l-none"]):not([class*="rounded-r-none"]) {
+  ):not(.rounded-none, .rounded-l-none, .rounded-r-none, .rounded-s-none, .rounded-e-none) {
     border-radius: var(--ag-cs-r-btn-sm, 6px) !important;
+  }
+
+  & :is(button, a.agy-button, [role="button"]):not(:disabled):active {
+    transition-duration: 0ms !important;
   }
 }
 

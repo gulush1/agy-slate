@@ -139,7 +139,7 @@
   };
 
   const BOOL_ALIAS_PAIRS = [['composerRestyle', 'composer'], ['sidebarRestyle', 'sidebar']];
-  const ONOFF_STR_KEYS = 'telemetryModule|effortSliderModule|effortMemory|omniModule'.split('|');
+  const ONOFF_STR_KEYS = 'telemetryModule|effortSliderModule|effortMemory|omniModule|execVizModule'.split('|');
   const pickOf = (v, s, d) => (s.split('|').includes(v) ? v : d);
   const normLangPref = (v) => {
     if (typeof v !== 'string') return '';
@@ -180,7 +180,7 @@
     out.chatFont = pickOf(out.chatFont, 'sans|serif', 'sans');
     out.codeFont = pickOf(out.codeFont, 'default|jetbrains|cascadia|sfmono', 'default');
     out.ambientIntensity = pickOf(String(out.ambientIntensity ?? '0'), '0|35|70|100', '0');
-    for (const k of ['omniModule', 'effortMemory']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
+    for (const k of ['omniModule', 'effortMemory', 'execVizModule']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
     out.linkTarget = out.linkTarget === 'external' ? 'external' : 'builtin';
     out.language = out.lang = normLangPref(out.language) || normLangPref(out.lang) || 'auto';
     for (const k of ['autoUpdate', 'updateChannel', 'autoArchiveOnExit', 'thoughtView']) delete out[k];
@@ -1960,12 +1960,18 @@
           (Array.isArray(s.trajectoryMetadata?.tags) && s.trajectoryMetadata.tags.includes('memory-worker')) ||
           (Array.isArray(s.tags) && s.tags.includes('memory-worker')))
     );
-  const syncMemoryWorkerRowHidden = (row, sumsHint = null) => {
+  const syncMemoryWorkerRowHidden = (row, sumsHint = null, slotHint = null) => {
     if (!row) return false;
     const cid = ga(row, 'data-cascade-id') || '';
     const sums = sumsHint || cachedStore?.getState?.()?.trajectorySummaries?.summaries || null;
     const hide = MEM_WORKER_RE.test(String(row.textContent || '')) || (cid && sums ? isMemoryWorkerSummary(sums[cid]) : false);
-    const slot = row.parentElement && (ha(row.parentElement, 'data-index') || row.parentElement.childElementCount === 1) ? row.parentElement : null;
+    const p = row.parentElement;
+    const slot =
+      slotHint && slotHint !== row
+        ? slotHint
+        : p && (ha(p, 'data-index') || (dgWrapEl && p.parentElement === dgWrapEl))
+        ? p
+        : null;
     if (hide) {
       setAttrIfChanged(row, 'data-ag-cs-mem-hidden', '1');
       if (slot && !ha(slot, 'data-testid')) setAttrIfChanged(slot, 'data-ag-cs-mem-hidden', '1');
@@ -2238,6 +2244,9 @@
               let fastMuts = null;
               const checkSlot = (c) => {
                 if (!isElementLike(c) || c.parentElement !== dgWrapEl) return;
+                const cRow = tidOf(c) === 'conversation-row-sidebar' ? c : qs(c, '[data-testid="conversation-row-sidebar"]');
+                if (cRow) runGuardedMut(() => syncMemoryWorkerRowHidden(cRow, curSums, c));
+                else if (ha(c, 'data-ag-cs-mem-hidden')) runGuardedMut(() => ra(c, 'data-ag-cs-mem-hidden'));
                 const isSticky = c.style?.position === 'sticky';
                 const slotIdx = isSticky ? -1 : readSlotIdx(c, -1);
                 const pinned = isSticky || wrapPinned || ga(c, 'data-sidebar-section-id') === 'pinned';
@@ -2395,7 +2404,8 @@
       const c = kids[i];
       if (!isElementLike(c)) continue;
       const cRow = tidOf(c) === 'conversation-row-sidebar' ? c : qs(c, '[data-testid="conversation-row-sidebar"]');
-      if (cRow) syncMemoryWorkerRowHidden(cRow, sums);
+      if (cRow) syncMemoryWorkerRowHidden(cRow, sums, c);
+      else if (ha(c, 'data-ag-cs-mem-hidden')) ra(c, 'data-ag-cs-mem-hidden');
       const isSticky = c.style?.position === 'sticky';
       const isPinned = wrapInPinned || ga(c, 'data-sidebar-section-id') === 'pinned';
       const slotIdx = readSlotIdx(c, i);
@@ -2426,7 +2436,7 @@
   const RTL_CHAR_RE = /[\u0590-\u08FF]/;
   let hoistedHostMdDone = false, hoistedHostMdRtlCss = '', hoistedRtlCheckTm = 0;
   let origNodeAppend = null, origNodeInsert = null, wrappedNodeAppend = null, wrappedNodeInsert = null;
-  let veilRaf = 0, veilIsRaf = false, veilOpenRaf = 0, veilMaxTm = 0, veilHostCv = null;
+  let veilRaf = 0, veilIsRaf = false, veilOpenRaf = 0, veilMaxTm = 0, veilShowTimer = null, veilSeq = 0, veilHostCv = null;
 
   const isNativeMdDupStyle = (el) => {
     if (!el || (el.nodeType !== 1 && el.nodeType !== undefined) || (el.tagName !== 'STYLE' && el.tagName !== 'style') || el.id) return false;
@@ -2693,6 +2703,10 @@
   };
 
   const cancelVeilTimers = () => {
+    if (veilShowTimer) {
+      CT(veilShowTimer);
+      veilShowTimer = null;
+    }
     if (veilOpenRaf) {
       try { W.cancelAnimationFrame?.(veilOpenRaf); } catch {}
       veilOpenRaf = 0;
@@ -2705,6 +2719,7 @@
   };
 
   const hideChatSwitchVeil = () => {
+    veilSeq++;
     cancelVeilTimers();
     const cv = veilHostCv || qs(D, `[${CHAT_VEIL_ATTR}]`);
     veilHostCv = null;
@@ -2725,11 +2740,25 @@
     });
   };
 
+  const countClosedWorkedFor = (rootCv) => {
+    if (!rootCv) return 0;
+    const wfs = AF(qa(rootCv, '[data-testid="worked-for-collapsible"]:not(.hidden)'));
+    const tail = wfs.length > 3 ? wfs.slice(-3) : wfs;
+    let n = 0;
+    for (let i = 0; i < tail.length; i++) {
+      if (ga(tail[i], 'aria-expanded') === 'false') n++;
+    }
+    return n;
+  };
+
   const armChatSwitchVeil = () => {
     if (destroyed || D.hidden) return;
     let cv = (isLiveMainConv(activeConvView) ? activeConvView : null) || qs(D, '[data-testid="conversation-view"]');
     if (!cv) return;
     cancelVeilTimers();
+    const seq = ++veilSeq;
+    let veilShown = false;
+    veilHostCv = cv;
     const childCnt = (el) => (!el ? 0 : el.childElementCount !== undefined ? el.childElementCount : (el.children ? el.children.length : 0));
     const firstEl = (el) => (!el ? null : el.firstElementChild !== undefined ? el.firstElementChild : (el.children && el.children[0]) || null);
     const lastEl = (el) => (!el ? null : el.lastElementChild !== undefined ? el.lastElementChild : (el.children && el.children[el.children.length - 1]) || null);
@@ -2741,19 +2770,15 @@
     };
     const nowMs = () => (typeof performance === 'object' && isFn(performance.now) ? performance.now() : Date.now());
     const av = qs(cv, '[data-testid="autoscroll-viewport"]');
-    const prevSh = av ? Number(av.scrollHeight) || 0 : 0;
-    const prevSt = av ? Math.round(Number(av.scrollTop) || 0) : 0;
     const prevSnap = snapVp(av);
     const prevCid = ga(cv, 'data-cascade-id') || '';
-    let lastSh = prevSh, lastSt = prevSt, lastCount = prevSnap.c, lastLeaf = prevSnap.l1 || prevSnap.l0, lastOvPad = ga(cv, 'data-ag-ov-pad') || '';
+    let lastCount = prevSnap.c, lastLeaf = prevSnap.l1 || prevSnap.l0, lastFirst = prevSnap.f1 || prevSnap.f0, lastOvPad = ga(cv, 'data-ag-ov-pad') || '';
     const startAt = nowMs();
-    let lastChangeAt = startAt, lastStepAt = startAt, sawChange = false, changeHits = 0;
+    let lastChangeAt = startAt, lastStepAt = startAt, sawChange = false;
 
     const mountOnCv = (targetCv, staleCv = null) => {
       veilHostCv = targetCv;
-      const footer = qs(targetCv, '.surface-composer-card')?.closest?.('[data-testid="conversation-view"] > *') || qs(targetCv, '.flex-shrink-0');
-      const footH = footer && footer !== targetCv ? Math.round(footer.getBoundingClientRect?.().height || 0) : 0;
-      const bottomPx = footH >= 64 && footH <= 420 ? footH : 116;
+      const bottomPx = 116;
       runGuardedMut(() => {
         if (staleCv && staleCv !== targetCv && ha(staleCv, CHAT_VEIL_ATTR)) ra(staleCv, CHAT_VEIL_ATTR);
         let veil = byId(CHAT_VEIL_ID), created = false;
@@ -2794,7 +2819,7 @@
             if (veilOpenRaf) { try { W.cancelAnimationFrame?.(veilOpenRaf); } catch {} }
             veilOpenRaf = W.requestAnimationFrame(() => {
               veilOpenRaf = 0;
-              if (!destroyed && veilHostCv && veil[K_IC] !== false) {
+              if (!destroyed && veilHostCv && seq === veilSeq && veil[K_IC] !== false) {
                 runGuardedMut(() => setAttrIfChanged(veil, 'data-open', '1'));
               }
             });
@@ -2806,19 +2831,27 @@
       });
     };
 
-    mountOnCv(cv);
+    veilShowTimer = ST(() => {
+      veilShowTimer = null;
+      if (destroyed || D.hidden || seq !== veilSeq) return;
+      veilShown = true;
+      const curCv = cv && cv[K_IC] !== false ? cv : qs(D, '[data-testid="conversation-view"]');
+      if (!curCv) return;
+      cv = curCv;
+      mountOnCv(cv);
+    }, 42);
 
-    const queueNext = (fn, delayMs = 32) => {
+    const queueNext = (fn, delayMs = 16) => {
       veilIsRaf = false;
       veilRaf = ST(fn, delayMs);
     };
 
     const step = () => {
       veilRaf = 0;
-      if (destroyed || D.hidden) { hideChatSwitchVeil(); return; }
+      if (destroyed || D.hidden || seq !== veilSeq) { hideChatSwitchVeil(); return; }
       const now = nowMs();
-      if (now - lastStepAt < 30) {
-        queueNext(step, Math.max(8, Math.ceil(32 - (now - lastStepAt))));
+      if (now - lastStepAt < 14) {
+        queueNext(step, Math.max(4, Math.ceil(16 - (now - lastStepAt))));
         return;
       }
       lastStepAt = now;
@@ -2828,17 +2861,19 @@
         const prevCv = cv;
         cv = nextCv;
         sawChange = true;
-        mountOnCv(cv, prevCv);
+        if (veilShown) mountOnCv(cv, prevCv);
+        else veilHostCv = cv;
       }
       const elapsed = now - startAt;
-      const veilEl = byId(CHAT_VEIL_ID);
-      if (!veilEl || veilEl[K_IC] === false) mountOnCv(cv);
+      if (veilShown) {
+        const veilEl = byId(CHAT_VEIL_ID);
+        if (!veilEl || veilEl[K_IC] === false) mountOnCv(cv);
+      }
       const curAv = qs(cv, '[data-testid="autoscroll-viewport"]');
-      const curSh = curAv ? Number(curAv.scrollHeight) || 0 : 0;
-      const curSt = curAv ? Math.round(Number(curAv.scrollTop) || 0) : 0;
       const curSnap = snapVp(curAv);
       const curCount = curSnap.c;
       const curLeaf = curSnap.l1 || curSnap.l0;
+      const curFirst = curSnap.f1 || curSnap.f0;
       const curCid = ga(cv, 'data-cascade-id') || '';
       const curOvPad = ga(cv, 'data-ag-ov-pad') || '';
       if (
@@ -2847,49 +2882,50 @@
           curSnap.f0 !== prevSnap.f0 ||
           curSnap.f1 !== prevSnap.f1 ||
           curSnap.l1 !== prevSnap.l1 ||
-          curSh !== prevSh ||
           curCount !== prevSnap.c)
       ) {
         sawChange = true;
       }
-      if (!sawChange && elapsed >= 160) { hideChatSwitchVeil(); return; }
-      const hasClosedWf = !!qs(cv, '[data-testid="worked-for-collapsible"]:not(.hidden)[aria-expanded="false"]');
+      if (!sawChange && elapsed >= 110) { hideChatSwitchVeil(); return; }
+      const hasClosedWf = countClosedWorkedFor(cv) > 0;
       if (hasClosedWf) {
         try { streamChoreoCtl.syncWorkedForAutoUnfold?.(); } catch {}
         lastChangeAt = now;
       }
-      if (curSh !== lastSh || curSt !== lastSt || curCount !== lastCount || curLeaf !== lastLeaf || curOvPad !== lastOvPad) {
-        lastSh = curSh;
-        lastSt = curSt;
+      if (curCount !== lastCount || curLeaf !== lastLeaf || curFirst !== lastFirst || curOvPad !== lastOvPad) {
         lastCount = curCount;
         lastLeaf = curLeaf;
+        lastFirst = curFirst;
         lastOvPad = curOvPad;
         lastChangeAt = now;
-        changeHits++;
       }
+      const quietMs = now - lastChangeAt;
       if (sawChange && !hasClosedWf) {
-        const hasLoader = !!(curAv && qs(curAv, '[data-testid="agent-loading"], [data-testid="status-loading-spinner"]'));
-        if (elapsed >= 320 && changeHits >= 3 && hasLoader) {
-          hideChatSwitchVeil();
-          return;
-        }
-        const leafNode = curSnap.l1 || curSnap.f1 || curSnap.l0 || curSnap.f0;
-        const hasReadyShortDom = !hasLoader && curCount > 0 && Boolean(leafNode && (childCnt(leafNode) > 0 || leafNode.firstChild));
-        if (now - lastChangeAt >= 210 && (curCount > 4 || hasReadyShortDom)) {
-          hideChatSwitchVeil();
-          return;
-        }
-        if (!hasLoader && now - lastChangeAt >= 250) {
+        const hasLoader = !!(
+          (curAv && qs(curAv, '[data-testid="agent-loading"], [data-testid="status-loading-spinner"]')) ||
+          (cv && qs(cv, '[data-testid="agent-loading"], [data-testid="status-loading-spinner"]'))
+        );
+        const hasPending = hasClosedWf || hasLoader;
+        if (curCount > 0) {
+          if (!hasPending && elapsed >= 45 && quietMs >= 36) {
+            hideChatSwitchVeil();
+            return;
+          }
+          if (elapsed >= 140 && quietMs >= 65) {
+            hideChatSwitchVeil();
+            return;
+          }
+        } else if (!hasLoader && quietMs >= 45) {
           hideChatSwitchVeil();
           return;
         }
       }
-      if (elapsed >= 900) { hideChatSwitchVeil(); return; }
-      queueNext(step, 32);
+      if (elapsed >= 380) { hideChatSwitchVeil(); return; }
+      queueNext(step, 16);
     };
 
-    veilMaxTm = ST(hideChatSwitchVeil, 950);
-    queueNext(step, 32);
+    veilMaxTm = ST(hideChatSwitchVeil, 380);
+    queueNext(step, 16);
   };
   const twHasPatches = [];
   let patchedHostSheets = new WeakSet();
@@ -3044,6 +3080,21 @@
     try {
       const sheets = D.styleSheets;
       if (!sheets || !sheets.length) return;
+      const swapTwRule = (parent, i, origCss, nextCss) => {
+        if (!nextCss || nextCss === origCss) return false;
+        let del = false;
+        try {
+          parent.deleteRule(i);
+          del = true;
+          parent.insertRule(nextCss, i);
+          twHasPatches.push({ parent, i, origCss, replaced: 1 });
+          return true;
+        } catch {
+          if (del) try { parent.insertRule(origCss, i); } catch {}
+          return false;
+        }
+      };
+      const TW_DROP_HAS = '.agy-sheet:has(.agy-home)|[data-split-sash]:has(|.md-divider-spacing|.agy-hover-row:has(|.agy-aux-tab:has(|:has(> .google-symbols:first-child)|:has(> .material-symbols-outlined:first-child)|:has(> span:first-child|:has(> svg:first-child)|:has(+ div:empty)|ul:has(li.task-list-item)|.artifact-card:hover:not(:has(|:has(:is(.row-title:focus-visible))|:has(:is(.image-strip-host))|:has(:is(.md-table-host))|:has(> .agy-user-bubble-frame > :empty)|[data-main-content-body]:has(|label:has([data-testid="ask-question-writein"])|div:has(> [data-testid="permission-target-editor"])|.agy-live-dock-slot:has(+ .surface-composer)'.split('|');
       const walkJetbox = (parent) => {
         const list = parent?.cssRules;
         if (!list) return;
@@ -3053,23 +3104,12 @@
           const sel = r.selectorText || '';
           if (!sel.includes('react-tooltip__place-') || !sel.includes('reactTooltipComponentarrow')) continue;
           const origCss = r.cssText;
-          const nextCss = origCss.replace(
-            /\[class\*=["']?react-tooltip__place-(top|right|bottom|left)["']?\]/g,
-            '.react-tooltip__place-$1'
-          );
-          if (nextCss !== origCss) {
-            let deleted = false;
-            try {
-              parent.deleteRule(i);
-              deleted = true;
-              parent.insertRule(nextCss, i);
-              twHasPatches.push({ parent, i, origCss, replaced: 1 });
-            } catch {
-              if (deleted) try { parent.insertRule(origCss, i); } catch {}
-            }
-          }
+          swapTwRule(parent, i, origCss, origCss.replace(/\[class\*=["']?react-tooltip__place-(top|right|bottom|left)["']?\]/g, '.react-tooltip__place-$1'));
         }
       };
+      const patchFocusVisibleHas = (css) => (!css || !css.includes(':focus-visible'))
+        ? css
+        : css.replaceAll(':has(:is(:focus-visible))', ':focus-within').replaceAll(':has(> :focus-visible)', ':focus-within').replaceAll(':has(:focus-visible)', ':focus-within');
       const walkTw = (parent) => {
         const list = parent?.cssRules;
         if (!list) return;
@@ -3079,53 +3119,16 @@
           const sel = r.selectorText || '';
           if (sel.includes('peer-open') && origCss.includes('~ *') && r.cssRules && r.cssRules.length === 1) {
             const inner = r.cssRules[0];
-            const innerSel = inner?.selectorText || '';
             const innerCss = inner?.style?.cssText || '';
-            const peerMatch = innerSel.match(/^&?:is\((.+?)\s*~\s*\*\)$/);
-            if (peerMatch && innerCss) {
-              const peerPrefix = peerMatch[1].replace(/:where\(([^()]+)\)/g, '$1').trim();
-              const nextCss = `${peerPrefix} ~ ${sel} { ${innerCss} }`;
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-                continue;
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
+            const peerMatch = (inner?.selectorText || '').match(/^&?:is\((.+?)\s*~\s*\*\)$/);
+            if (peerMatch && innerCss && swapTwRule(parent, i, origCss, patchFocusVisibleHas(`${peerMatch[1].replace(/:where\(([^()]+)\)/g, '$1').trim()} ~ ${sel} { ${innerCss} }`))) continue;
           }
           if (r.type === 1 && origCss.includes(' *)') && r.cssRules && r.cssRules.length === 1) {
-            const nextCss = flattenTwStarRule(r, parent);
-            if (nextCss && nextCss !== origCss) {
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-                continue;
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
+            const flatCss = flattenTwStarRule(r, parent);
+            if (flatCss && swapTwRule(parent, i, origCss, patchFocusVisibleHas(flatCss))) continue;
           }
           if (!sel.includes(':has(') && sel.includes('[data-split-sash]:hover ~ *')) {
-            const nextCss = origCss.replace(/\[data-split-sash\]:hover\s*~\s*\*/g, '[data-split-sash]:hover ~ [data-split-fill-edge]');
-            if (nextCss !== origCss) {
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-                continue;
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
+            if (swapTwRule(parent, i, origCss, origCss.replace(/\[data-split-sash\]:hover\s*~\s*\*/g, '[data-split-sash]:hover ~ [data-split-fill-edge]'))) continue;
           }
           if (!sel.includes(':has(') && sel.includes('.agy-hover-row:is(:hover, :focus-visible, :focus-within)')) {
             let rulesToInsert = null;
@@ -3150,156 +3153,55 @@
               }
             }
             if (rulesToInsert) {
-              let deleted = false;
-              let inserted = 0;
+              let del = false, insCnt = 0;
               try {
                 parent.deleteRule(i);
-                deleted = true;
-                for (let rIdx = 0; rIdx < rulesToInsert.length; rIdx++) {
-                  parent.insertRule(rulesToInsert[rIdx], i + rIdx);
-                  inserted++;
-                }
+                del = true;
+                for (let rIdx = 0; rIdx < rulesToInsert.length; rIdx++) { parent.insertRule(rulesToInsert[rIdx], i + rIdx); insCnt++; }
                 twHasPatches.push({ parent, i, origCss, replaced: rulesToInsert.length });
                 continue;
               } catch {
-                while (inserted > 0) {
-                  try { parent.deleteRule(i); } catch {}
-                  inserted--;
-                }
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
+                while (insCnt-- > 0) try { parent.deleteRule(i); } catch {}
+                if (del) try { parent.insertRule(origCss, i); } catch {}
               }
             }
           }
           if (!sel.includes(':has(') && sel.includes('data-has-browser-hole') && sel.includes('[data-pane-id] > :first-child')) {
-            const braceIdx = origCss.indexOf('{');
-            const nextCss = braceIdx > 0
-              ? origCss.slice(0, braceIdx).split('[data-pane-id] > :first-child').join('[data-pane-id] > .\\@container\\/titlebar') + origCss.slice(braceIdx)
-              : origCss;
-            if (nextCss !== origCss) {
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-                continue;
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
+            const b = origCss.indexOf('{');
+            if (b > 0 && swapTwRule(parent, i, origCss, origCss.slice(0, b).split('[data-pane-id] > :first-child').join('[data-pane-id] > .\\@container\\/titlebar') + origCss.slice(b))) continue;
           }
           if (!sel.includes(':has(') && sel.includes('.browser-hole-ancestor[data-has-browser-hole="true"] > :not(')) {
-            const braceIdx = origCss.indexOf('{');
-            const nextCss = braceIdx > 0
-              ? origCss
-                  .slice(0, braceIdx)
-                  .split('.browser-hole-ancestor[data-has-browser-hole="true"] > :not(')
-                  .join('.browser-hole-ancestor[data-has-browser-hole="true"] > :is([data-split-root], [data-pane-id], [data-tiling-pane], [data-main-content-header], [data-main-content-body], [data-side-panel-strip], [data-side-panel-body], .agy-sheet, .agy-inset-shell, .browser-hole-ancestor, .browser-hole-opaque):not(') +
-                origCss.slice(braceIdx)
-              : origCss;
-            if (nextCss !== origCss) {
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-                continue;
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
+            const b = origCss.indexOf('{');
+            if (b > 0 && swapTwRule(parent, i, origCss, origCss.slice(0, b).split('.browser-hole-ancestor[data-has-browser-hole="true"] > :not(').join('.browser-hole-ancestor[data-has-browser-hole="true"] > :is([data-split-root], [data-pane-id], [data-tiling-pane], [data-main-content-header], [data-main-content-body], [data-side-panel-strip], [data-side-panel-body], .agy-sheet, .agy-inset-shell, .browser-hole-ancestor, .browser-hole-opaque):not(') + origCss.slice(b))) continue;
           }
           if (!sel.includes(':has(') && sel.includes('[data-split-root="true"][data-has-browser-hole="true"]') && sel.includes('> *')) {
-            const braceIdx = origCss.indexOf('{');
-            const nextCss = braceIdx > 0
-              ? origCss
-                  .slice(0, braceIdx)
-                  .split('> *')
-                  .join('> :is([data-split-sash], [data-split-fill-edge], [data-split-overlaid], [data-tiling-pane], [data-pane-id], .agy-sheet, .agy-inset-shell)') +
-                origCss.slice(braceIdx)
-              : origCss;
-            if (nextCss !== origCss) {
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-                continue;
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
+            const b = origCss.indexOf('{');
+            if (b > 0 && swapTwRule(parent, i, origCss, origCss.slice(0, b).split('> *').join('> :is([data-split-sash], [data-split-fill-edge], [data-split-overlaid], [data-tiling-pane], [data-pane-id], .agy-sheet, .agy-inset-shell)') + origCss.slice(b))) continue;
+          }
+          if (sel.includes('hr + *') || sel.includes('hr+*')) {
+            if (r.cssRules && r.cssRules.length) walkTw(r);
+            swapTwRule(parent, i, origCss, origCss.replace(/\.md-divider-spacing\s+hr\s*\+\s*\*/g, '.md-divider-spacing hr + p'));
+            continue;
+          }
+          const hasFocusHas = r.type === 1 && origCss.includes(':has(:is(:focus-visible))');
+          if (!sel.includes(':has(') && !hasFocusHas) {
+            if (r.cssRules && r.cssRules.length) walkTw(r);
+            continue;
+          }
+          let nextCss = patchFocusVisibleHas(origCss);
+          if (nextCss.includes(':has(> .agy-hover-actions)') && !nextCss.includes('nth-of-type')) {
+            nextCss = nextCss.replaceAll(':has(> .agy-hover-actions)', '');
+          }
+          if (TW_DROP_HAS.some((k) => sel.includes(k))) {
+            try { parent.deleteRule(i); twHasPatches.push({ parent, i, origCss, replaced: 0 }); } catch {}
+            continue;
+          }
+          if (swapTwRule(parent, i, origCss, nextCss)) {
+            const ins = parent.cssRules?.[i];
+            if (ins?.cssRules && ins.cssRules.length) walkTw(ins);
+            continue;
           }
           if (r.cssRules && r.cssRules.length) walkTw(r);
-          if (sel.includes('hr + *') || sel.includes('hr+*')) {
-            const nextCss = origCss.replace(/\.md-divider-spacing\s+hr\s*\+\s*\*/g, '.md-divider-spacing hr + p');
-            if (nextCss !== origCss) {
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
-            continue;
-          }
-          if (!sel.includes(':has(')) continue;
-          let nextCss = origCss;
-          if (sel.includes(':focus-visible')) {
-            nextCss = nextCss
-              .split(':has(:is(:focus-visible))').join(':focus-within')
-              .split(':has(> :focus-visible)').join(':focus-within')
-              .split(':has(:focus-visible)').join(':focus-within');
-          }
-          if (nextCss.includes(':has(> .agy-hover-actions)') && !nextCss.includes('nth-of-type')) {
-            nextCss = nextCss.split(':has(> .agy-hover-actions)').join('');
-          }
-          if (!nextCss.includes(':has(')) {
-            if (nextCss !== origCss) {
-              let deleted = false;
-              try {
-                parent.deleteRule(i);
-                deleted = true;
-                parent.insertRule(nextCss, i);
-                twHasPatches.push({ parent, i, origCss, replaced: 1 });
-              } catch {
-                if (deleted) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
-            continue;
-          }
-          if (
-            sel.includes('.agy-sheet:has(.agy-home)') ||
-            sel.includes('[data-split-sash]:has(') ||
-            sel.includes('.md-divider-spacing') ||
-            sel.includes('.agy-hover-row:has(') ||
-            sel.includes('.agy-aux-tab:has(') ||
-            sel.includes(':has(> .google-symbols:first-child)') ||
-            sel.includes(':has(> .material-symbols-outlined:first-child)') ||
-            sel.includes(':has(> span:first-child') ||
-            sel.includes(':has(> svg:first-child)') ||
-            sel.includes(':has(+ div:empty)') ||
-            sel.includes('ul:has(li.task-list-item)') ||
-            sel.includes('.artifact-card:hover:not(:has(') ||
-            sel.includes(':has(:is(.row-title:focus-visible))') ||
-            sel.includes(':has(:is(.image-strip-host))') ||
-            sel.includes(':has(:is(.md-table-host))') ||
-            sel.includes(':has(> .agy-user-bubble-frame > :empty)') ||
-            sel.includes('[data-main-content-body]:has(') ||
-            sel.includes('label:has([data-testid="ask-question-writein"])') ||
-            sel.includes('div:has(> [data-testid="permission-target-editor"])') ||
-            sel.includes('.agy-live-dock-slot:has(+ .surface-composer)')
-          ) {
-            try {
-              parent.deleteRule(i);
-              twHasPatches.push({ parent, i, origCss, replaced: 0 });
-            } catch {}
-          }
         }
       };
       for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
@@ -4119,9 +4021,125 @@
     scheduleSync();
   }
 
+  const freezeNowMs = () => (typeof performance === 'object' && isFn(performance.now) ? performance.now() : Date.now());
+  const freezeRing = [], freezeQueue = [], freezeObservers = [];
+  const FREEZE_INPUT_EVS = new Set(['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'click', 'contextmenu', 'wheel', 'input', 'paste']);
+  let freezeIdleId = null, freezeFlushTm = null, probeRaf = 0, probePrev = 0, probeUntil = 0, minFrameDt = 16.7, burstDrops = 0, lastFreezeAct = '', lastFreezeTgt = '';
+  const isFreezePaused = () => destroyed || D.hidden || ga(de(), BLUR_ATTR) === '1';
+  const describeFreezeTarget = (el) => {
+    if (!el) return '';
+    const tag = el.tagName ? String(el.tagName).toLowerCase() : '';
+    const id = el.id ? '#' + el.id : '';
+    const tid = el.getAttribute?.('data-testid') || el.parentElement?.getAttribute?.('data-testid') || '';
+    return (tag + id + (tid ? '[' + tid + ']' : '')).slice(0, 56);
+  };
+  const cancelFreezeFlush = () => {
+    if (freezeIdleId !== null) { try { W.cancelIdleCallback?.(freezeIdleId); } catch {} freezeIdleId = null; }
+    if (freezeFlushTm !== null) { CT(freezeFlushTm); freezeFlushTm = null; }
+  };
+  const scheduleFreezeFlush = () => {
+    if (destroyed || freezeIdleId !== null || freezeFlushTm !== null || !freezeQueue.length || typeof W.__agPrismReportFreeze !== 'function') return;
+    if (typeof W.requestIdleCallback === 'function') freezeIdleId = W.requestIdleCallback(() => { freezeIdleId = null; flushFreezeQueue(); }, { timeout: 2500 });
+    else freezeFlushTm = ST(() => { freezeFlushTm = null; flushFreezeQueue(); }, 1500);
+  };
+  function flushFreezeQueue() {
+    cancelFreezeFlush();
+    if (destroyed || !freezeQueue.length) return;
+    if (typeof W.__agPrismReportFreeze === 'function') {
+      const batch = freezeQueue.splice(0, 24);
+      try { W.__agPrismReportFreeze(SJ({ v: 1, url: String(W.location?.pathname || '').slice(0, 96), events: batch })); } catch {}
+    }
+    if (freezeQueue.length > 0) scheduleFreezeFlush();
+  }
+  const pushFreezeEvent = (ev) => {
+    if (destroyed) return;
+    freezeRing.push(ev); if (freezeRing.length > 60) freezeRing.shift();
+    freezeQueue.push(ev); if (freezeQueue.length > 48) freezeQueue.shift();
+    if (typeof W.__agPrismReportFreeze === 'function' && freezeIdleId === null && freezeFlushTm === null) scheduleFreezeFlush();
+  };
+  const cancelFreezeProbe = () => {
+    if (probeRaf) { try { W.cancelAnimationFrame?.(probeRaf); } catch {} probeRaf = 0; }
+    probePrev = 0;
+  };
+  const stepFreezeProbe = (ts) => {
+    probeRaf = 0;
+    if (isFreezePaused()) { probePrev = 0; return; }
+    const t = Number(ts) || freezeNowMs();
+    if (probePrev > 0) {
+      const dt = t - probePrev;
+      if (dt >= 2.2 && dt < minFrameDt) minFrameDt = dt;
+      if (dt >= 18 && dt < 50 && dt >= minFrameDt * 2.4 && burstDrops < 5) {
+        burstDrops += 1;
+        const base = Math.max(3.2, minFrameDt);
+        pushFreezeEvent({ k: 'frame-drop', ts: Date.now(), dur: Math.round(dt * 10) / 10, dropped: Math.max(1, Math.round(dt / base) - 1), hzEst: Math.round(1000 / base), act: lastFreezeAct, tgt: lastFreezeTgt });
+      }
+    }
+    probePrev = t;
+    if (t < probeUntil) probeRaf = W.requestAnimationFrame(stepFreezeProbe);
+    else probePrev = 0;
+  };
+  const armFreezeProbe = (act, tgtEl) => {
+    if (isFreezePaused()) return;
+    probeUntil = freezeNowMs() + 550; lastFreezeAct = act; lastFreezeTgt = describeFreezeTarget(tgtEl); burstDrops = 0;
+    if (!probeRaf && typeof W.requestAnimationFrame === 'function') { probePrev = 0; probeRaf = W.requestAnimationFrame(stepFreezeProbe); }
+  };
+  const onWinWheelFreeze = (ev) => { try { if (!destroyed) armFreezeProbe('wheel', ev?.target); } catch {} };
+  const addFreezePo = (opts, fn) => {
+    try {
+      const po = new W.PerformanceObserver((list) => { if (!isFreezePaused()) try { fn(list.getEntries()); } catch {} });
+      po.observe(opts); freezeObservers.push(po);
+    } catch {}
+  };
+  const startFreezeFlight = () => {
+    W.__agPrismFreezeFlight = { getRecent: () => freezeRing.slice(), clear: () => { freezeRing.length = 0; freezeQueue.length = 0; cancelFreezeFlush(); }, flush: flushFreezeQueue };
+    if (typeof W.PerformanceObserver !== 'function') return;
+    addFreezePo({ type: 'long-animation-frame', buffered: false }, (entries) => {
+      for (const e of entries) {
+        if (!e || !(e.duration >= 50)) continue;
+        const raw = e.scripts && e.scripts.length ? AF(e.scripts) : [];
+        raw.sort((a, b) => (Number(b?.duration) || 0) - (Number(a?.duration) || 0));
+        const scripts = raw.slice(0, 2).map((s) => ({
+          fn: String(s.sourceFunctionName || '').slice(0, 48), inv: String(s.invoker || '').slice(0, 56), invType: String(s.invokerType || '').slice(0, 24),
+          src: String(s.sourceURL || '').split(/[\\/]/).pop().slice(0, 48), pos: s.sourceCharPosition != null && s.sourceCharPosition !== '' && Number(s.sourceCharPosition) >= 0 ? Number(s.sourceCharPosition) : -1,
+          ms: Math.round(s.duration || 0), fsl: Math.round(s.forcedStyleAndLayoutDuration || 0),
+        }));
+        pushFreezeEvent({ k: 'loaf', ts: Date.now(), dur: Math.round(e.duration), block: Math.round(e.blockingDuration || 0), styleMs: e.styleAndLayoutStart > 0 ? Math.max(0, Math.round(e.startTime + e.duration - e.styleAndLayoutStart)) : 0, uiWaitMs: e.firstUIEventTimestamp > 0 ? Math.max(0, Math.round(e.startTime - e.firstUIEventTimestamp)) : 0, scripts });
+      }
+    });
+    addFreezePo({ type: 'event', durationThreshold: 16, buffered: false }, (entries) => {
+      for (const e of entries) {
+        if (!e || !FREEZE_INPUT_EVS.has(e.name)) continue;
+        const delayMs = Math.max(0, Math.round((e.processingStart || e.startTime) - e.startTime));
+        const procMs = Math.max(0, Math.round((e.processingEnd || e.startTime) - (e.processingStart || e.startTime)));
+        const dur = Math.round(e.duration || 0);
+        if (dur >= 24 || delayMs >= 14) pushFreezeEvent({ k: 'input', ts: Date.now(), ev: e.name, dur, delayMs, procMs, paintMs: Math.max(0, dur - delayMs - procMs), tgt: describeFreezeTarget(e.target) });
+      }
+    });
+    addFreezePo({ type: 'layout-shift', buffered: false }, (entries) => {
+      for (const e of entries) {
+        if (e && !e.hadRecentInput && e.value >= 0.015) pushFreezeEvent({ k: 'cls', ts: Date.now(), dur: 0, score: Math.round(e.value * 10000) / 10000, tgt: describeFreezeTarget(e.sources?.[0]?.node) });
+      }
+    });
+  };
+  const teardownFreezeFlight = () => {
+    cancelFreezeProbe(); cancelFreezeFlush();
+    while (freezeObservers.length) { try { freezeObservers.pop()?.disconnect?.(); } catch {} }
+    freezeRing.length = 0; freezeQueue.length = 0;
+    try { if (W.__agPrismFreezeFlight) delete W.__agPrismFreezeFlight; } catch { W.__agPrismFreezeFlight = undefined; }
+  };
+
   // ── Event Handlers ─────────────────────────────────────────────────────
   let blurTm = 0;
   let blurWakeTm = 0;
+  let paceBootRaf = 0;
+  let paceFocusRaf = 0;
+  const schedulePaceFocusRaf = () => {
+    if (destroyed || paceFocusRaf || typeof W.requestAnimationFrame !== 'function') return;
+    paceFocusRaf = W.requestAnimationFrame(() => {
+      paceFocusRaf = 0;
+      if (!destroyed) paceExistingAnimations();
+    });
+  };
   const clearWinBlur = () => {
     try {
       if (blurTm) { CT(blurTm); blurTm = 0; }
@@ -4139,6 +4157,7 @@
           }, 0);
         }
       }
+      if (!destroyed && !D.hidden) schedulePaceFocusRaf();
     } catch {}
   };
   const wakeWinBlur = () => {
@@ -4149,6 +4168,7 @@
   };
   function onWinBlur() {
     try {
+      cancelFreezeProbe();
       if (blurWakeTm) { CT(blurWakeTm); blurWakeTm = 0; }
       if (splitDragActive) {
         splitDragActive = false;
@@ -4211,6 +4231,7 @@
 
   const onDocVisibilityChange = () => {
     try {
+      if (D.hidden) cancelFreezeProbe();
       if (destroyed || D.hidden) return;
       if (typeof D.hasFocus !== 'function' || D.hasFocus()) clearWinBlur();
       if (pendingHiddenFullSync) {
@@ -4254,6 +4275,7 @@
     try {
       if (destroyed || !ev) return;
       wakeWinBlur();
+      armFreezeProbe('keydown', ev.target);
       const k = ev.key;
       const isCtrlDigit = (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !ev.repeat && k && k.length === 1 && k >= '1' && k <= '9';
       if (k !== 'Enter' && k !== '[' && !isCtrlDigit) return;
@@ -4331,7 +4353,9 @@
 
   const onWinClick = (ev) => {
     try {
-      if (destroyed || !ev?.target?.closest) return;
+      if (destroyed) return;
+      armFreezeProbe('click', ev?.target);
+      if (!ev?.target?.closest) return;
       const t = ev.target;
       const hitPulse = isPulseHostNode(t) ? t : cl(t, PULSE_HOST_SEL) || (isFn(ev.composedPath) ? ev.composedPath().find(isPulseHostNode) : null);
       if (hitPulse) {
@@ -4363,6 +4387,7 @@
   const onDocPointerDown = (ev) => {
     try {
       wakeWinBlur();
+      if (!destroyed) armFreezeProbe('pointerdown', ev?.target);
       const t = ev?.target;
       if (t?.closest) {
         trackActivePaneFromTarget(t, true);
@@ -4641,6 +4666,9 @@
     'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true },
     'ag-cs-caret-blink': { easing: 'steps(2)', syncPhase: false },
     'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true },
+    'ag-cs-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
+    'ag-viz-dot-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
+    'ag-viz-bar-live': { duration: 1500, easing: 'steps(15)', syncPhase: true },
     spin: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
     pulse: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
     'pulse-strong': { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
@@ -4651,12 +4679,26 @@
   };
   const pacedAnimOriginals = new WeakMap();
   const paceAnimationEffect = (anim) => {
-    if (destroyed || !anim || !anim.animationName) return;
-    const spec = STEPPED_ANIM_PACER[anim.animationName];
-    if (!spec || !anim.effect || typeof anim.effect.updateTiming !== 'function') return;
+    if (destroyed || !anim || !anim.effect || typeof anim.effect.updateTiming !== 'function') return;
+    const name = anim.animationName;
+    if (!name) {
+      if (typeof anim.effect.getTiming !== 'function') return;
+      try {
+        const cur = anim.effect.getTiming();
+        if (!cur || (cur.iterations !== Infinity && cur.iterations !== 'Infinity')) return;
+        if (cur.easing && cur.easing !== 'linear') return;
+        if (!pacedAnimOriginals.has(anim)) {
+          pacedAnimOriginals.set(anim, { duration: cur.duration, easing: cur.easing });
+        }
+        anim.effect.updateTiming({ easing: 'steps(20)' });
+      } catch {}
+      return;
+    }
+    const spec = STEPPED_ANIM_PACER[name];
+    if (!spec) return;
     try {
       const cur = typeof anim.effect.getTiming === 'function' ? anim.effect.getTiming() : null;
-      if (spec.infiniteOnly && cur && cur.iterations !== Infinity) return;
+      if (spec.infiniteOnly && cur && cur.iterations !== Infinity && cur.iterations !== 'Infinity') return;
       if (!pacedAnimOriginals.has(anim)) {
         pacedAnimOriginals.set(anim, {
           easing: cur?.easing || 'linear',
@@ -4689,23 +4731,39 @@
         const anim = anims[i];
         const orig = pacedAnimOriginals.get(anim);
         if (!orig || !anim.effect || typeof anim.effect.updateTiming !== 'function') continue;
-        const patch = { easing: orig.easing };
+        const patch = { easing: orig.easing || 'linear' };
         if (orig.duration !== undefined) patch.duration = orig.duration;
         anim.effect.updateTiming(patch);
         pacedAnimOriginals.delete(anim);
       }
     } catch {}
   };
+  let animStartRaf = 0;
+  const pendingAnimEls = new Set();
+  const flushAnimStartPace = () => {
+    animStartRaf = 0;
+    if (destroyed || !pendingAnimEls.size) { pendingAnimEls.clear(); return; }
+    const batch = AF(pendingAnimEls);
+    pendingAnimEls.clear();
+    for (let b = 0; b < batch.length; b++) {
+      const el = batch[b];
+      if (!el || el.isConnected === false || typeof el.getAnimations !== 'function') continue;
+      try {
+        let anims = el.getAnimations();
+        if (!anims || !anims.length) anims = el.getAnimations({ subtree: true });
+        for (let i = 0; i < anims.length; i++) paceAnimationEffect(anims[i]);
+      } catch {}
+    }
+  };
   const onDocAnimStart = (ev) => {
     if (destroyed || !ev || !ev.animationName || !STEPPED_ANIM_PACER[ev.animationName]) return;
     const tgt = ev.target;
     if (!tgt || typeof tgt.getAnimations !== 'function') return;
-    try {
-      const anims = tgt.getAnimations({ subtree: true });
-      for (let i = 0; i < anims.length; i++) {
-        if (anims[i]?.animationName === ev.animationName) paceAnimationEffect(anims[i]);
-      }
-    } catch {}
+    pendingAnimEls.add(tgt);
+    if (!animStartRaf) {
+      if (typeof W.requestAnimationFrame === 'function') animStartRaf = W.requestAnimationFrame(flushAnimStartPace);
+      else flushAnimStartPace();
+    }
   };
 
   // Strict test contract: NEVER register 'click' or 'mousedown' on D!
@@ -4738,6 +4796,7 @@
     ['storage', onWinStorage, false],
     ['blur', onWinBlur, false],
     ['focus', clearWinBlur, false],
+    ['wheel', onWinWheelFreeze, CAP_PASSIVE],
   ];
 
   let pollTimer = null;
@@ -4753,6 +4812,10 @@
     for (const s of [dirtyCollapsibleTargets, dirtyBgCmds, dirtyTurboRoots, trackedPopupEls]) s.clear();
     if (modelLockRetryTm) { CT(modelLockRetryTm); modelLockRetryTm = 0; }
     if (blurWakeTm) { CT(blurWakeTm); blurWakeTm = 0; }
+    if (paceBootRaf) { safe(() => W.cancelAnimationFrame?.(paceBootRaf)); paceBootRaf = 0; }
+    if (paceFocusRaf) { safe(() => W.cancelAnimationFrame?.(paceFocusRaf)); paceFocusRaf = 0; }
+    if (animStartRaf) { safe(() => W.cancelAnimationFrame?.(animStartRaf)); animStartRaf = 0; }
+    pendingAnimEls.clear();
     clearWinBlur();
     safe(() => {
       cachedSidebarPaneEl = null;
@@ -4773,6 +4836,7 @@
     cancelHostEnhancerSync();
     resetEnhancerDirty();
     if (storeDebounce) { CT(storeDebounce); storeDebounce = null; }
+    safe(restoreHostTurbo);
     safe(restoreBodyDragStyleGuard);
     safe(restoreSteppedAnimations);
     safe(cancelSidebarOverlayScrollbarSync);
@@ -4781,6 +4845,7 @@
     safe(restoreSidebarVirtualizer);
     safe(clearSidebarDateGroups);
     safe(() => smoothCaretCtl.teardown());
+    safe(teardownFreezeFlight);
     safe(() => imageLightboxCtl.destroy());
     safe(storeUnsub); storeUnsub = null;
     safe(() => observer.disconnect());
@@ -5084,11 +5149,17 @@
     if (isFn(W.addEventListener)) {
       for (const [evName, handler, opts] of WIN_LISTENERS) W.addEventListener(evName, handler, opts);
     }
+    startFreezeFlight();
 
     restartPollTimer();
     if (isFn(D.hasFocus) && !D.hasFocus()) onWinBlur();
     paceExistingAnimations();
-    if (typeof W.requestAnimationFrame === 'function') W.requestAnimationFrame(() => paceExistingAnimations());
+    if (!paceBootRaf && typeof W.requestAnimationFrame === 'function') {
+      paceBootRaf = W.requestAnimationFrame(() => {
+        paceBootRaf = 0;
+        if (!destroyed) paceExistingAnimations();
+      });
+    }
 
     ensureHooks(true);
     markAllDirty();

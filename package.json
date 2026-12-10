@@ -32,6 +32,7 @@
     "daemon": "node sidecars/daemon/main.mjs",
     "remove": "node remove.js",
     "install:plugin": "node tools/install-plugin.cjs --install",
-    "clean:legacy": "node tools/patch-asar.cjs --clean-legacy"
+    "clean:legacy": "node tools/patch-asar.cjs --clean-legacy",
+    "freezes": "node tools/check-freezes.cjs"
   }
 }

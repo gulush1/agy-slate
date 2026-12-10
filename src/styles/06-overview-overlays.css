@@ -27,6 +27,7 @@ html[data-ag-cs-style] {
     background: transparent !important;
     border: 0 !important;
     box-shadow: none !important;
+    transition: none !important;
 
     & > div.shrink-0 {
       display: none !important;
@@ -96,6 +97,10 @@ html[data-ag-cs-style] {
         --ag-ov-ico-o: .82;
       }
 
+      &:active {
+        transition-duration: 0ms !important;
+      }
+
       & > span.rounded-full {
         margin-left: auto !important;
         background: transparent !important;
@@ -123,7 +128,7 @@ html[data-ag-cs-style] {
     }
 
     & [data-ag-ov-embed] > button > svg.ag-ov-embed-chev {
-      transition: transform 140ms ease !important;
+      transition: transform 85ms cubic-bezier(.23, 1, .32, 1) !important;
     }
 
     & [data-ag-ov-embed] > button[aria-expanded="true"] > svg.ag-ov-embed-chev {
@@ -348,7 +353,7 @@ html[data-ag-cs-style] {
       margin: 0 -6px;
       border-radius: 6px;
       background-color: transparent;
-      transition: background-color 110ms ease;
+      transition: none !important;
 
       &:hover {
         background-color: var(--ag-cs-hover-wash, rgba(255, 255, 255, .05));
@@ -378,7 +383,7 @@ html[data-ag-cs-style] {
       border-right-color: color-mix(in srgb, var(--foreground) 18%, transparent);
       border-bottom-color: color-mix(in srgb, var(--foreground) 18%, transparent);
       border-left-color: color-mix(in srgb, var(--foreground) 18%, transparent);
-      border-top-color: var(--ag-cs-accent, var(--primary, #669DF6));
+      border-top-color: color-mix(in srgb, var(--foreground) 72%, transparent);
       background-color: transparent;
       will-change: transform;
       animation: ag-cs-orbit-spin .85s linear infinite;
@@ -507,7 +512,7 @@ html[data-ag-cs-style] {
       align-items: center;
       justify-content: space-between;
       cursor: pointer;
-      transition: background-color 110ms ease, color 110ms ease;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1);
 
       &::before {
         content: "";
@@ -523,6 +528,10 @@ html[data-ag-cs-style] {
       &:hover {
         background-color: var(--ag-cs-hover-wash, rgba(255, 255, 255, .055)) !important;
         color: var(--foreground) !important;
+      }
+
+      &:active {
+        transition-duration: 0ms !important;
       }
     }
 
@@ -560,6 +569,7 @@ html[data-ag-cs-style] {
     padding-inline: 9px !important;
     gap: 8px !important;
     font-variant-numeric: tabular-nums !important;
+    transition: none !important;
 
     & > svg:first-child {
       opacity: var(--ag-ov-row-ico-o, .78);
@@ -652,7 +662,7 @@ html[data-ag-cs-style] {
 
   & :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]) {
     padding: 5px !important;
-    transition: opacity 110ms ease-out !important;
+    transition: opacity 85ms cubic-bezier(.23, 1, .32, 1) !important;
 
     &[data-starting-style],
     &[data-ending-style] {
@@ -683,6 +693,7 @@ html[data-ag-cs-style] {
     backdrop-filter: none !important;
     border: 0 !important;
     box-shadow: none !important;
+    transition: none !important;
   }
 
   & [role="listbox"][data-mention-menu] {
@@ -696,6 +707,7 @@ html[data-ag-cs-style] {
     & [role="option"] > div {
       background: transparent !important;
       border-radius: 8px !important;
+      transition: none !important;
     }
   }
 
@@ -718,7 +730,7 @@ html[data-ag-cs-style] {
       & :is(button, [role="tab"], a) {
         border-radius: 8px !important;
         font-weight: 400 !important;
-        transition: var(--_t1) !important;
+        transition: none !important;
 
         & :is(span, div) {
           font-weight: inherit !important;
@@ -773,7 +785,7 @@ html[data-ag-cs-style] {
     border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent) !important;
     color: var(--secondary-foreground) !important;
     box-shadow: none !important;
-    transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease !important;
+    transition: none !important;
 
     & [data-testid$="-option-text"] {
       color: inherit !important;
@@ -846,6 +858,7 @@ html[data-ag-cs-style] {
     background: transparent !important;
     border: 0 !important;
     box-shadow: none !important;
+    transition: none !important;
     backdrop-filter: none !important;
   }
 
@@ -899,6 +912,7 @@ html[data-ag-cs-style] {
       background-color: transparent !important;
       background-image: none !important;
       box-shadow: none !important;
+      transition: none !important;
 
       & :is(.text-primary, .ml-auto) {
         color: var(--ag-locked-sub, var(--secondary-foreground)) !important;
@@ -923,6 +937,7 @@ html[data-ag-cs-style] {
       background-color: transparent !important;
       background-image: none !important;
       box-shadow: none !important;
+      transition: none !important;
 
       &:hover,
       &[data-highlighted] {
@@ -963,6 +978,7 @@ html[data-ag-cs-style] {
     background-image: none !important;
     border: 0 !important;
     box-shadow: none !important;
+    transition: none !important;
 
     &:hover,
     &[data-highlighted] {
@@ -1079,7 +1095,7 @@ html[data-ag-cs-style] {
       padding: 6px 8px !important;
       border-radius: 8px !important;
       row-gap: 2px !important;
-      transition: background-color 110ms ease !important;
+      transition: none !important;
 
       &:hover {
         background-color: color-mix(in srgb, var(--foreground) 4.5%, transparent) !important;
@@ -1160,6 +1176,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     backdrop-filter: none !important;
     border: 0 !important;
     box-shadow: none !important;
+    transition: none !important;
   }
 
   & :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]):not([data-ag-cs-model-overlay="1"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]) {
@@ -1167,7 +1184,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
   }
 
   &:not([data-ag-cs-motion="off"]) :is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]):not([data-ag-cs-overview-shell="1"]):not([data-ag-cs-model-overlay="1"]), [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]) {
-    transition: opacity 180ms cubic-bezier(.165, .84, .44, 1), transform 180ms cubic-bezier(.165, .84, .44, 1) !important;
+    transition: opacity 95ms cubic-bezier(.23, 1, .32, 1), transform 95ms cubic-bezier(.23, 1, .32, 1) !important;
 
     &[data-starting-style],
     &[data-ending-style] {
@@ -1188,27 +1205,25 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       color: var(--error, #F49090) !important;
 
       & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
-        color: var(--error, #F49090) !important;
+        color: currentColor !important;
+        opacity: var(--ag-danger-ico-op, .92) !important;
       }
 
       &:is(:hover, [data-highlighted], :focus-visible) {
         background-color: color-mix(in srgb, var(--error, #F49090) 15%, transparent) !important;
         color: var(--error, #F49090) !important;
-
-        & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
-          color: var(--error, #F49090) !important;
-          opacity: 1 !important;
-        }
+        --ag-danger-ico-op: 1;
       }
 
       &:active {
         background-color: color-mix(in srgb, var(--error, #F49090) 22%, transparent) !important;
+        transition-duration: 0ms !important;
       }
     }
   }
 
   &:not([data-ag-cs-motion="off"]) :is(.agy-overlay-item, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], .ag-cs-ctx-item, .ag-cs-diff-ctx-item):not([data-ces-orch-row="1"]) {
-    transition: background-color 60ms ease, color 60ms ease !important;
+    transition: none !important;
   }
 
   & .agy-overlay [role="menuitemcheckbox"]:not(.ag-cs-ctx-item):not(.ag-cs-diff-ctx-item):not([data-ces-orch-row="1"]):is(:hover, [data-highlighted]) {
@@ -1218,6 +1233,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
 
   & [data-testid="permissions-menu"] [data-testid^="permissions-preset-option-"] {
     border-radius: 8px !important;
+    transition: none !important;
 
     &:is(:hover, [data-highlighted]) {
       background-color: rgba(255, 255, 255, .075) !important;
@@ -1270,7 +1286,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
   }
 
   &:not([data-ag-cs-motion="off"]) div[role="dialog"][data-ag-cs-settings-dlg="1"] [data-ag-cs-settings-nav="1"] :is(button, [role="tab"], a) {
-    transition: background-color 60ms ease, color 60ms ease !important;
+    transition: none !important;
   }
 
   & div[role="dialog"] :is(.agy-card, .rounded-xl.bg-card) {
@@ -1302,10 +1318,15 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       border-radius: 6px !important;
       color: rgba(255, 255, 255, .64) !important;
       font-weight: 400 !important;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
 
       &:hover:not([data-pressed]) {
         background-color: rgba(255, 255, 255, .075) !important;
         color: #EDEDED !important;
+      }
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
       }
 
       &[data-pressed] {

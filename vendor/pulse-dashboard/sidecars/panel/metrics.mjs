@@ -121,14 +121,15 @@ function extractCheckpointPayload(step) {
 }
 
 function findPostChatCompaction(response, trajectory, steps, lastChatInfo, lastActiveAt) {
-  const totalSteps = Number(steps?.length) || 0;
+  const stepArrLen = Number(steps?.length) || 0;
+  const effectiveStepsTotal = Math.max(Number(response?.numTotalSteps) || 0, stepArrLen);
   let latestCp = null;
-  if (totalSteps > 0) {
+  if (stepArrLen > 0) {
     const lowerBound =
       lastChatInfo?.anchorStepIndex !== null && lastChatInfo?.anchorStepIndex !== undefined
         ? Math.max(0, lastChatInfo.anchorStepIndex)
-        : Math.max(0, totalSteps - 64);
-    for (let i = totalSteps - 1; i >= lowerBound; i--) {
+        : Math.max(0, stepArrLen - 64);
+    for (let i = stepArrLen - 1; i >= lowerBound; i--) {
       const step = steps[i];
       const cp = extractCheckpointPayload(step);
       if (!cp) continue;
@@ -166,7 +167,7 @@ function findPostChatCompaction(response, trajectory, steps, lastChatInfo, lastA
         isAfter = cpMs > lastChatInfo.createdMs;
       } else if (lastChatInfo.checkpointIndex !== null && lastChatInfo.checkpointIndex > 0 && cpIdx !== null && cpIdx <= lastChatInfo.checkpointIndex) {
         isAfter = false;
-      } else if (i >= totalSteps - 3) {
+      } else if (i >= effectiveStepsTotal - 3) {
         isAfter = true;
       }
       if (isAfter) {
@@ -190,7 +191,11 @@ function findPostChatCompaction(response, trajectory, steps, lastChatInfo, lastA
   }
 
   if (maxCompactedIdx !== null) {
-    const stepAt = maxCompactedIdx < totalSteps ? steps[maxCompactedIdx] : null;
+    const rawStepAt = maxCompactedIdx < stepArrLen ? steps[maxCompactedIdx] : null;
+    const stepAt =
+      rawStepAt && !(rawStepAt.subagentId && !rawStepAt.type && !rawStepAt.checkpoint && !rawStepAt.stepCase)
+        ? rawStepAt
+        : null;
     const stepTimeIso = firstValidIso(stepAt?.metadata?.completedAt, stepAt?.metadata?.startedAt, stepAt?.metadata?.createdAt, lastActiveAt);
     const stepMs = stepTimeIso ? Date.parse(stepTimeIso) : NaN;
     let idxAfter = false;
@@ -206,7 +211,7 @@ function findPostChatCompaction(response, trajectory, steps, lastChatInfo, lastA
       idxAfter = maxCompactedIdx > lastChatInfo.anchorStepIndex;
     } else if (hasBothTimes) {
       idxAfter = stepMs > lastChatInfo.createdMs;
-    } else if (maxCompactedIdx >= Math.max(0, totalSteps - 3)) {
+    } else if (maxCompactedIdx >= Math.max(0, effectiveStepsTotal - 3)) {
       idxAfter = true;
     }
     if (idxAfter && (!latestCp || maxCompactedIdx > latestCp.stepIndex)) {
@@ -330,7 +335,8 @@ function resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastCh
       tokenCount(lastChatCw?.estimatedTokensUsed) ??
       tokenCount(lastChatWithCw?.chat?.chatStartMetadata?.contextWindowMetadata?.estimatedTokensUsed);
     if (prevUsed !== null || fallbackMax !== null) {
-      const est = estimatePostCompactionTokens(latestCompaction, Number(steps?.length) || 0, prevUsed, fallbackMax);
+      const effectiveStepsTotal = Math.max(Number(response?.numTotalSteps) || 0, Number(steps?.length) || 0);
+      const est = estimatePostCompactionTokens(latestCompaction, effectiveStepsTotal, prevUsed, fallbackMax);
       return contextMetrics(
         { estimatedTokensUsed: est, maxContextTokens: fallbackMax },
         {
@@ -533,10 +539,33 @@ export function trajectoryMetrics(response, storage = null) {
   const inputParts=[tokens.uncachedTokens,tokens.cachedTokens,tokens.cacheWriteTokens];
   tokens.inputTokens = tokenCount(inputParts.reduce((sum,value)=>sum+(value??0),0));
   const totalTokens=tokenCount((tokens.inputTokens??0)+(tokens.outputTokens??0));
+  const effectiveStepsTotal = Math.max(Number(response?.numTotalSteps) || 0, steps.length);
+  const userInputSteps = steps.filter(s => /USER_INPUT/.test(String(s.type))).length;
+  let rounds = userInputSteps;
+  if (userInputSteps === 0 && generators.length > 0 && effectiveStepsTotal > steps.length) {
+    let estRounds = 0;
+    let prevMaxStepIdx = null;
+    for (const g of generators) {
+      const gSteps = Array.isArray(g?.stepIndices)
+        ? g.stepIndices.map(safeNonNegInt).filter(i => i !== null)
+        : [];
+      if (gSteps.length > 0) {
+        const minIdx = Math.min(...gSteps);
+        const maxIdx = Math.max(...gSteps);
+        if (prevMaxStepIdx === null || minIdx === 0 || minIdx - prevMaxStepIdx >= 2) {
+          estRounds += 1;
+        }
+        if (prevMaxStepIdx === null || maxIdx > prevMaxStepIdx) {
+          prevMaxStepIdx = maxIdx;
+        }
+      }
+    }
+    rounds = Math.max(1, estRounds);
+  }
   return {
     source: 'Antigravity request metadata', status: response.status || null,
     conversationId: trajectory.cascadeId || null,
-    steps: Number(response.numTotalSteps ?? steps.length), rounds: steps.filter(s => /USER_INPUT/.test(String(s.type))).length,
+    steps: Number(response.numTotalSteps ?? steps.length), rounds,
     requests: ids.size, measuredRequests: acceptedCount, missingTiming, excludedTiming, rateWarnings, timingReasons, rateVersion: RATE_VERSION, counts,
     tokens:{...tokens,totalTokens,
       complete:tokens.missingInputRequests===0&&tokens.missingOutputRequests===0&&inputParts.every(value=>value!==null)&&tokens.outputTokens!==null&&totalTokens!==null},

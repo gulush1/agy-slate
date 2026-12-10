@@ -4,11 +4,11 @@ html[data-ag-cs-style] {
   --ag-ease-standard: cubic-bezier(.2, 0, 0, 1);
   --ag-ease-spring: cubic-bezier(.34, 1.4, .64, 1);
   --ag-spring-sidebar: cubic-bezier(.22, 1.08, .36, 1);
-  --_t1: background-color 120ms ease, color 120ms ease;
-  --_t2: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-  --_t3: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-  --_t4: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
-  --_ts: transform 120ms var(--ag-ease-spring);
+  --_t1: background-color 55ms cubic-bezier(.2, 0, 0, 1), color 55ms cubic-bezier(.2, 0, 0, 1);
+  --_t2: background-color 65ms cubic-bezier(.2, 0, 0, 1), border-color 65ms cubic-bezier(.2, 0, 0, 1), color 65ms cubic-bezier(.2, 0, 0, 1);
+  --_t3: background-color 55ms cubic-bezier(.2, 0, 0, 1), border-color 55ms cubic-bezier(.2, 0, 0, 1), color 55ms cubic-bezier(.2, 0, 0, 1);
+  --_t4: background-color 65ms cubic-bezier(.2, 0, 0, 1), border-color 65ms cubic-bezier(.2, 0, 0, 1), color 65ms cubic-bezier(.2, 0, 0, 1);
+  --_ts: transform 85ms cubic-bezier(.23, 1, .32, 1);
   --ag-cs-r-sm: 4px;
   --ag-cs-r-md: 6px;
   --ag-cs-r-lg: 10px;
@@ -313,9 +313,9 @@ html[data-ag-cs-style] {
       --_kd: rgba(255, 255, 255, .08);
       --_ks2: none;
       --_kw: none;
-      --cds-dur-fast: 60ms;
-      --cds-dur-snap: 120ms;
-      --cds-dur-base: 200ms;
+      --cds-dur-fast: 55ms;
+      --cds-dur-snap: 85ms;
+      --cds-dur-base: 105ms;
       --cds-ease-snap: cubic-bezier(.32, .72, 0, 1);
       --cds-ease-out: cubic-bezier(.165, .84, .44, 1);
     }

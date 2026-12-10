@@ -2886,7 +2886,8 @@ class CdpSession {
       close() {
         if (childClosed) return;
         child.detachLocal();
-        if (!parent.closed && child.sessionId) {
+        if (!parent.closed && child.sessionId && !child._detachedRemotely && !child._detachSent) {
+          child._detachSent = true;
           parent.send('Target.detachFromTarget', { sessionId: child.sessionId }, 1500).catch(() => {});
         }
       },

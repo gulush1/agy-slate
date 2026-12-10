@@ -9,7 +9,7 @@ html[data-ag-cs-style] {
     background-color: var(--ag-nav-bg, var(--_nd)) !important;
     opacity: var(--ag-nav-o, .58);
     box-shadow: var(--ag-nav-sh, none) !important;
-    transition: background-color 150ms ease, opacity 150ms ease, transform 150ms var(--ag-ease-spring) !important;
+    transition: background-color 65ms cubic-bezier(.2, 0, 0, 1), opacity 65ms cubic-bezier(.2, 0, 0, 1), transform 85ms cubic-bezier(.23, 1, .32, 1) !important;
   }
 
   & [data-testid="conversation-navigator-group"] > span {
@@ -51,7 +51,7 @@ html[data-ag-cs-style] {
     pointer-events: auto;
     cursor: pointer;
     opacity: .76;
-    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    transition: opacity 50ms cubic-bezier(.2, 0, 0, 1), background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1);
 
     & svg {
       display: block;
@@ -63,6 +63,10 @@ html[data-ag-cs-style] {
       background: var(--ag-cs-hover-wash);
       color: var(--foreground);
       border-color: var(--ag-cs-border-2);
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -148,6 +152,10 @@ html[data-ag-cs-style] {
       border-color: color-mix(in srgb, var(--primary) 38%, var(--ag-cs-border-2));
       color: var(--foreground);
     }
+
+    &:active {
+      transition-duration: 0ms !important;
+    }
   }
 
   & .ag-cs-nav-outline-search {
@@ -161,7 +169,7 @@ html[data-ag-cs-style] {
     color: var(--foreground);
     font-size: 11.5px;
     outline: none !important;
-    transition: border-color 120ms ease;
+    transition: border-color 55ms cubic-bezier(.2, 0, 0, 1);
 
     &::placeholder {
       color: var(--placeholder);
@@ -199,7 +207,7 @@ html[data-ag-cs-style] {
     line-height: 16px;
     text-align: left;
     cursor: pointer;
-    transition: var(--_t1);
+    transition: none !important;
 
     &:hover {
       background: var(--ag-cs-hover-wash);
@@ -264,7 +272,7 @@ html[data-ag-cs-style] {
   }
 
   & [data-testid="sidebar-sash"] {
-    transition: background-color 120ms ease !important;
+    transition: background-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
   }
 
   &[data-ag-cs-sidebar="on"] {
@@ -562,7 +570,8 @@ html[data-ag-cs-style] {
         opacity: var(--ag-row-st-o, 1) !important;
       }
 
-      & .agy-row-status > :is(svg, [data-testid="status-loading-spinner"], [data-testid="status-task-running"], [data-testid="status-unread-dot"], span.relative, span[data-screenshot-volatile="true"]) {
+      & .agy-row-status > :is(svg, span.relative, span[data-screenshot-volatile="true"]),
+      & :is([data-testid="status-loading-spinner"], [data-testid="status-task-running"], [data-testid="status-unread-dot"], [data-testid="conversation-row-draft"]) {
         display: none !important;
       }
 
@@ -636,6 +645,7 @@ html[data-ag-cs-style] {
     & :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) {
       contain: layout style paint;
       font-weight: 400 !important;
+      transition: none !important;
 
       & .truncate,
       & span.truncate {
@@ -665,7 +675,8 @@ html[data-ag-cs-style] {
         background-image: none !important;
         color: var(--foreground) !important;
 
-        & .agy-row-status > :is(svg, [data-testid="status-loading-spinner"], [data-testid="status-task-running"], [data-testid="status-unread-dot"], span.relative) {
+        & .agy-row-status > :is(svg, span.relative),
+        & :is([data-testid="status-loading-spinner"], [data-testid="status-task-running"], [data-testid="status-unread-dot"], [data-testid="conversation-row-draft"]) {
           display: none !important;
         }
 
@@ -741,7 +752,7 @@ html[data-ag-cs-style] {
         text-transform: none !important;
         color: color-mix(in srgb, var(--muted-foreground) 72%, transparent) !important;
         opacity: 1 !important;
-        transition: color 120ms ease !important;
+        transition: color 50ms cubic-bezier(.2, 0, 0, 1) !important;
       }
 
       & button:hover {
@@ -885,7 +896,7 @@ html[data-ag-cs-style] {
     justify-content: space-between;
     gap: 8px;
     cursor: pointer;
-    transition: var(--_t1);
+    transition: none !important;
 
     &:hover {
       background-color: var(--_sv);
@@ -908,7 +919,7 @@ html[data-ag-cs-style] {
 
     & .ag-cs-sb-more-chev {
       display: inline-flex;
-      transition: transform 180ms var(--ag-ease-out), opacity 140ms ease;
+      transition: transform 95ms cubic-bezier(.23, 1, .32, 1), opacity 65ms cubic-bezier(.2, 0, 0, 1);
       opacity: .62;
     }
 
@@ -922,7 +933,7 @@ html[data-ag-cs-style] {
     position: relative;
     margin-left: 6px;
     padding-left: 10px !important;
-    animation: ag-cs-subtle-in 150ms var(--ag-ease-out);
+    animation: ag-cs-subtle-in 95ms cubic-bezier(.23, 1, .32, 1);
 
     &::before {
       content: "";
@@ -1015,7 +1026,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       font-size: 11.5px !important;
       padding: 0 !important;
       opacity: var(--ag-sb-kbd-o, 0);
-      transition: opacity 80ms ease;
+      transition: opacity 50ms cubic-bezier(.2, 0, 0, 1);
     }
 
     & [data-testid="new-conversation-button"]:hover {
@@ -1023,7 +1034,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     }
 
     &:not([data-ag-cs-motion="off"]) :is([data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="plugins-button"], [data-testid="settings-button"], [data-testid="sidebar-navigation-items"] > button, [data-testid="sidebar-navigation-items"] > a, .ag-cs-sb-more-btn) {
-      transition: background-color 60ms ease, color 60ms ease !important;
+      transition: none !important;
     }
 
     & [data-testid="conversation-list-sidebar"] [data-ag-proj-chat="1"] {
@@ -1057,6 +1068,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       border-radius: 8px !important;
       color: rgba(255, 255, 255, .54) !important;
       font-weight: 360 !important;
+      transition: none !important;
       --ag-row-solid: #1F1F1F;
       --row-bg: #1F1F1F !important;
 
@@ -1109,7 +1121,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
         color: rgba(255, 255, 255, .60) !important;
 
         &:hover {
-          background-color: var(--ag-kebab-bg, #2E2E2E) !important;
+          background-color: var(--ag-kebab-hov, #3F3F3F) !important;
           color: rgba(255, 255, 255, .98) !important;
         }
       }

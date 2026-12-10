@@ -45,10 +45,15 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     text-align: left;
     cursor: pointer;
     user-select: none;
-    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 160ms ease;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1), box-shadow 50ms cubic-bezier(.2, 0, 0, 1);
 
     &:hover {
       border-color: var(--ag-cs-border-2);
+      --ag-fold-chev-c: var(--foreground);
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
 
     &:focus-visible {
@@ -124,13 +129,9 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--muted-foreground);
+    color: var(--ag-fold-chev-c, var(--muted-foreground));
     flex-shrink: 0;
-    transition: transform 220ms var(--ag-ease-spring), color 140ms ease;
-  }
-
-  & .ag-cs-settings-fold-head:hover :is(.ag-cs-settings-fold-chevron, [data-ag-cs-chevron]) {
-    color: var(--foreground);
+    transition: transform 95ms cubic-bezier(.23, 1, .32, 1), color 50ms cubic-bezier(.2, 0, 0, 1);
   }
 
   &:is([data-open="1"], [data-open="true"], .is-open) :is(.ag-cs-settings-fold-chevron, [data-ag-cs-chevron]),
@@ -151,7 +152,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
   & .ag-cs-settings-fold-head[aria-expanded="true"] + .ag-cs-settings-fold-body,
   & .ag-cs-settings-fold-body:is([data-open="1"], [data-open="true"], .is-open) {
     display: flex;
-    animation: ag-f-in 160ms var(--ag-ease-out);
+    animation: ag-f-in 95ms cubic-bezier(.23, 1, .32, 1);
   }
 
   & .ag-cs-settings-topdeck {
@@ -196,12 +197,16 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
-    transition: var(--_t3), box-shadow 140ms ease;
+    transition: var(--_t3), box-shadow 55ms cubic-bezier(.2, 0, 0, 1);
 
     &:hover {
       background: color-mix(in srgb, var(--foreground) 7.5%, transparent);
       border-color: var(--ag-cs-border-2);
       color: var(--foreground);
+    }
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -244,11 +249,15 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1), box-shadow 50ms cubic-bezier(.2, 0, 0, 1);
 
     &:hover {
       color: var(--foreground);
       background: var(--ag-cs-hover-wash);
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
 
     &[aria-selected="true"] {
@@ -383,7 +392,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     background: var(--_k1);
     border: 0;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), var(--_kw);
-    transition: background-color 160ms ease, box-shadow 160ms ease;
+    transition: background-color 85ms cubic-bezier(.23, 1, .32, 1), box-shadow 85ms cubic-bezier(.23, 1, .32, 1);
 
     &:focus-within {
       outline: none;
@@ -402,7 +411,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
       box-shadow: 0 1px 3px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .35);
       pointer-events: none;
       transform: translate3d(0, 0, 0);
-      transition: transform 170ms cubic-bezier(.22, 1, .36, 1), background-color 150ms ease;
+      transition: transform 95ms cubic-bezier(.23, 1, .32, 1), background-color 55ms cubic-bezier(.2, 0, 0, 1);
     }
 
     &[data-switch-on="1"] .ag-cs-switch-thumb {
@@ -586,7 +595,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     gap: 6px;
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 140ms ease, border-color 140ms ease, var(--_ts);
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1), var(--_ts);
 
     &:hover:not(:disabled) {
       background: color-mix(in srgb, var(--primary) 20%, var(--ag-cs-pill-bg));
@@ -595,6 +604,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
 
     &:active:not(:disabled) {
       transform: scale(.96);
+      transition-duration: 0ms !important;
     }
 
     &:disabled {
@@ -645,6 +655,10 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
       border-color: color-mix(in srgb, var(--primary) 38%, var(--ag-cs-border-2));
       color: var(--foreground) !important;
     }
+
+    &:active {
+      transition-duration: 0ms !important;
+    }
   }
 
   & .ag-cs-about-box details:not(.ag-cs-thought-cfg-box) {
@@ -659,7 +673,7 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
     color: var(--secondary-foreground);
     user-select: none;
     padding: 2px 0;
-    transition: color 120ms ease;
+    transition: color 50ms cubic-bezier(.2, 0, 0, 1);
 
     &:hover {
       color: var(--foreground);
@@ -742,17 +756,20 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
 
       & :is(svg, .material-symbols-outlined) {
         color: currentColor;
+        opacity: var(--ag-danger-ico-op, .92);
       }
 
       &:hover:not(:disabled) {
         background: color-mix(in srgb, var(--error, #E5534B) 14%, transparent);
         color: var(--error, #E5534B);
         border-color: color-mix(in srgb, var(--error, #E5534B) 45%, var(--ag-cs-border-2));
+        --ag-danger-ico-op: 1;
       }
     }
 
     &:active:not(:disabled) {
       transform: scale(.97);
+      transition-duration: 0ms !important;
     }
 
     &:disabled {
@@ -828,8 +845,12 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     }
 
     & .divide-y {
-      & > div:hover {
-        background-color: rgba(255, 255, 255, .03) !important;
+      & > div {
+        transition: none;
+
+        &:hover {
+          background-color: rgba(255, 255, 255, .03) !important;
+        }
       }
 
       & > .py-2 + .py-2::before,
@@ -933,12 +954,14 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
 
         & :is(svg, .material-symbols-outlined) {
           color: currentColor;
+          opacity: var(--ag-danger-ico-op, .92);
         }
 
         &:hover:not(:disabled) {
           background-color: color-mix(in srgb, var(--error, #F49090) 15%, transparent);
           border-color: color-mix(in srgb, var(--error, #F49090) 42%, transparent);
           color: var(--error, #F49090);
+          --ag-danger-ico-op: 1;
         }
       }
     }
@@ -979,14 +1002,18 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & [role="group"]:not([data-ui-kind="switch"]) > button,
     & :is(.ag-cs-preset-btn, .ag-cs-cfg-btn, .ag-cs-thought-btn, .ag-cs-repo-sync-btn, button[data-ag-cs-repo-sync]),
     & .ag-cs-about-box a[href] {
-      transition: background-color 60ms ease, border-color 60ms ease, color 60ms ease !important;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
+      }
     }
 
     & [role="group"][data-ui-kind="switch"] {
-      transition: background-color 60ms ease, box-shadow 60ms ease !important;
+      transition: background-color 55ms cubic-bezier(.2, 0, 0, 1), box-shadow 55ms cubic-bezier(.2, 0, 0, 1) !important;
 
       & .ag-cs-switch-thumb {
-        transition: transform 140ms cubic-bezier(.32, .72, 0, 1), background-color 60ms ease !important;
+        transition: transform 95ms cubic-bezier(.23, 1, .32, 1), background-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
       }
     }
   }

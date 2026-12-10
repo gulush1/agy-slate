@@ -100,7 +100,7 @@ html[data-ag-cs-style] {
     flex-direction: column;
     gap: 28px;
     opacity: 0;
-    transition: opacity 110ms ease-out 70ms;
+    transition: opacity 55ms ease-out;
   }
 
   & .ag-prism-veil-turn {
@@ -195,7 +195,7 @@ html[data-ag-cs-style] {
     position: absolute;
     inset: 0 0 116px 0;
     z-index: 15;
-    pointer-events: none;
+    pointer-events: none !important;
     overflow: hidden;
     background-color: var(--background, #212121);
     display: flex;
@@ -205,6 +205,7 @@ html[data-ag-cs-style] {
     box-sizing: border-box;
     opacity: 0;
     visibility: hidden;
+    transition: opacity 55ms ease-out;
 
     &::after {
       content: "";
@@ -223,6 +224,7 @@ html[data-ag-cs-style] {
     &[data-open="1"] {
       opacity: 1;
       visibility: visible;
+      pointer-events: none !important;
     }
 
     &[data-open="1"] .ag-prism-veil-inner {
@@ -230,6 +232,7 @@ html[data-ag-cs-style] {
     }
   }
 
+  &[data-ag-cs-motion="off"] #ag-prism-chat-veil,
   &[data-ag-cs-motion="off"] #ag-prism-chat-veil .ag-prism-veil-inner {
     transition: none !important;
     animation: none !important;
@@ -287,7 +290,7 @@ html[data-ag-cs-style] {
       -webkit-mask-image: none !important;
       mask-image: none !important;
       flex-shrink: 0 !important;
-      transition: color 150ms ease !important;
+      transition: color 55ms cubic-bezier(.2, 0, 0, 1) !important;
     }
 
     & [data-testid="home-greeting"] .home-greeting-title {

@@ -18,7 +18,7 @@ html[data-ag-cs-style] {
     color: var(--foreground) !important;
     padding-inline: 10px !important;
     outline: 0 !important;
-    transition: border-color 140ms ease !important;
+    transition: border-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
 
     &:focus,
     &:focus-within {
@@ -56,12 +56,18 @@ html[data-ag-cs-style] {
     border: 1px solid var(--ag-cs-border-1) !important;
     box-shadow: var(--_bs) !important;
     color: var(--foreground);
-    transition: background-color 120ms ease, border-color 120ms ease !important;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1) !important;
   }
 
-  & button.surface-opaque:hover {
-    background-color: var(--ag-cs-tonal-4) !important;
-    border-color: var(--ag-cs-border-2) !important;
+  & button.surface-opaque {
+    &:hover {
+      background-color: var(--ag-cs-tonal-4) !important;
+      border-color: var(--ag-cs-border-2) !important;
+    }
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
+    }
   }
 
   & .reactTooltipComponentarrow {
@@ -73,6 +79,7 @@ html[data-ag-cs-style] {
     position: relative;
     border-radius: 8px !important;
     font-weight: 400 !important;
+    transition: none !important;
 
     &:not([role="menuitemcheckbox"]):is([data-selected="true"], [data-selected=""], .selected, [aria-selected="true"], [aria-checked="true"]) {
       background-color: rgba(255, 255, 255, .09) !important;
@@ -97,21 +104,19 @@ html[data-ag-cs-style] {
       color: var(--error, #E5534B) !important;
 
       & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
-        color: var(--error, #E5534B) !important;
+        color: currentColor !important;
+        opacity: var(--ag-danger-ico-op, .92) !important;
       }
 
       &:is(:hover, [data-highlighted], :focus-visible) {
         background-color: color-mix(in srgb, var(--error, #E5534B) 15%, transparent) !important;
         color: var(--error, #E5534B) !important;
-
-        & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
-          color: var(--error, #E5534B) !important;
-          opacity: 1 !important;
-        }
+        --ag-danger-ico-op: 1;
       }
 
       &:active {
         background-color: color-mix(in srgb, var(--error, #E5534B) 22%, transparent) !important;
+        transition-duration: 0ms !important;
       }
     }
   }
@@ -134,24 +139,23 @@ html[data-ag-cs-style] {
     [data-testid^="credential-delete-"]:not([data-testid$="-cancel"])
   ):not([class*="bg-red-"]):not(.bg-error):not(.bg-destructive):not([role="menuitem"]) {
     color: var(--error, #E5534B) !important;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
 
     & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
-      color: var(--error, #E5534B) !important;
+      color: currentColor !important;
+      opacity: var(--ag-danger-ico-op, .92) !important;
     }
 
     &:hover:not(:disabled),
     &:focus-visible:not(:disabled) {
       background-color: color-mix(in srgb, var(--error, #E5534B) 14%, transparent) !important;
       color: var(--error, #E5534B) !important;
-
-      & :is(svg, .material-symbols-outlined, [data-icon], .text-secondary-foreground, .text-muted-foreground) {
-        color: var(--error, #E5534B) !important;
-        opacity: 1 !important;
-      }
+      --ag-danger-ico-op: 1;
     }
 
     &:active:not(:disabled) {
       background-color: color-mix(in srgb, var(--error, #E5534B) 22%, transparent) !important;
+      transition-duration: 0ms !important;
     }
   }
 
@@ -160,6 +164,11 @@ html[data-ag-cs-style] {
     padding: 4px 9px !important;
     border-radius: 8px !important;
     gap: 8px !important;
+    transition: none !important;
+  }
+
+  & :is(.agy-fastpick, [data-testid="fastpick"], [data-testid="slash-command-menu"], .quick-input-widget) :is([role="option"], [role="menuitem"], .agy-overlay-item, .monaco-list-row) {
+    transition: none !important;
   }
 
   & .agy-overlay [role="menuitemcheckbox"]:not(.ag-cs-ctx-item):not(.ag-cs-diff-ctx-item):not([data-ces-orch-row="1"]) {
@@ -234,7 +243,11 @@ html[data-ag-cs-style] {
       font-size: 11.5px !important;
       font-weight: 500 !important;
       box-shadow: var(--_sp) !important;
-      transition: background-color 120ms ease !important;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1) !important;
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
+      }
     }
 
     & :is(button[data-diff-action="accept"], button[aria-label*="Accept" i]:not(.ces-knob)) {
@@ -278,7 +291,7 @@ html[data-ag-cs-style] {
       padding: 8px 10px !important;
       border: 0 !important;
       box-shadow: none !important;
-      transition: background-color 130ms ease, color 130ms ease !important;
+      transition: none !important;
 
       &::before {
         display: none !important;
@@ -328,7 +341,7 @@ html[data-ag-cs-style] {
     border-radius: var(--ag-cs-r-sm) !important;
     border: 1px solid transparent !important;
     color: var(--secondary-foreground) !important;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease !important;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
 
     &:hover,
     &[data-popup-open] {
@@ -336,6 +349,10 @@ html[data-ag-cs-style] {
       border-color: var(--_kb) !important;
       box-shadow: var(--_sp) !important;
       color: var(--foreground) !important;
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -350,6 +367,10 @@ html[data-ag-cs-style] {
     &:hover {
       background-color: var(--ag-cs-hover-wash);
       color: var(--foreground);
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -370,7 +391,7 @@ html[data-ag-cs-style] {
     border: 0 !important;
     border-bottom: 1px solid color-mix(in srgb, var(--foreground) 5%, transparent) !important;
     padding: 10px 10px 10px 14px !important;
-    transition: var(--_t1) !important;
+    transition: none !important;
 
     &:last-child {
       border-bottom-color: transparent !important;
@@ -427,7 +448,7 @@ html[data-ag-cs-style] {
 
     &.divide-y {
       & > div {
-        transition: background-color 120ms ease;
+        transition: none;
 
         &:hover {
           background-color: rgba(255, 255, 255, .015);
@@ -486,7 +507,7 @@ html[data-ag-cs-style] {
     border: 1px solid var(--ag-cs-border-1) !important;
     color: var(--foreground) !important;
     outline: none !important;
-    transition: border-color 120ms ease !important;
+    transition: border-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
 
     &:focus,
     &:focus-within {
@@ -502,7 +523,7 @@ html[data-ag-cs-style] {
     border: 1px solid rgba(255, 255, 255, .052) !important;
     color: var(--foreground) !important;
     box-shadow: var(--_kw) !important;
-    transition: background-color 120ms ease, border-color 120ms ease !important;
+    transition: background-color 55ms cubic-bezier(.2, 0, 0, 1), border-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
 
     &:hover,
     &:focus {
@@ -531,11 +552,15 @@ html[data-ag-cs-style] {
       padding: 0 10px !important;
       color: var(--secondary-foreground);
       font-weight: 400 !important;
-      transition: background-color 140ms ease, color 140ms ease !important;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
 
       &:hover:not([data-pressed]) {
         background-color: rgba(255, 255, 255, .045) !important;
         color: var(--foreground);
+      }
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
       }
     }
 
@@ -549,7 +574,7 @@ html[data-ag-cs-style] {
   & :is([data-testid="running-row"], [data-testid="background-task-row"]) {
     border-radius: var(--ag-cs-r-sm) !important;
     font-variant-numeric: tabular-nums;
-    transition: background-color 120ms ease;
+    transition: none !important;
 
     &:hover {
       background-color: var(--ag-cs-hover-wash) !important;
@@ -567,6 +592,10 @@ html[data-ag-cs-style] {
       background-color: rgba(234, 67, 53, .12) !important;
       border-color: rgba(234, 67, 53, .28) !important;
       color: #F28B82 !important;
+    }
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -593,7 +622,7 @@ html[data-ag-cs-style] {
     & > .slider {
       background: var(--_s8) !important;
       border-radius: 999px !important;
-      transition: background-color 120ms ease !important;
+      transition: background-color 65ms cubic-bezier(.2, 0, 0, 1) !important;
 
       &:hover {
         background: var(--_s9) !important;
@@ -615,6 +644,10 @@ html[data-ag-cs-style] {
     &:hover {
       background-color: var(--ag-cs-hover-wash) !important;
       border-color: color-mix(in srgb, var(--foreground) 18%, transparent) !important;
+    }
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -640,6 +673,10 @@ html[data-ag-cs-style] {
     &:hover {
       background-color: var(--ag-cs-hover-wash) !important;
       color: var(--foreground) !important;
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
 
     &:is([aria-selected="true"], [data-active="true"], [data-state="active"]) {
@@ -673,6 +710,10 @@ html[data-ag-cs-style] {
       border-color: color-mix(in srgb, var(--primary) 38%, var(--ag-cs-border-2)) !important;
       color: var(--foreground) !important;
     }
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
+    }
   }
 
   & :is(.agy-inset-shell, [data-tiling-pane], [data-side-panel-strip]):not([data-has-browser-hole="true"]) {
@@ -705,7 +746,7 @@ html[data-ag-cs-style] {
       pointer-events: none;
       background-color: var(--ag-cs-border-1);
       opacity: .72;
-      transition: background-color 140ms ease, opacity 140ms ease;
+      transition: background-color 65ms cubic-bezier(.2, 0, 0, 1), opacity 65ms cubic-bezier(.2, 0, 0, 1);
     }
 
     &:is([data-orientation="horizontal"], [aria-orientation="horizontal"], .cursor-row-resize)::before {
@@ -763,7 +804,7 @@ html[data-ag-cs-style] {
       opacity: var(--ag-sash-o, 0) !important;
       background-color: var(--sash-glow, color-mix(in srgb, var(--primary) 42%, transparent)) !important;
       box-shadow: none !important;
-      transition: opacity 140ms ease !important;
+      transition: opacity 65ms cubic-bezier(.2, 0, 0, 1) !important;
     }
 
     &:is([data-orientation="horizontal"], [aria-orientation="horizontal"]) .bg-border {
@@ -799,7 +840,7 @@ html[data-ag-cs-style] {
 
   & [data-testid="user-message-actions"] {
     gap: 4px;
-    transition: opacity 140ms ease;
+    transition: opacity 65ms cubic-bezier(.2, 0, 0, 1);
   }
 
   & [data-testid="revert-button"] {
@@ -819,6 +860,10 @@ html[data-ag-cs-style] {
       background-color: rgba(234, 67, 53, .10) !important;
       border-color: rgba(234, 67, 53, .24) !important;
       color: #F28B82 !important;
+    }
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -863,6 +908,10 @@ html[data-ag-cs-style] {
         background-color: var(--ag-cs-hover-wash) !important;
         color: var(--foreground) !important;
       }
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
+      }
     }
   }
 
@@ -883,6 +932,10 @@ html[data-ag-cs-style] {
     &:hover {
       color: var(--foreground) !important;
       border-color: color-mix(in srgb, var(--foreground) 18%, transparent) !important;
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
 
     &[data-ag-scrolling="1"] {
@@ -932,11 +985,15 @@ html[data-ag-cs-style] {
       border-color: color-mix(in srgb, var(--primary) 36%, var(--ag-cs-border-2)) !important;
       color: var(--foreground) !important;
     }
+
+    &:active {
+      transition-duration: 0ms !important;
+    }
   }
 
   & .agy-sheet [role="switch"] {
     border-radius: 999px !important;
-    transition: background-color 140ms ease !important;
+    transition: background-color 85ms cubic-bezier(.23, 1, .32, 1) !important;
 
     &:focus-visible {
       outline: none !important;
@@ -978,7 +1035,7 @@ html[data-ag-cs-style] {
       background-color: transparent !important;
       border: 0 !important;
       box-shadow: none !important;
-      transition: background-color 120ms ease !important;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1) !important;
 
       &:hover {
         background-color: var(--ag-cs-hover-wash, rgba(255, 255, 255, .045)) !important;

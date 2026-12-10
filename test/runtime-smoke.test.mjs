@@ -860,3 +860,182 @@ test('chat-exec-viz.js formatDurationMs formats intervals and minified bundle co
   assert.equal(typeof box.globalThis.__agPrismExecViz.extractSubagentGraphData, 'function');
   assert.equal(typeof box.globalThis.__agPrismExecViz.formatDurationMs, 'function');
 });
+
+test('GetCascadeTrajectoryGeneratorMetadata delta RPC, proto3-0 guard, and AntigravityClient incremental merge work without 90MB full-trajectory fetches', async () => {
+  const { buildRendererRpcExpression, normalizeRendererTrajectory } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
+  const { AntigravityClient } = await import('../vendor/pulse-dashboard/sidecars/panel/client.mjs');
+
+  const gmCalls = [];
+  let fullTrajCalls = 0;
+  const allGms = [
+    { stepIndices: [1, 2], chatModel: { model: 'MODEL_PLACEHOLDER_M26', usage: { inputTokens: '1200', outputTokens: '300' }, promptDebugStr: 'HUGE_BLOAT' } },
+    { stepIndices: [4], chatModel: { model: 'MODEL_PLACEHOLDER_M26', usage: { inputTokens: '1600', outputTokens: '250' } } },
+    { stepIndices: [7, 8], chatModel: { model: 'MODEL_PLACEHOLDER_M26', usage: { inputTokens: '2100', outputTokens: '400' } } },
+  ];
+  const fakeRawLs = {
+    getCascadeTrajectoryGeneratorMetadata: async (req) => {
+      gmCalls.push(req);
+      const off = Number(req?.generatorMetadataOffset) || 0;
+      return {
+        generatorMetadata: allGms.slice(off),
+        numTotalGeneratorMetadata: 0, // proto3 default 0 scalar when unpopulated!
+      };
+    },
+  };
+  const fakeLs = {
+    getCascadeTrajectory: async () => {
+      fullTrajCalls += 1;
+      return { numTotalSteps: 9, trajectory: { steps: [], generatorMetadata: allGms } };
+    },
+  };
+  const fakeAgentMgr = {
+    peek: (cid) =>
+      cid === 'cid-main'
+        ? {
+            getState: () => ({
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              contextWindowUsage: { estimatedTokensUsed: 2500, maxContextTokens: 1000000, lastStepIndex: 8, generatorMetadataIndex: 2 },
+            }),
+          }
+        : null,
+  };
+  const fakeReduxStore = {
+    getState: () => ({
+      trajectorySummaries: {
+        summaries: { 'cid-main': { status: 'CASCADE_RUN_STATUS_RUNNING', stepCount: 9 } },
+        indexes: { byParent: { 'cid-main': ['cid-sub-1', 'cid-sub-2'] } },
+      },
+    }),
+  };
+  const fiber = {
+    memoizedProps: { value: fakeLs, store: fakeReduxStore },
+    memoizedState: {
+      memoizedState: { current: { services: { core: { authService: { _lsClient: fakeRawLs }, agentManager: fakeAgentMgr } } } },
+      next: null,
+    },
+    child: null,
+    sibling: null,
+  };
+  const rootEl = { __reactContainer$gm: fiber };
+  const mkSandbox = () => {
+    const sb = {
+      globalThis: {},
+      document: { getElementById: (id) => (id === 'root' ? rootEl : null), body: rootEl },
+      WeakRef, Set, Map, Object, Array, Number, String, Boolean, Date, Math, RegExp, JSON,
+    };
+    sb.window = sb.globalThis;
+    return sb;
+  };
+
+  // 1) Cold fetch at offset 0 uses rawLs.getCascadeTrajectoryGeneratorMetadata (0 full-trajectory calls!), strips promptDebugStr, and synthesizes subagent stubs
+  const sb = mkSandbox();
+  const coldRaw = await vm.runInNewContext(
+    buildRendererRpcExpression('GetCascadeTrajectoryGeneratorMetadata', { cascadeId: 'cid-main', generatorMetadataOffset: 0 }),
+    sb
+  );
+  assert.equal(coldRaw.ok, true);
+  assert.equal(fullTrajCalls, 0);
+  assert.equal(gmCalls.length, 1);
+  assert.equal(gmCalls[0].includeMessages, false);
+  const coldNorm = normalizeRendererTrajectory(coldRaw.data, 'cid-main');
+  assert.equal(coldNorm.trajectory.generatorMetadata.length, 3);
+  assert.equal(coldNorm.trajectory.generatorMetadata[0].chatModel.promptDebugStr, undefined);
+  assert.equal(coldNorm.numTotalSteps, 9);
+  const mappedSubIds = Array.from(coldNorm.trajectory.steps, (s) => String(s.subagentId)).sort();
+  assert.deepEqual(mappedSubIds, ['cid-sub-1', 'cid-sub-2']);
+
+  // 2) Empty delta poll at offset 3 with proto3 numTotalGeneratorMetadata=0 does NOT collapse numTotalSteps to 0 or false-trigger rewind
+  const idleRaw = await vm.runInNewContext(
+    buildRendererRpcExpression('GetCascadeTrajectoryGeneratorMetadata', { cascadeId: 'cid-main', generatorMetadataOffset: 3 }),
+    sb
+  );
+  assert.equal(idleRaw.ok, true);
+  assert.equal(idleRaw.data.isDelta, true);
+  assert.equal(idleRaw.data.trajectory.generatorMetadata.length, 0);
+  assert.ok(idleRaw.data.numTotalGeneratorMetadata >= 3, `Expected >= 3, got ${idleRaw.data.numTotalGeneratorMetadata}`);
+
+  // 3) AntigravityClient incremental merge + transparent fallback for legacy GetCascadeTrajectory mocks
+  let serverGms = allGms.slice(0, 2);
+  const rpcLog = [];
+  const client = new AntigravityClient({
+    rendererRpc: async (method, params) => {
+      rpcLog.push({ method, offset: params?.generatorMetadataOffset || 0 });
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        const off = params?.generatorMetadataOffset || 0;
+        return {
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          numTotalSteps: serverGms.length * 3,
+          numTotalGeneratorMetadata: serverGms.length,
+          generatorMetadataOffset: off,
+          isDelta: off > 0,
+          trajectory: {
+            cascadeId: params.cascadeId,
+            steps: [{ subagentId: 'cid-sub-1' }],
+            generatorMetadata: serverGms.slice(off),
+          },
+        };
+      }
+      throw new Error(`Unexpected method ${method}`);
+    },
+  });
+  client.discover = async () => ({ mode: 'renderer-proxy' });
+  const first = await client.trajectory('cid-inc', { summary: { stepCount: 6, status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: 't1' } });
+  assert.equal(first.trajectory.generatorMetadata.length, 2);
+  assert.deepEqual(rpcLog[0], { method: 'GetCascadeTrajectoryGeneratorMetadata', offset: 0 });
+
+  serverGms = allGms.slice(0, 3);
+  const second = await client.trajectory('cid-inc', { summary: { stepCount: 9, status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: 't2' } });
+  assert.equal(second.trajectory.generatorMetadata.length, 3);
+  assert.deepEqual(rpcLog[1], { method: 'GetCascadeTrajectoryGeneratorMetadata', offset: 2 });
+
+  const legacyClient = new AntigravityClient({
+    rendererRpc: async (method, params) => {
+      if (method !== 'GetCascadeTrajectory') throw new Error(`Unsupported RPC: ${method}`);
+      return { status: 'CASCADE_RUN_STATUS_IDLE', numTotalSteps: 4, trajectory: { cascadeId: params.cascadeId, steps: [], generatorMetadata: allGms.slice(0, 1) } };
+    },
+  });
+  legacyClient.discover = async () => ({ mode: 'renderer-proxy' });
+  const legacyRes = await legacyClient.trajectory('cid-legacy');
+  assert.equal(legacyRes.trajectory.generatorMetadata.length, 1);
+});
+
+test('Freeze flight recorder daemon sink and check-freezes CLI analyze LoAF, 300Hz frame-drop, input lag, and CLS events', async () => {
+  const os = await import('node:os');
+  const { PrismDaemon, FREEZE_REPORT_BINDING } = await import('../sidecars/daemon/main.mjs');
+  const { analyzeFreezeRecords } = require('../tools/check-freezes.cjs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-freeze-test-'));
+  const logFile = path.join(tmpDir, 'freezes.jsonl');
+  try {
+    assert.equal(FREEZE_REPORT_BINDING, '__agPrismReportFreeze');
+    const daemon = new PrismDaemon({ rootDir: ROOT_DIR, freezeLogPath: logFile, silent: true });
+    await daemon._enqueueFreezeReport(
+      { pageId: 'PAGE123', url: 'https://127.0.0.1/c/test' },
+      JSON.stringify({
+        v: 1,
+        url: '/c/test-split',
+        events: [
+          { k: 'loaf', ts: 1700000001000, dur: 142, block: 92, styleMs: 18, uiWaitMs: 12, scripts: [{ fn: 'onMsg', inv: 'DOMWebSocket.onmessage', src: 'main.js', pos: 5059844, ms: 120, fsl: 4 }] },
+          { k: 'frame-drop', ts: 1700000002000, dur: 26.4, dropped: 7, hzEst: 300, act: 'wheel', tgt: 'div[autoscroll-viewport]' },
+          { k: 'input', ts: 1700000003000, ev: 'click', dur: 38, delayMs: 22, procMs: 6, paintMs: 10, tgt: 'button[send-button]' },
+          { k: 'cls', ts: 1700000004000, dur: 0, score: 0.042, tgt: 'div[conversation-view]' },
+        ],
+      })
+    );
+
+    const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(lines.length, 4);
+    assert.equal(lines[0].target, 'PAGE123');
+    assert.equal(lines[1].k, 'frame-drop');
+
+    const report = analyzeFreezeRecords(lines);
+    assert.equal(report.total, 4);
+    assert.equal(report.byKind.loaf.count, 1);
+    assert.equal(report.byKind['frame-drop'].count, 1);
+    assert.equal(report.byKind.input.count, 1);
+    assert.equal(report.byKind.cls.count, 1);
+    assert.ok(report.topScripts.length >= 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

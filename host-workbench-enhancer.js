@@ -1682,6 +1682,27 @@
       return false;
     }
 
+    let ovPadCache = new WeakMap();
+
+    function applyOvPadPlanList(plans) {
+      for (const { cv, px } of plans) {
+        const prev = ovPadCache.get(cv) ?? cv.style?.getPropertyValue?.('--ag-ov-pad') ?? '';
+        if (px) {
+          if (prev !== px) {
+            cv.style?.setProperty?.('--ag-ov-pad', px);
+            ovPadCache.set(cv, px);
+          }
+          setA(cv, 'data-ag-ov-pad', '1');
+        } else {
+          if (ha(cv, 'data-ag-ov-pad')) ra(cv, 'data-ag-ov-pad');
+          if (ovPadCache.has(cv) || prev) {
+            cv.style?.removeProperty?.('--ag-ov-pad');
+            ovPadCache.delete(cv);
+          }
+        }
+      }
+    }
+
     function measureOverviewChatCenter() {
       if (isDead() || !doc?.querySelectorAll) return null;
       if (!qs(doc, '[data-testid="overview-panel-host-gutter"]') && !qs(doc, '[data-ag-ov-pad]')) return null;
@@ -1701,7 +1722,7 @@
             if (occ >= 120 && hR.width - occ >= 640) pad = occ;
           }
         }
-        const curPad = cv.style?.getPropertyValue?.('--ag-ov-pad') || '';
+        const curPad = ovPadCache.get(cv) ?? cv.style?.getPropertyValue?.('--ag-ov-pad') ?? '';
         const hasPadAttr = ha(cv, 'data-ag-ov-pad');
         if (pad > 0) {
           const px = `${pad}px`;
@@ -1715,17 +1736,7 @@
 
     function applyOverviewChatCenter(plans) {
       if (isDead() || !plans || !plans.length) return;
-      mut(() => {
-        for (const { cv, px } of plans) {
-          if (px) {
-            if (cv.style?.getPropertyValue?.('--ag-ov-pad') !== px) cv.style?.setProperty?.('--ag-ov-pad', px);
-            setA(cv, 'data-ag-ov-pad', '1');
-          } else {
-            if (ha(cv, 'data-ag-ov-pad')) ra(cv, 'data-ag-ov-pad');
-            if (cv.style?.getPropertyValue?.('--ag-ov-pad')) cv.style?.removeProperty?.('--ag-ov-pad');
-          }
-        }
-      });
+      mut(() => applyOvPadPlanList(plans));
     }
 
     function syncOverviewChatCenter(prePlans = undefined) {
@@ -2510,15 +2521,7 @@
       }
       mut(() => {
         if (ovCenterPlans && ovCenterPlans.length) {
-          for (const { cv, px } of ovCenterPlans) {
-            if (px) {
-              if (cv.style?.getPropertyValue?.('--ag-ov-pad') !== px) cv.style?.setProperty?.('--ag-ov-pad', px);
-              setA(cv, 'data-ag-ov-pad', '1');
-            } else {
-              if (ha(cv, 'data-ag-ov-pad')) ra(cv, 'data-ag-ov-pad');
-              if (cv.style?.getPropertyValue?.('--ag-ov-pad')) cv.style?.removeProperty?.('--ag-ov-pad');
-            }
-          }
+          applyOvPadPlanList(ovCenterPlans);
         }
         for (const r of rows) {
           if (qs(r, SP)) setA(r, 'data-ag-sub-running', '1');
@@ -2585,15 +2588,19 @@
       }
       const vp = qs(cl(btnEl, S_CV) || doc, S_VP) || qs(doc, S_VP);
       if (!vp) return false;
-      const maxS = Math.max(0, (vp.scrollHeight || 0) - (vp.clientHeight || 0)),
-        start = vp.scrollTop || 0,
-        dist = maxS - start;
+      const maxS = Math.max(0, (vp.scrollHeight || 0) - (vp.clientHeight || 0));
+      let start = vp.scrollTop || 0;
+      const dist = maxS - start;
       if (dist <= 24 || !win.requestAnimationFrame) {
         vp.scrollTop = maxS;
         return true;
       }
       cancelScrollGlide();
-      const dur = Math.max(340, Math.min(540, Math.round(250 + Math.sqrt(dist) * 6.5)));
+      if ((vp.clientHeight || 0) > 0 && dist > vp.clientHeight * 2.2) {
+        vp.scrollTop = Math.max(start, maxS - vp.clientHeight * 1.5);
+        start = vp.scrollTop;
+      }
+      const dur = Math.min(175, Math.max(115, Math.round(105 + Math.log10(Math.max(10, dist)) * 22)));
       const nowFn = typeof win.performance?.now === 'function' ? () => win.performance.now() : () => Date.now();
       const t0 = nowFn();
       sa(btnEl, 'data-ag-scrolling', '1');
@@ -3032,6 +3039,7 @@
           qa(doc, '[data-ag-ov-pad]').forEach((el) => {
             ra(el, 'data-ag-ov-pad');
             el.style?.removeProperty?.('--ag-ov-pad');
+            ovPadCache.delete(el);
           });
           qa(doc, '[data-ag-queued-act]').forEach((el) => {
             ra(el, 'data-ag-queued-act');
@@ -3057,6 +3065,7 @@
       lastCascadeId = '';
       cachedThemeSample = null;
       cachedAttrKey = '';
+      ovPadCache = new WeakMap();
     }
 
     return {

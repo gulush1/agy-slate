@@ -384,7 +384,6 @@
       let ok = false;
       try {
         cb.click();
-        cb.blur?.();
         ok = true;
       } catch {}
       if (!ok) return false;
@@ -403,10 +402,11 @@
         queuedSet = new WeakSet();
         return;
       }
-      let budget = 1;
+      let budget = 3;
+      const t0 = nowOf();
       const clickedParents = [];
       const seenScopes = new Set();
-      while (unfoldQueue.length > 0 && budget > 0) {
+      while (unfoldQueue.length > 0 && budget > 0 && nowOf() - t0 < 5) {
         const cb = unfoldQueue.pop();
         if (cb) queuedSet.delete(cb);
         if (tryClickUnfoldBtn(cb, clickedParents, seenScopes)) {
@@ -450,11 +450,13 @@
 
     const flushPendingUnfoldClicks = (pendingClicks) => {
       if (!pendingClicks.length) return null;
-      const syncCap = typeof requestAnimationFrame === 'function' ? 0 : pendingClicks.length;
+      const hasRaf = typeof requestAnimationFrame === 'function';
+      const syncCap = hasRaf ? 3 : pendingClicks.length;
+      const t0 = nowOf();
       let clicked = 0;
       const unfoldedNodes = [];
       const seenScopes = new Set();
-      while (clicked < syncCap && pendingClicks.length > 0) {
+      while (clicked < syncCap && pendingClicks.length > 0 && (!hasRaf || nowOf() - t0 < 6)) {
         const cb = pendingClicks.pop();
         if (tryClickUnfoldBtn(cb, unfoldedNodes, seenScopes)) {
           clicked++;
@@ -467,7 +469,18 @@
           unfoldQueue.push(b);
         }
       }
-      if (!unfoldTimer && !unfoldNextRaf && unfoldQueue.length > 0) unfoldTimer = ST(pumpUnfoldQueue, 0);
+      if (!unfoldTimer && !unfoldNextRaf && unfoldQueue.length > 0) {
+        if (hasRaf) {
+          unfoldNextRaf = rAF(() => {
+            unfoldNextRaf = 0;
+            if (!isDestroyed() && unfoldQueue.length > 0 && !unfoldTimer) {
+              unfoldTimer = ST(pumpUnfoldQueue, 0);
+            }
+          });
+        } else {
+          unfoldTimer = ST(pumpUnfoldQueue, 0);
+        }
+      }
       return unfoldedNodes.length > 0 ? unfoldedNodes : null;
     };
 

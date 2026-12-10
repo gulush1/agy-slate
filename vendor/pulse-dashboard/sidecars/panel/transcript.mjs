@@ -45,6 +45,7 @@ const genericHostTypes=new Set(['RUN_COMMAND','VIEW_FILE']);
 function boundary(raw,maxRows){
  const steps=raw?.trajectory?.steps??raw?.steps;
  if(!Array.isArray(steps)||steps.length>maxRows)return null;
+ if((Number(raw?.numTotalSteps)>steps.length||!steps.length&&(raw?.trajectory?.generatorMetadata?.length>0||raw?.generatorMetadata?.length>0))&&!steps.some(s=>s?.type&&s.type!=='CORTEX_STEP_TYPE_INVOKE_SUBAGENT'))return null;
  // Array position is the host's step index. Line count is never a boundary.
  const active=steps.map(s=>({type:stepType(s?.type),time:timestamp(s?.metadata?.createdAt),quantum:timeQuantum(s?.metadata?.createdAt)}));
  return {active};

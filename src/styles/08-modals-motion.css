@@ -83,6 +83,9 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
   & [data-ag-cs-row-running="1"]::before,
   & [data-ag-cs-row-running="1"],
   & [data-ag-spin-host="1"]::before,
+  & [data-ag-cs-live-spin]::before,
+  & [data-ag-cs-live-spin]::after,
+  & [data-testid="step-plan"][data-ag-sp-running="1"] [data-testid="step-plan-item"][data-status="in_progress"] > .shrink-0::after,
   & .animate-spin,
   & .ag-ov-swm-spin,
   & :is(
@@ -149,10 +152,10 @@ html[data-ag-cs-style] {
       background-color: transparent;
       background-image: linear-gradient(
         100deg,
-        color-mix(in srgb, var(--background) 56%, transparent) 35%,
+        color-mix(in srgb, var(--ag-shimmer-bg, var(--background)) 56%, transparent) 35%,
         transparent 43%,
         transparent 57%,
-        color-mix(in srgb, var(--background) 56%, transparent) 65%
+        color-mix(in srgb, var(--ag-shimmer-bg, var(--background)) 56%, transparent) 65%
       );
       will-change: transform;
       animation: ag-cs-row-text-shimmer 1.5s linear infinite !important;
@@ -174,11 +177,6 @@ html[data-ag-cs-style] {
     --ag-ease-spring: linear;
     --ag-spring-sidebar: linear;
     --_sa: none;
-
-    & [data-testid="conversation-view"] :is([data-testid="agent-loading"], [data-testid="ephemeral-tool-status"], [data-testid="thinking-collapsible-trigger"][data-ag-cs-spark-streaming="1"], [data-ag-cs-live-spin="1"])::before {
-      animation: none !important;
-      opacity: .65 !important;
-    }
 
     & .ag-cs-smooth-caret[data-ag-cs-caret-visible="1"] {
       opacity: 1 !important;
@@ -248,10 +246,14 @@ html[data-ag-cs-style] {
       color: var(--muted-foreground) !important;
     }
 
-    & :is([role="menuitem"], [role="option"], .agy-overlay-item, .surface-composer-card, .ag-cs-model-glyph, [data-testid^="overview-panel-row-"]) {
+    & :is(.surface-composer-card, .ag-cs-model-glyph) {
       transition-property: color, background-color, border-color, opacity !important;
-      transition-duration: 120ms !important;
-      transition-timing-function: ease-out !important;
+      transition-duration: 55ms !important;
+      transition-timing-function: cubic-bezier(.2, 0, 0, 1) !important;
+    }
+
+    & :is([role="menuitem"], [role="option"], .agy-overlay-item, [data-testid^="overview-panel-row-"]) {
+      transition: none !important;
     }
 
     & :is(button, [role="button"]):is(:hover, :active) {
@@ -259,7 +261,7 @@ html[data-ag-cs-style] {
     }
 
     & :is(.agy-overlay:not([data-hover-card-popup]), div[role="dialog"]) {
-      animation: ag-cs-subtle-in 120ms ease-out backwards;
+      animation: ag-cs-subtle-in 85ms cubic-bezier(.23, 1, .32, 1) backwards;
     }
   }
 
@@ -302,7 +304,17 @@ html[data-ag-cs-style] {
   }
 
   & aside :is(h1, h2, h3, a, button, [role="button"], [data-testid="conversation-row-sidebar"], .agy-hover-row),
-  & [data-testid="conversation-list-sidebar"] :is(h1, h2, h3, button, a, [role="button"]) {
+  & [data-testid="conversation-list-sidebar"] :is(h1, h2, h3, button, a, [role="button"]),
+  & :is(
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    .agy-overlay-item,
+    .ag-cs-ctx-item,
+    .ag-cs-diff-ctx-item
+  ):not([data-ces-orch-row="1"]),
+  & :is(.agy-fastpick, [data-testid="fastpick"], [data-testid="slash-command-menu"], .quick-input-widget) .monaco-list-row {
     transition: none !important;
   }
 
@@ -436,7 +448,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
     gap: 10px;
     cursor: pointer;
     outline: 0 !important;
-    transition: background-color .08s ease, color .08s ease;
+    transition: none !important;
 
     &:is(:hover, [data-active="1"]) {
       background: var(--ag-cs-hover-wash, rgba(255, 255, 255, .08)) !important;
@@ -471,7 +483,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
     stroke: none;
     color: var(--ag-ctx-ico-c, color-mix(in srgb, var(--foreground) 78%, transparent)) !important;
     opacity: var(--ag-ctx-ico-o, .82);
-    transition: color .08s ease, opacity .08s ease;
+    transition: none !important;
   }
 
   & span {
@@ -514,7 +526,7 @@ html[data-ag-cs-style] .ag-cs-ctx-menu kbd {
   padding: 8px 14px;
   font-weight: 500;
   pointer-events: none;
-  animation: ag-cs-subtle-in .15s var(--ag-ease-out) both;
+  animation: ag-cs-subtle-in 90ms cubic-bezier(.23, 1, .32, 1) both;
 
   &[data-tone="warn"] {
     border-color: var(--warning, #F2B84B);

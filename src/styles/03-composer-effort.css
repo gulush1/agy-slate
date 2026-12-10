@@ -65,6 +65,10 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
           border-color: color-mix(in srgb, var(--foreground) 12%, transparent) !important;
           color: var(--foreground) !important;
         }
+
+        &:not(:disabled):active {
+          transition-duration: 0ms !important;
+        }
       }
     }
   }
@@ -167,7 +171,7 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
         padding: 2px 76px 2px 42px !important;
         box-sizing: border-box !important;
         box-shadow: none !important;
-        transition: border-color 140ms ease !important;
+        transition: border-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
 
         &:focus-within {
           border-color: color-mix(in srgb, var(--foreground) 18%, transparent) !important;
@@ -231,7 +235,11 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
     justify-content: center !important;
     flex-shrink: 0 !important;
     cursor: pointer !important;
-    transition: background-color 120ms ease !important;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1) !important;
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
+    }
   }
 
   & :is([data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="send-button-submitting"]) {
@@ -300,6 +308,10 @@ html[data-ag-cs-style][data-ag-cs-composer="on"] {
 
     &:hover {
       background-color: var(--ag-cs-hover-wash) !important;
+    }
+
+    &:not(:disabled):active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -405,6 +417,10 @@ html[data-ag-cs-style] {
         background: var(--ag-cs-hover-wash) !important;
         color: var(--foreground) !important;
       }
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
+      }
     }
 
     & > div.flex-1 > div.flex {
@@ -448,6 +464,10 @@ html[data-ag-cs-style] {
           background: var(--ag-cs-hover-wash) !important;
           color: var(--foreground) !important;
         }
+
+        &:not(:disabled):active {
+          transition-duration: 0ms !important;
+        }
       }
     }
 
@@ -480,6 +500,10 @@ html[data-ag-cs-style] {
       &:not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):is(:hover, [aria-expanded="true"]) {
         background: var(--ag-cs-hover-wash) !important;
         color: var(--foreground) !important;
+      }
+
+      &:not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):active {
+        transition-duration: 0ms !important;
       }
     }
 
@@ -522,6 +546,10 @@ html[data-ag-cs-style] {
       &[aria-expanded="true"] {
         background: var(--_aw) !important;
         color: var(--foreground) !important;
+      }
+
+      &:not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):active {
+        transition-duration: 0ms !important;
       }
     }
 
@@ -613,6 +641,10 @@ html[data-ag-cs-style] {
         background: var(--ag-cs-hover-wash) !important;
         color: var(--foreground) !important;
       }
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
+      }
     }
 
     & :is([data-testid="voice-live-pill"] > span:nth-child(2), [data-testid="voice-start-button"]:not([data-tooltip-id="input-send-button-record-tooltip"])) {
@@ -678,7 +710,7 @@ html[data-ag-cs-style] {
   justify-content: center;
   flex-shrink: 0;
   color: var(--muted-foreground);
-  transition: transform 180ms var(--ag-ease-spring);
+  transition: transform 85ms cubic-bezier(.23, 1, .32, 1);
 
   &[data-brand="claude"] {
     --glyph-color: #D97757;
@@ -699,7 +731,7 @@ html[data-ag-cs-style] {
   }
 
   &.is-pulsing {
-    animation: ag-g-pp 280ms var(--ag-ease-spring);
+    animation: ag-g-pp 140ms var(--ag-ease-spring);
   }
 
   & svg {
@@ -714,7 +746,7 @@ html[data-ag-cs-style] {
     stroke: currentColor;
     stroke-width: 0;
     stroke-opacity: 0;
-    transition: fill 180ms ease, fill-opacity 180ms ease, stroke-opacity 180ms ease;
+    transition: fill 85ms cubic-bezier(.23, 1, .32, 1), fill-opacity 85ms cubic-bezier(.23, 1, .32, 1), stroke-opacity 85ms cubic-bezier(.23, 1, .32, 1);
   }
 
   & .ag-cs-glyph-core {
@@ -722,14 +754,14 @@ html[data-ag-cs-style] {
     opacity: 0;
     transform-origin: 12px 12px;
     transform: scale(.4);
-    transition: opacity 180ms ease, transform 180ms var(--ag-ease-spring);
+    transition: opacity 85ms cubic-bezier(.23, 1, .32, 1), transform 85ms cubic-bezier(.23, 1, .32, 1);
   }
 
   & .ag-cs-glyph-orbit-group {
     opacity: 0;
     transform-origin: 12px 12px;
     transform: scale(.72);
-    transition: opacity 240ms ease, transform 240ms var(--ag-ease-spring);
+    transition: opacity 95ms cubic-bezier(.23, 1, .32, 1), transform 95ms cubic-bezier(.23, 1, .32, 1);
   }
 
   & .ag-cs-glyph-orbit {
@@ -858,6 +890,8 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"] .ag-cs-model-glyph {
   width: 15px;
   height: 15px;
   margin-right: 2px;
+  opacity: var(--ag-row-glyph-o, .82);
+  filter: none;
 }
 
 .ag-cs-model-glyph.ag-cs-panel-row-glyph svg {
@@ -865,13 +899,8 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"] .ag-cs-model-glyph {
   height: 15px;
 }
 
-:is(.agy-overlay-item, [data-testid="model-selector-panel"] :is([role="menuitem"], [role="option"], button)):where(:not([data-selected="true"], [aria-checked="true"], [data-state="checked"], :hover)) .ag-cs-panel-row-glyph {
-  opacity: .82;
-  filter: none;
-}
-
-:is(.agy-overlay-item, [data-testid="model-selector-panel"] :is([role="menuitem"], [role="option"], button)):hover .ag-cs-panel-row-glyph {
-  opacity: 1;
+:is(.agy-overlay-item, [data-testid="model-selector-panel"] :is([role="menuitem"], [role="option"], button)):is([data-selected="true"], [aria-checked="true"], [data-state="checked"], :hover) {
+  --ag-row-glyph-o: 1;
 }
 
 [data-testid="orchestrator-effort-bar"] .ag-cs-orch-head {
@@ -995,7 +1024,7 @@ html[data-ag-cs-style][data-ag-cs-ambient="0"] .ag-cs-orch-track::after {
   height: 72px;
   pointer-events: none;
   user-select: none;
-  transition: opacity 150ms ease;
+  transition: opacity 85ms cubic-bezier(.23, 1, .32, 1);
 }
 
 .ag-cs-crab:not(.ag-cs-dual-stage):not([data-ready]) {
@@ -1025,7 +1054,7 @@ html[data-ag-cs-style][data-ag-cs-ambient="0"] .ag-cs-orch-track::after {
     pointer-events: auto;
     cursor: grab;
     touch-action: none;
-    transition: transform 220ms cubic-bezier(.22, 1, .36, 1);
+    transition: transform 95ms cubic-bezier(.23, 1, .32, 1);
     outline: none;
 
     &:is(:focus, :focus-visible) {
@@ -1122,7 +1151,7 @@ html[data-ag-cs-style] {
     border: 1px solid var(--_kb) !important;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .048), 0 8px 22px -10px rgba(0, 0, 0, .48) !important;
     backdrop-filter: none !important;
-    animation: ag-cs-queued-in 200ms var(--ag-ease-out) both;
+    animation: ag-cs-queued-in 95ms cubic-bezier(.23, 1, .32, 1) both;
   }
 
   & [data-testid="queued-messages-card"] {
@@ -1160,6 +1189,10 @@ html[data-ag-cs-style] {
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09) !important;
         color: var(--foreground) !important;
       }
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
+      }
     }
 
     & [data-testid="queued-messages-expand-button"] {
@@ -1187,7 +1220,7 @@ html[data-ag-cs-style] {
   /* 2.36/2.37 Floating Composer in maximized side panels */
   &:is([data-ag-cs-motion="subtle"], [data-ag-cs-motion="off"]) .agy-floating-composer-presence {
     transform: none !important;
-    transition: opacity 130ms ease !important;
+    transition: opacity 85ms cubic-bezier(.23, 1, .32, 1) !important;
   }
 
   & .agy-floating-composer-pill {
@@ -1383,7 +1416,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & .agy-composer-footer [data-testid="voice-start-button"],
     & :is([data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="send-button-submitting"], [data-testid="input-cancel-button"]) {
       border-radius: 8px !important;
-      transition: background-color 60ms ease, color 60ms ease !important;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
     }
 
     & .agy-composer-footer > div.flex-1 > button[aria-haspopup="menu"]:hover,
@@ -1391,6 +1424,13 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & .agy-composer-footer [data-testid="voice-start-button"]:hover,
     & :is([data-testid="send-button"]:not(:disabled), [data-testid="input-cancel-button"]):hover {
       background-color: rgba(255, 255, 255, .075) !important;
+    }
+
+    & .agy-composer-footer > div.flex-1 > button[aria-haspopup="menu"]:not(:disabled):active,
+    & .agy-composer-footer [data-tooltip-id="input-send-button-record-tooltip"]:not(:disabled):active,
+    & .agy-composer-footer [data-testid="voice-start-button"]:not(:disabled):active,
+    & :is([data-testid="send-button"], [data-testid="input-cancel-button"]):not(:disabled):active {
+      transition-duration: 0ms !important;
     }
 
     & [data-testid="send-button"]::after {
@@ -1404,7 +1444,7 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & .agy-composer-footer > div.shrink-0:not(#ag-prism-pulse-bar):not([data-ag-prism-pulse-bar]):not(#ag-pulse-status-bar) > div.flex > div button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]),
     & #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button {
       border-radius: 7px !important;
-      transition: background-color 60ms ease, color 60ms ease !important;
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
     }
 
     & .agy-composer-footer :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):is(:hover, [aria-expanded="true"]),
@@ -1412,6 +1452,13 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & .agy-composer-footer > div.shrink-0:not(#ag-prism-pulse-bar):not([data-ag-prism-pulse-bar]):not(#ag-pulse-status-bar) > div.flex > div button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]):hover,
     & #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button:hover {
       background-color: rgba(255, 255, 255, .075) !important;
+    }
+
+    & .agy-composer-footer :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):active,
+    & .agy-composer-footer > div.flex-1 > div.flex button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):active,
+    & .agy-composer-footer > div.shrink-0:not(#ag-prism-pulse-bar):not([data-ag-prism-pulse-bar]):not(#ag-pulse-status-bar) > div.flex > div button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]):active,
+    & #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button:not(:disabled):active {
+      transition-duration: 0ms !important;
     }
   }
 
@@ -1422,12 +1469,16 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     border: 1px solid rgba(255, 255, 255, .10) !important;
     box-shadow: 0 4px 14px rgba(0, 0, 0, .32) !important;
     color: rgba(255, 255, 255, .72) !important;
-    transition: background-color 60ms ease, color 60ms ease, border-color 60ms ease !important;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1) !important;
 
     &:hover {
       background-color: #3A3A3A !important;
       border-color: rgba(255, 255, 255, .16) !important;
       color: rgba(255, 255, 255, .95) !important;
+    }
+
+    &:active {
+      transition-duration: 0ms !important;
     }
   }
 }

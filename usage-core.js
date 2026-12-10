@@ -287,7 +287,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         const chatMs = tsToMs(val?.chatStartMetadata?.createdAt);
         ts = chatMs > 0
           ? chatMs
-          : !steps.length && createdMs > 0 && lastModMs > createdMs && sIndices.length > 0
+          : !stepTime.size && createdMs > 0 && lastModMs > createdMs && sIndices.length > 0
           ? Math.round(createdMs + Math.min(1, Math.max(0, toNum(sIndices[0]) / totalStepSpan)) * (lastModMs - createdMs))
           : fallbackMs;
       }

@@ -8,6 +8,7 @@ import { platformPaths } from '../../compat/platform.mjs';
 import { discoverProcesses, httpLogPorts, extractHubPort } from './discovery.mjs';
 import { TrajectoryJson } from './trajectory-json.mjs';
 import { TrajectoryReader } from './trajectory-reader.mjs';
+import { normalizeRendererTrajectory } from './renderer-rpc-adapter.mjs';
 
 const SERVICE = '/exa.language_server_pb.LanguageServerService/';
 
@@ -65,7 +66,9 @@ export class AntigravityClient {
     this.scopeResolver = typeof scopeResolver === 'function' ? scopeResolver : null;
     this._scopedDiscovery = new Map();
     this._proxyTrajCache = new Map();
+    this._trajCache = this._proxyTrajCache;
     this._proxyTrajInFlight = new Map();
+    this._gmRpcUnsupported = false;
     this.agent = new HttpAgent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 2, maxFreeSockets: 2, timeout: 25000 });
     this.reader = new TrajectoryReader(this);
   }
@@ -79,6 +82,7 @@ export class AntigravityClient {
 
   setRendererRpc(fn) {
     this.rendererRpc = typeof fn === 'function' ? fn : null;
+    this._gmRpcUnsupported = false;
   }
 
   setScopeResolver(fn) {
@@ -325,6 +329,29 @@ export class AntigravityClient {
     return 30000;
   }
 
+  async _fetchRendererTrajectory(cascadeId, offset = 0) {
+    if (!this._gmRpcUnsupported) {
+      try {
+        const res = await this.rendererRpc(
+          'GetCascadeTrajectoryGeneratorMetadata',
+          offset > 0 ? { cascadeId, generatorMetadataOffset: offset } : { cascadeId }
+        );
+        if (res) return res;
+      } catch (error) {
+        const msg = String(error?.message || error || '');
+        if (/Unsupported|Unknown|not allowed|not implemented/i.test(msg)) {
+          this._gmRpcUnsupported = true;
+        } else {
+          throw error;
+        }
+      }
+    }
+    return await this.rendererRpc(
+      'GetCascadeTrajectory',
+      offset > 0 ? { cascadeId, generatorMetadataOffset: offset } : { cascadeId }
+    );
+  }
+
   async _getProxyTrajectory(cascadeId, force = false, summaryOrOpts = null) {
     const explicitScope =
       summaryOrOpts && typeof summaryOrOpts === 'object' && typeof summaryOrOpts.scopeKey === 'string'
@@ -339,7 +366,15 @@ export class AntigravityClient {
         : summaryOrOpts;
     const sumStamp = this._proxySummaryStamp(summary);
     const cached = !force ? this._proxyTrajCache.get(key) : null;
-    if (cached) {
+    let compactedChanged = false;
+    if (cached && summary && typeof summary === 'object') {
+      const sSig = this._proxyContextSig(summary);
+      const cSig0 = cached.ctxSig || this._proxyContextSig(cached.data);
+      if (sSig.compact && sSig.compact !== cSig0.compact) {
+        compactedChanged = true;
+      }
+    }
+    if (cached && !compactedChanged) {
       const age = now - cached.at;
       const settled = this._isProxySettled(cached.data);
       const summarySettled = summary && summary.status !== undefined ? this._isProxySettled(summary) : null;
@@ -349,7 +384,6 @@ export class AntigravityClient {
         const ttl = this._resolveProxyTrajectoryTtl(cached, sumStamp);
         if (age < ttl) {
           let peekChanged = false;
-          // 1) 已结束会话：无 summary stamp 时用零 LS-RPC 内存态探针秒级感知 /compact 变化
           if (settled && !sumStamp && age >= 3500 && (!cached.peekAt || now - cached.peekAt >= 2000)) {
             cached.peekAt = now;
             try {
@@ -361,11 +395,15 @@ export class AntigravityClient {
                 const hasPeekSteps = peek.stepCount !== undefined && peek.stepCount !== null;
                 const stepsChanged =
                   hasPeekSteps &&
-                  (pSig.steps > cSig.steps || (cached.peekSteps !== undefined && pSig.steps !== cached.peekSteps));
-                if (
+                  (pSig.steps > cSig.steps ||
+                    (cSig.steps > 0 && pSig.steps !== cSig.steps) ||
+                    (cached.peekSteps !== undefined && pSig.steps !== cached.peekSteps));
+                if (pSig.compact && pSig.compact !== cSig.compact) {
+                  compactedChanged = true;
+                  peekChanged = true;
+                } else if (
                   stepsChanged ||
                   (pSig.cwu && pSig.cwu !== cSig.cwu) ||
-                  (pSig.compact && pSig.compact !== cSig.compact) ||
                   (peekMod && cached.peekMod && peekMod !== cached.peekMod)
                 ) {
                   peekChanged = true;
@@ -376,16 +414,18 @@ export class AntigravityClient {
               }
             } catch {}
           } else if (!settled && age >= 2000 && (!cached.peekAt || now - cached.peekAt >= 2000)) {
-            // 2) 运行中对话：在 >=30s TTL 内通过 <1ms 零 LS-RPC PeekContextState 刷新 contextWindowUsage 与结束态，避免反复拉取全量轨迹
             cached.peekAt = now;
             try {
               const peek = await this.rendererRpc('PeekContextState', { cascadeId });
               if (peek && typeof peek === 'object') {
                 const pSig = this._proxyContextSig(peek);
                 const cSig = cached.ctxSig || this._proxyContextSig(cached.data);
+                const hasPeekSteps = peek.stepCount !== undefined && peek.stepCount !== null;
                 const becameSettled = peek.status !== undefined && this._isProxySettled(peek);
-                const compactedChanged = Boolean(pSig.compact && pSig.compact !== cSig.compact);
-                if (becameSettled || compactedChanged) {
+                if (pSig.compact && pSig.compact !== cSig.compact) {
+                  compactedChanged = true;
+                  peekChanged = true;
+                } else if (becameSettled || (hasPeekSteps && cSig.steps > 0 && pSig.steps < cSig.steps)) {
                   peekChanged = true;
                 } else if (cached.data && typeof cached.data === 'object') {
                   if (peek.contextWindowUsage && typeof peek.contextWindowUsage === 'object') {
@@ -407,13 +447,101 @@ export class AntigravityClient {
     if (existing) return existing;
 
     const req = (async () => {
-      const data = await this.rendererRpc('GetCascadeTrajectory', { cascadeId });
+      const prevGms = !force && !compactedChanged && cached ? cached.data?.trajectory?.generatorMetadata : null;
+      let data;
+      if (Array.isArray(prevGms) && prevGms.length > 0) {
+        const raw = await this._fetchRendererTrajectory(cascadeId, prevGms.length);
+        const norm = normalizeRendererTrajectory(raw, cascadeId);
+        if (norm.isDelta || Number(norm.generatorMetadataOffset) === prevGms.length) {
+          let maxPrevGmStep = 0;
+          for (const g of prevGms) {
+            if (Array.isArray(g?.stepIndices)) {
+              for (const idx of g.stepIndices) {
+                if (Number.isInteger(idx) && idx + 1 > maxPrevGmStep) maxPrevGmStep = idx + 1;
+              }
+            }
+          }
+          const prevTotalSteps = Number(cached.data?.numTotalSteps) || 0;
+          const normTotalSteps =
+            Number.isSafeInteger(norm.numTotalSteps) && norm.numTotalSteps >= 0 ? norm.numTotalSteps : undefined;
+          const shouldColdFetch =
+            (Number.isFinite(norm.numTotalGeneratorMetadata) &&
+              ((norm.numTotalGeneratorMetadata > 0 && norm.numTotalGeneratorMetadata < prevGms.length) ||
+                (norm.numTotalGeneratorMetadata === 0 && !(normTotalSteps > 1) && !(prevTotalSteps > 1)))) ||
+            (normTotalSteps !== undefined &&
+              normTotalSteps > 0 &&
+              ((prevTotalSteps > 0 && normTotalSteps < prevTotalSteps) || maxPrevGmStep > normTotalSteps));
+          if (shouldColdFetch) {
+            const coldRaw = await this._fetchRendererTrajectory(cascadeId, 0);
+            data = normalizeRendererTrajectory(coldRaw, cascadeId);
+          } else {
+            const deltaGms = Array.isArray(norm.trajectory?.generatorMetadata) ? norm.trajectory.generatorMetadata : [];
+            const mergedGms = deltaGms.length ? prevGms.concat(deltaGms) : prevGms;
+            const prevSteps = Array.isArray(cached.data?.trajectory?.steps) ? cached.data.trajectory.steps : [];
+            const nextSteps = Array.isArray(norm.trajectory?.steps) ? norm.trajectory.steps : [];
+            let mergedSteps = prevSteps;
+            if (nextSteps.length > 0) {
+              const seenSubIds = new Set();
+              for (const s of prevSteps) {
+                const sid = s?.subagentId || s?.invokeSubagent?.conversationId;
+                if (sid) seenSubIds.add(String(sid).toLowerCase());
+              }
+              const added = [];
+              for (const s of nextSteps) {
+                const sid = s?.subagentId || s?.invokeSubagent?.conversationId;
+                if (sid) {
+                  const lowSid = String(sid).toLowerCase();
+                  if (!seenSubIds.has(lowSid)) {
+                    seenSubIds.add(lowSid);
+                    added.push(s);
+                  }
+                }
+              }
+              if (added.length > 0) mergedSteps = prevSteps.concat(added);
+            }
+            const mergedCwu = norm.contextWindowUsage || cached.data?.contextWindowUsage;
+            const mergedCompact = norm.compactedAtStepIndices || cached.data?.compactedAtStepIndices;
+            const mergedTotalSteps =
+              raw &&
+              raw.numTotalSteps !== undefined &&
+              normTotalSteps !== undefined &&
+              (normTotalSteps > 0 || mergedGms.length === 0 || prevTotalSteps === 0)
+                ? normTotalSteps
+                : Math.max(normTotalSteps ?? 0, prevTotalSteps);
+            data = {
+              ...cached.data,
+              ...norm,
+              status: norm.status ?? cached.data?.status ?? null,
+              numTotalSteps: mergedTotalSteps,
+              ...(mergedCwu ? { contextWindowUsage: mergedCwu } : {}),
+              ...(mergedCompact ? { compactedAtStepIndices: mergedCompact } : {}),
+              numTotalGeneratorMetadata: Math.max(Number(norm.numTotalGeneratorMetadata) || 0, mergedGms.length),
+              isDelta: false,
+              generatorMetadataOffset: 0,
+              trajectory: {
+                ...(cached.data?.trajectory || {}),
+                cascadeId: String(norm.trajectory?.cascadeId || cached.data?.trajectory?.cascadeId || cascadeId || '').toLowerCase(),
+                steps: mergedSteps,
+                generatorMetadata: mergedGms,
+              },
+            };
+          }
+        } else {
+          data = norm;
+        }
+      } else {
+        const raw = await this._fetchRendererTrajectory(cascadeId, 0);
+        data = normalizeRendererTrajectory(raw, cascadeId);
+      }
       const fetchedAt = this.now();
       const ctxSig = this._proxyContextSig(data);
       this._proxyTrajCache.delete(key);
       this._proxyTrajCache.set(key, { at: fetchedAt, data, bytes: 0, sumStamp, ctxSig, peekAt: fetchedAt, peekMod: '' });
       while (this._proxyTrajCache.size > 32) {
         this._proxyTrajCache.delete(this._proxyTrajCache.keys().next().value);
+      }
+      if (typeof this._recordDiscoveredSubagents === 'function') {
+        this._recordDiscoveredSubagents(cascadeId, data);
       }
       return data;
     })().finally(() => {
@@ -700,6 +828,30 @@ export class AntigravityClient {
     this._proxyTrajCache?.clear?.();
     this._proxyTrajInFlight?.clear?.();
     this.reader.reset();
+  }
+  async generatorMetadata(id, generatorMetadataOffset = 0, options = {}) {
+    const scope = this._resolveScopeKey(options?.scopeKey || '');
+    const server = await this.discover(false, scope);
+    const offset = Math.max(0, Math.floor(Number(generatorMetadataOffset) || 0));
+    if (server && server.mode === 'renderer-proxy') {
+      if (offset === 0 && !options?.force) {
+        return this._getProxyTrajectory(id, false, {
+          summary: options?.summary || null,
+          scopeKey: scope,
+        });
+      }
+      const raw = await this._fetchRendererTrajectory(id, offset);
+      return normalizeRendererTrajectory(raw, id);
+    }
+    const page = await this.call('GetCascadeTrajectoryGeneratorMetadata', {
+      cascadeId: id,
+      generatorMetadataOffset: offset,
+      includeMessages: false,
+    });
+    return normalizeRendererTrajectory(
+      page && typeof page === 'object' ? { ...page, generatorMetadataOffset: offset, isDelta: offset > 0 } : page,
+      id
+    );
   }
   async trajectory(id, options = {}) {
     const scope = this._resolveScopeKey(options?.scopeKey || '');

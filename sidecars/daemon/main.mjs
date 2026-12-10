@@ -31,12 +31,14 @@ const defaultCdp = require(path.join(DEFAULT_ROOT_DIR, 'cdp.js'));
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
 export const USAGE_BINDING = '__agPrismUsageCall';
+export const FREEZE_REPORT_BINDING = '__agPrismReportFreeze';
 export const INLINE_DIFF_BINDING = defaultCdp?.INLINE_DIFF_BINDING || '__agPrismInlineDiffCall';
 export { OmniServer, OMNI_BINDING };
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RPC_ROUTE_STORAGE = new AsyncLocalStorage();
 const USAGE_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+const FREEZE_LOG_MAX_BYTES = 2 * 1024 * 1024;
 const USAGE_CACHE_MAX_PER_SCOPE = 1200;
 const USAGE_CACHE_MAX_SCOPES = 32;
 const USAGE_CACHE_MAX_TOTAL_RECORDS = 2400;
@@ -1746,6 +1748,7 @@ export class PrismDaemon {
     gitRepoDir = null,
     bundleCachePath = undefined,
     usageCachePath = undefined,
+    freezeLogPath = undefined,
     overridePort = null,
     portFile = null,
     pollIntervalMs = 3000,
@@ -1796,6 +1799,7 @@ export class PrismDaemon {
     this.running = false;
     this.busy = false;
     this.timer = null;
+    this._standbyTimer = null;
     this.fsw = null;
     this.injectExpr = '';
     this.codeHash = '';
@@ -1829,6 +1833,10 @@ export class PrismDaemon {
     this._localAppConvCache = null;
     this._usageCachePathOpt = usageCachePath;
     this._usageCacheFile = resolveUsageCachePath(usageCachePath);
+    this.freezeLogFile = typeof freezeLogPath === 'string' && freezeLogPath.trim()
+      ? path.resolve(freezeLogPath.trim())
+      : path.join(this.rootDir, 'telemetry', 'freezes.jsonl');
+    this._freezeWriteChain = Promise.resolve();
     this._usageDiskCache = null;
     this._usageCacheDirty = false;
     this._usageCacheTimer = null;
@@ -3060,9 +3068,11 @@ export class PrismDaemon {
   }
 
   _createScopedRendererClient(entry, scopeKey, extraOpts = null) {
+    const normalizedEntry =
+      entry && !entry.session && typeof entry.evaluate === 'function' ? { session: entry, url: '' } : entry;
     const safeScope = normalizeUsageScopeKey(scopeKey) || 'local';
     const routeOpts = {
-      preferredEntry: entry,
+      preferredEntry: normalizedEntry,
       scopeKey: safeScope,
       ...(extraOpts?.strictEntry ? { strictEntry: true } : {}),
     };
@@ -3070,6 +3080,12 @@ export class PrismDaemon {
       server: { port: 0, csrf: '', pid: 0, mode: 'renderer-proxy', scopeKey: safeScope },
       call: (method, body = {}) => this._invokeRendererLsRpc(method, body, routeOpts),
       trajectory: (cascadeId) => this._invokeRendererLsRpc('GetCascadeTrajectory', { cascadeId }, routeOpts),
+      generatorMetadata: (cascadeId, generatorMetadataOffset = 0) =>
+        this._invokeRendererLsRpc(
+          'GetCascadeTrajectoryGeneratorMetadata',
+          { cascadeId, generatorMetadataOffset },
+          { ...routeOpts, timeoutMs: 6000 }
+        ),
     };
   }
 
@@ -3084,15 +3100,42 @@ export class PrismDaemon {
     return 'local';
   }
 
-  async _invokeRendererLsRpc(method, body = {}, opts = null) {
+  async _invokeRendererLsRpc(methodOrEntry, body = {}, opts = null, maybeTimeout = null) {
+    let method = methodOrEntry;
+    let params = body;
+    let callOpts = opts;
+    if (methodOrEntry && typeof methodOrEntry === 'object' && typeof body === 'string') {
+      const preferredEntry = methodOrEntry.session ? methodOrEntry : { session: methodOrEntry, url: '' };
+      method = body;
+      params = opts && typeof opts === 'object' ? opts : {};
+      callOpts =
+        typeof maybeTimeout === 'number'
+          ? { preferredEntry, timeoutMs: maybeTimeout }
+          : { preferredEntry, ...(maybeTimeout && typeof maybeTimeout === 'object' ? maybeTimeout : {}) };
+    }
     const asyncCtx = RPC_ROUTE_STORAGE.getStore();
-    const routeOpts = opts || (asyncCtx && asyncCtx.daemon === this ? asyncCtx : null);
+    const routeOpts =
+      callOpts && typeof callOpts === 'object'
+        ? callOpts
+        : typeof callOpts === 'number'
+          ? { ...(asyncCtx && asyncCtx.daemon === this ? asyncCtx : {}), timeoutMs: callOpts }
+          : asyncCtx && asyncCtx.daemon === this
+            ? asyncCtx
+            : null;
     const candidates = this._getRendererRpcCandidates(routeOpts);
     if (!candidates.length) {
       throw new Error('Waiting for Antigravity host window connection');
     }
-    const expr = buildRendererRpcExpression(method, body);
-    const timeoutMs = method === 'Probe' ? 2600 : 12000;
+    const expr = buildRendererRpcExpression(method, params);
+    const customTimeout = Number(routeOpts?.timeoutMs);
+    const timeoutMs =
+      Number.isFinite(customTimeout) && customTimeout > 0
+        ? customTimeout
+        : method === 'Probe'
+          ? 2600
+          : method === 'GetCascadeTrajectoryGeneratorMetadata'
+            ? 6000
+            : 12000;
     let lastErr = null;
     for (const entry of candidates) {
       try {
@@ -3141,8 +3184,8 @@ export class PrismDaemon {
           }
           return normalized;
         }
-        if (method === 'GetCascadeTrajectory') {
-          return normalizeRendererTrajectory(raw, body?.cascadeId, this._rendererModelLabels || null);
+        if (method === 'GetCascadeTrajectory' || method === 'GetCascadeTrajectoryGeneratorMetadata') {
+          return normalizeRendererTrajectory(raw, params?.cascadeId, this._rendererModelLabels || null);
         }
         return raw;
       } catch (err) {
@@ -3563,6 +3606,7 @@ export class PrismDaemon {
       }
     };
     for (const s of steps) {
+      if (s?.subagentId) register(s.subagentId);
       const inv = s?.invokeSubagent;
       if (!inv || typeof inv !== 'object') continue;
       register(inv.conversationId);
@@ -3915,7 +3959,7 @@ export class PrismDaemon {
         const workspaces = Array.isArray(item.workspaces) && item.workspaces.length
           ? item.workspaces
           : backendSum?.workspaces || [];
-        const gmOffset = Math.max(0, Math.floor(Number(item.gmOffset || 0)));
+        const rawGmOffset = Math.max(0, Math.floor(Number(item.gmOffset || 0)));
         const diskHit = diskCache.get(lowId) || null;
         if (!opts?.force && diskHit && diskHit.record?.days) {
           const hitByStepAndMtime =
@@ -3940,6 +3984,11 @@ export class PrismDaemon {
             continue;
           }
         }
+        const diskStepRewound = Boolean(diskHit && stepCount > 0 && diskHit.stepCount > 0 && stepCount < diskHit.stepCount);
+        const diskGmMismatch = Boolean(
+          rawGmOffset > 0 && diskHit?.record?.days && Number(diskHit.record.gmCount) !== rawGmOffset
+        );
+        const gmOffset = diskStepRewound || diskGmMismatch ? 0 : rawGmOffset;
         const wsMeta = workspaces.map((uri) => ({ workspaceFolderAbsoluteUri: uri }));
         const summaryStub = {
           stepCount,
@@ -3956,18 +4005,93 @@ export class PrismDaemon {
           },
         };
         try {
-          if (client?.server?.mode === 'renderer-proxy' && typeof client.trajectory === 'function') {
-            const fullTraj = await client.trajectory(id, { force: Boolean(opts?.force), summary: summaryStub });
+          if (
+            (client?.server?.mode === 'renderer-proxy' || !client?.call) &&
+            (typeof client?.generatorMetadata === 'function' || typeof client?.trajectory === 'function')
+          ) {
+            let fullTraj = null;
+            if (typeof client.generatorMetadata === 'function') {
+              try {
+                fullTraj = await client.generatorMetadata(id, gmOffset, {
+                  force: Boolean(opts?.force),
+                  summary: summaryStub,
+                });
+              } catch {
+                fullTraj = null;
+              }
+            }
+            if (!fullTraj && typeof client.trajectory === 'function') {
+              fullTraj = await client.trajectory(id, { force: Boolean(opts?.force), summary: summaryStub });
+            }
+            if (!fullTraj) {
+              throw new Error('Antigravity renderer telemetry channel unavailable');
+            }
+            let alreadyDelta =
+              gmOffset > 0 &&
+              Boolean(fullTraj?.isDelta === true || Number(fullTraj?.generatorMetadataOffset) === gmOffset);
+            let rewoundToCold = false;
+            const trajTotalGm = Number(fullTraj?.numTotalGeneratorMetadata);
+            const trajTotalSteps = Number(fullTraj?.numTotalSteps);
+            const deltaGmRewound =
+              Array.isArray(fullTraj?.trajectory?.generatorMetadata) &&
+              fullTraj.trajectory.generatorMetadata.length === 0 &&
+              Number.isFinite(trajTotalGm) &&
+              ((trajTotalGm > 0 && trajTotalGm < gmOffset) ||
+                (trajTotalGm === 0 && !(trajTotalSteps > 1) && !(stepCount > 1) && !(diskHit?.stepCount > 1)));
+            const deltaStepsRewound =
+              Number.isFinite(trajTotalSteps) &&
+              trajTotalSteps > 0 &&
+              ((stepCount > 0 && trajTotalSteps < stepCount) ||
+                (diskHit?.stepCount > 0 && trajTotalSteps < diskHit.stepCount));
+            if (alreadyDelta && (deltaGmRewound || deltaStepsRewound)) {
+              let coldTraj = null;
+              if (typeof client.generatorMetadata === 'function') {
+                try {
+                  coldTraj = await client.generatorMetadata(id, 0, { force: true, summary: summaryStub });
+                } catch {
+                  coldTraj = null;
+                }
+              }
+              if (!coldTraj && typeof client.trajectory === 'function') {
+                coldTraj = await client.trajectory(id, { force: true, summary: summaryStub });
+              }
+              if (coldTraj) {
+                fullTraj = coldTraj;
+                alreadyDelta = false;
+                rewoundToCold = true;
+              }
+            }
             this._recordDiscoveredSubagents(id, fullTraj, workspace, scopeKey);
             const allSteps = Array.isArray(fullTraj?.trajectory?.steps) ? fullTraj.trajectory.steps : [];
             const allGms = Array.isArray(fullTraj?.trajectory?.generatorMetadata) ? fullTraj.trajectory.generatorMetadata : [];
             const realStepCount = Math.max(stepCount, Number(fullTraj?.numTotalSteps || 0), allSteps.length);
-            const totalGm = Math.max(Number(fullTraj?.numTotalGeneratorMetadata || 0), allGms.length);
-            const firstStepTs = allSteps.find((s) => s?.metadata?.createdAt)?.metadata?.createdAt;
-            const lastStepTs = [...allSteps].reverse().find((s) => s?.metadata?.completedAt || s?.metadata?.createdAt);
+            const totalGm = alreadyDelta
+              ? Math.max(gmOffset + allGms.length, Number(fullTraj?.numTotalGeneratorMetadata || 0))
+              : Math.max(Number(fullTraj?.numTotalGeneratorMetadata || 0), allGms.length);
+            const getGmCreatedAt = (gm) =>
+              (gm?.chatModel || gm?.metadata?.value)?.chatStartMetadata?.createdAt || '';
+            const firstStepTs =
+              allSteps.find((s) => s?.metadata?.createdAt)?.metadata?.createdAt ||
+              (() => {
+                for (let i = 0; i < allGms.length; i += 1) {
+                  const ts = getGmCreatedAt(allGms[i]);
+                  if (ts) return ts;
+                }
+                return '';
+              })();
+            const lastStepObj = [...allSteps].reverse().find((s) => s?.metadata?.completedAt || s?.metadata?.createdAt);
+            const lastEntryTs =
+              (lastStepObj ? lastStepObj.metadata.completedAt || lastStepObj.metadata.createdAt : '') ||
+              (() => {
+                for (let i = allGms.length - 1; i >= 0; i -= 1) {
+                  const ts = getGmCreatedAt(allGms[i]);
+                  if (ts) return ts;
+                }
+                return '';
+              })();
             const realLastModSec =
               lastModifiedSec ||
-              (lastStepTs ? Math.floor((Date.parse(lastStepTs.metadata.completedAt || lastStepTs.metadata.createdAt) || 0) / 1000) : 0);
+              (lastEntryTs ? Math.floor((Date.parse(lastEntryTs) || 0) / 1000) : 0);
             const realCreatedSec =
               (firstStepTs ? Math.floor((Date.parse(firstStepTs) || 0) / 1000) : 0) || createdSec || realLastModSec;
             const enrichedStub = {
@@ -3976,20 +4100,26 @@ export class PrismDaemon {
               ...(realLastModSec > 0 ? { lastModifiedTime: { seconds: realLastModSec } } : {}),
               ...(realCreatedSec > 0 ? { createdTime: { seconds: realCreatedSec } } : {}),
             };
-            if (gmOffset > 0 && totalGm >= gmOffset) {
-              const deltaItems = allGms.slice(gmOffset);
+            if (!rewoundToCold && gmOffset > 0 && (alreadyDelta || totalGm >= gmOffset)) {
+              const deltaItems = alreadyDelta ? allGms : allGms.slice(gmOffset);
               const deltaRec = usageCore.analyzeTrajectoryForUsage(
                 {
+                  ...fullTraj,
                   numTotalSteps: realStepCount,
                   numTotalGeneratorMetadata: totalGm,
-                  trajectory: { cascadeId: id, steps: allSteps, generatorMetadata: deltaItems },
+                  trajectory: { ...(fullTraj?.trajectory || {}), cascadeId: id, steps: allSteps, generatorMetadata: deltaItems },
                 },
                 enrichedStub,
                 id
               );
               if (workspace && deltaRec && typeof deltaRec === 'object' && !deltaRec.workspace) deltaRec.workspace = workspace;
               if (parentId && deltaRec && typeof deltaRec === 'object' && !deltaRec.parentId) deltaRec.parentId = parentId;
-              if (allowDiskCache && diskHit?.record?.days && typeof usageCore.mergeUsageRecordDelta === 'function') {
+              if (
+                allowDiskCache &&
+                diskHit?.record?.days &&
+                Number(diskHit.record.gmCount) === gmOffset &&
+                typeof usageCore.mergeUsageRecordDelta === 'function'
+              ) {
                 const effSteps = Math.max(stepCount, realStepCount);
                 const effModSec = Math.max(lastModifiedSec, realLastModSec);
                 const merged = usageCore.mergeUsageRecordDelta(sanitizeUsageRecord(id, diskHit.record), deltaRec, {
@@ -4051,7 +4181,10 @@ export class PrismDaemon {
               });
               const chunk = page?.generatorMetadata || page?.generatorMetadatas || [];
               if (page?.numTotalGeneratorMetadata !== undefined && page?.numTotalGeneratorMetadata !== null) {
-                totalGm = Number(page.numTotalGeneratorMetadata);
+                const pageTotalGm = Number(page.numTotalGeneratorMetadata);
+                if (pageTotalGm > 0 || !(Number(page?.numTotalSteps) > 1 || stepCount > 1 || diskHit?.stepCount > 1)) {
+                  totalGm = pageTotalGm;
+                }
               }
               if (!chunk.length) break;
               deltaItems.push(...chunk);
@@ -4098,7 +4231,12 @@ export class PrismDaemon {
               );
               if (workspace && deltaRec && typeof deltaRec === 'object' && !deltaRec.workspace) deltaRec.workspace = workspace;
               if (parentId && deltaRec && typeof deltaRec === 'object' && !deltaRec.parentId) deltaRec.parentId = parentId;
-              if (allowDiskCache && diskHit?.record?.days && typeof usageCore.mergeUsageRecordDelta === 'function') {
+              if (
+                allowDiskCache &&
+                diskHit?.record?.days &&
+                Number(diskHit.record.gmCount) === gmOffset &&
+                typeof usageCore.mergeUsageRecordDelta === 'function'
+              ) {
                 const merged = usageCore.mergeUsageRecordDelta(sanitizeUsageRecord(id, diskHit.record), deltaRec, {
                   cascadeId: id,
                   stepCount,
@@ -4717,8 +4855,96 @@ export class PrismDaemon {
 
   _isEligibleDaemonTarget(target) {
     const checkFn = typeof this.cdp?.isEligibleTarget === 'function' ? this.cdp.isEligibleTarget : isEligibleTarget;
-    if (!checkFn(target)) return false;
+    const canMultiplex = Boolean(
+      this.browserSession &&
+        !this.browserSession.closed &&
+        typeof this.browserSession.createChildSession === 'function' &&
+        target?.id
+    );
+    const candidate =
+      canMultiplex && target && !target.webSocketDebuggerUrl
+        ? { ...target, webSocketDebuggerUrl: `target:${target.id}` }
+        : target;
+    if (!checkFn(candidate)) return false;
     return !this.isTargetIgnored(target);
+  }
+
+  _resolveTargetSessionKey(target) {
+    if (!target || typeof target !== 'object') return '';
+    if (target.webSocketDebuggerUrl) {
+      if (this.sessions.has(target.webSocketDebuggerUrl)) return target.webSocketDebuggerUrl;
+      if (target.id) {
+        const altKey = `target:${target.id}`;
+        if (this.sessions.has(altKey)) return altKey;
+      }
+      return target.webSocketDebuggerUrl;
+    }
+    if (target.id) {
+      for (const [k, e] of this.sessions.entries()) {
+        if (e && e.pageId === target.id) return k;
+      }
+      return `target:${target.id}`;
+    }
+    return '';
+  }
+
+  _detachMultiplexedSession(session) {
+    if (!session || !session.sessionId || session._detachedRemotely || session._detachSent) return;
+    session._detachSent = true;
+    const bs = session.parent || this.browserSession;
+    if (bs && !bs.closed && typeof bs.send === 'function') {
+      bs.send('Target.detachFromTarget', { sessionId: session.sessionId }, 1000).catch(() => {});
+    }
+  }
+
+  _closeEntrySession(session) {
+    if (!session) return;
+    this._detachMultiplexedSession(session);
+    if (session.sessionId && typeof session.detachLocal === 'function') {
+      session.detachLocal();
+    } else if (typeof session.close === 'function') {
+      session.close();
+    }
+  }
+
+  async _connectTargetSession(target) {
+    if (
+      this.browserSession &&
+      !this.browserSession.closed &&
+      typeof this.browserSession.createChildSession === 'function' &&
+      target?.id
+    ) {
+      const bs = this.browserSession;
+      if (!bs._prismDetachHooked && typeof bs.on === 'function') {
+        bs._prismDetachHooked = true;
+        bs.on('Target.detachedFromTarget', (params) => {
+          const sid = params?.sessionId;
+          if (!sid) return;
+          for (const entry of this.sessions.values()) {
+            if (entry?.session?.sessionId === sid) {
+              entry.session._detachedRemotely = true;
+              if (typeof entry.session.detachLocal === 'function') {
+                entry.session.detachLocal();
+              }
+            }
+          }
+        });
+      }
+      try {
+        const att = await bs.send('Target.attachToTarget', { targetId: target.id, flatten: true }, 2500);
+        if (att?.sessionId) {
+          return bs.createChildSession(att.sessionId, target.id);
+        }
+      } catch {
+        if (!target.webSocketDebuggerUrl) {
+          throw new Error('CDP Target.attachToTarget failed');
+        }
+      }
+    }
+    if (!target?.webSocketDebuggerUrl) {
+      throw new Error('CDP target missing webSocketDebuggerUrl');
+    }
+    return await this.cdp.CdpSession.connect(target.webSocketDebuggerUrl, 3500);
   }
 
   async applyToEntry(entry) {
@@ -4916,6 +5142,40 @@ export class PrismDaemon {
     });
   }
 
+  _enqueueFreezeReport(entry, rawPayload) {
+    let parsed;
+    try {
+      parsed = JSON.parse(rawPayload);
+    } catch {
+      return;
+    }
+    const list = Array.isArray(parsed?.events) ? parsed.events : [];
+    if (!list.length) return;
+    const pageUrl = String(parsed?.url || entry?.url || '').slice(0, 120);
+    const targetId = String(entry?.pageId || entry?.target?.id || '').slice(0, 24);
+    const lines = [];
+    const cap = Math.min(32, list.length);
+    for (let i = 0; i < cap; i++) {
+      const ev = list[i];
+      if (!ev || typeof ev !== 'object' || typeof ev.k !== 'string') continue;
+      lines.push(JSON.stringify({ ...ev, url: pageUrl, target: targetId, pid: process.pid }));
+    }
+    if (!lines.length || !this.freezeLogFile) return;
+    const chunk = lines.join('\n') + '\n';
+    const logPath = this.freezeLogFile;
+    this._freezeWriteChain = (this._freezeWriteChain || Promise.resolve())
+      .then(async () => {
+        await fs.promises.mkdir(path.dirname(logPath), { recursive: true });
+        const st = await fs.promises.stat(logPath).catch(() => null);
+        if (st && st.size >= FREEZE_LOG_MAX_BYTES) {
+          await fs.promises.rename(logPath, `${logPath}.1`).catch(() => {});
+        }
+        await fs.promises.appendFile(logPath, chunk, 'utf8');
+      })
+      .catch(() => {});
+    return this._freezeWriteChain;
+  }
+
   // ── 5 Active Bindings Dispatcher ───────────────────────────────────────────
   async handleBindingCall(entry, { name, payload, executionContextId }) {
     if (!this._isTrustedMainFrameBindingCall(entry, executionContextId)) {
@@ -5047,6 +5307,12 @@ export class PrismDaemon {
       return;
     }
 
+    if (name === FREEZE_REPORT_BINDING) {
+      if (typeof payload !== 'string' || payload.length > 65536) return;
+      this._enqueueFreezeReport(entry, payload);
+      return;
+    }
+
     // 4. INLINE_DIFF_BINDING
     const activeInlineDiffBinding = this.cdp?.INLINE_DIFF_BINDING || INLINE_DIFF_BINDING;
     if (name === INLINE_DIFF_BINDING || name === activeInlineDiffBinding) {
@@ -5164,11 +5430,13 @@ export class PrismDaemon {
 
   // ── Target Attach, Self-Heal & Discovery ───────────────────────────────────
   async attachTarget(target) {
-    const wsUrl = target.webSocketDebuggerUrl;
+    const wsKey = target?.webSocketDebuggerUrl || (target?.id ? `target:${target.id}` : '');
+    if (!wsKey) return null;
     if (this.isTargetIgnored(target)) return null;
+    const wsUrl = this._resolveTargetSessionKey(target) || wsKey;
     if (this.sessions.has(wsUrl)) return this.sessions.get(wsUrl);
 
-    const session = await this.cdp.CdpSession.connect(wsUrl, 3500);
+    const session = await this._connectTargetSession(target);
     const entry = {
       wsUrl,
       pageId: target.id,
@@ -5223,6 +5491,7 @@ export class PrismDaemon {
     this.sessions.set(wsUrl, entry);
 
     session.onClose = () => {
+      this._detachMultiplexedSession(session);
       if (entry._healTimer) {
         clearTimeout(entry._healTimer);
         this._managedTimers?.delete(entry._healTimer);
@@ -5327,6 +5596,7 @@ export class PrismDaemon {
       await session.send('Runtime.addBinding', { name: this.cdp.LEGACY_SETTING_BINDING }).catch(() => {});
       await session.send('Runtime.addBinding', { name: METRICS_BINDING });
       await session.send('Runtime.addBinding', { name: USAGE_BINDING });
+      await session.send('Runtime.addBinding', { name: FREEZE_REPORT_BINDING }).catch(() => {});
       if (this._isInlineDiffEnabled()) {
         await session.send('Runtime.addBinding', { name: inlineDiffBindingName });
         entry.inlineDiffBindingAdded = true;
@@ -5360,7 +5630,7 @@ export class PrismDaemon {
       const res = await this.applyToEntry(entry);
       if (res && res.status === 'skipped-non-host') {
         this._markTargetIgnored(target, entry.url || target.url);
-        session.close();
+        this._closeEntrySession(session);
         this.sessions.delete(wsUrl);
         this.log(`[↷] Ignored non-host target: ${this._formatSafeTargetLogLabel(entry)}`);
         return null;
@@ -5387,7 +5657,7 @@ export class PrismDaemon {
         this._resetMdReaderEntryState(entry);
         await this._resetChatExecVizEntryState(entry, session);
       } catch {}
-      session.close();
+      this._closeEntrySession(session);
       this.sessions.delete(wsUrl);
       throw err;
     }
@@ -5471,6 +5741,7 @@ export class PrismDaemon {
           entry._lastRuntimeResyncAt = Date.now();
           await entry.session.send('Runtime.disable', {}, 2000).catch(() => {});
           await entry.session.send('Runtime.enable', {}, 2600).catch(() => {});
+          await entry.session.send('Runtime.addBinding', { name: FREEZE_REPORT_BINDING }, 2000).catch(() => {});
           if (entry.hostDomVerified === true && entry.hostContextId == null) {
             entry.hostContextId = this._findCurrentMainDefaultContextId(entry);
           }
@@ -5653,6 +5924,7 @@ export class PrismDaemon {
         await entry.session.send('Runtime.addBinding', { name: this.cdp.LEGACY_SETTING_BINDING }, 2600).catch(() => {});
         await entry.session.send('Runtime.addBinding', { name: METRICS_BINDING }, 2600).catch(() => {});
         await entry.session.send('Runtime.addBinding', { name: USAGE_BINDING }, 2600).catch(() => {});
+        await entry.session.send('Runtime.addBinding', { name: FREEZE_REPORT_BINDING }, 2600).catch(() => {});
         if (inlineDiffAvailable) {
           await this._ensureInlineDiffBinding(entry, 2600, true);
         }
@@ -5686,7 +5958,7 @@ export class PrismDaemon {
           this._resetMdReaderEntryState(entry);
           await this._resetChatExecVizEntryState(entry);
           this._markTargetIgnored({ id: entry.pageId, webSocketDebuggerUrl: entry.wsUrl }, probe.href || entry.url);
-          entry.session.close();
+          this._closeEntrySession(entry.session);
           this.sessions.delete(entry.wsUrl);
           this.log(`[↷] Detached & ignored deferred non-host target: ${this._formatSafeTargetLogLabel(entry)}`);
           return { alive: false, ready: true, isHostDom: false };
@@ -5901,7 +6173,7 @@ export class PrismDaemon {
       entry.healthyStreak = healed ? 0 : Math.min(8, (entry.healthyStreak || 0) + 1);
       return { alive: true, ready: true, isHostDom: Boolean(probe.isHostDom), href: probe.href || '' };
     } catch {
-      entry.session.close();
+      this._closeEntrySession(entry.session);
       this.sessions.delete(entry.wsUrl);
       return { alive: false, ready: false, isHostDom: false };
     }
@@ -5918,6 +6190,18 @@ export class PrismDaemon {
       const bs = this.browserSession;
       this.browserSession = null;
       this.browserPort = null;
+      for (const [key, entry] of [...this.sessions.entries()]) {
+        const s = entry?.session;
+        if (s && s.sessionId && (!s.parent || s.parent === bs)) {
+          s._detachedRemotely = true;
+          if (typeof s.detachLocal === 'function') {
+            s.detachLocal();
+          }
+          if (this.sessions.get(key) === entry) {
+            this.sessions.delete(key);
+          }
+        }
+      }
       try {
         bs.close();
       } catch {}
@@ -5956,6 +6240,14 @@ export class PrismDaemon {
       this.browserPort = port;
       this._browserDiscoverySubscribed = false;
       bSession.onClose = () => {
+        for (const entry of this.sessions.values()) {
+          if (entry?.session?.sessionId && (!entry.session.parent || entry.session.parent === bSession)) {
+            entry.session._detachedRemotely = true;
+            if (typeof entry.session.detachLocal === 'function') {
+              entry.session.detachLocal();
+            }
+          }
+        }
         if (this.browserSession === bSession) {
           this.browserSession = null;
           this.browserPort = null;
@@ -6016,7 +6308,6 @@ export class PrismDaemon {
   }
 
   async detachAll(cleanPageDom = false) {
-    this.closeBrowserDiscovery();
     const entries = [...this.sessions.values()];
     await Promise.allSettled(
       entries.map(async (entry) => {
@@ -6051,10 +6342,11 @@ export class PrismDaemon {
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
         } catch {}
-        entry.session.close();
+        this._closeEntrySession(entry.session);
       })
     );
     this.sessions.clear();
+    this.closeBrowserDiscovery();
   }
 
   // ── Shortcut Sync, Relaunch Guard & Main Tick Loop ─────────────────────────
@@ -6387,6 +6679,7 @@ export class PrismDaemon {
       this._noPortSinceMs = 0;
       this._lastNoCdpDetectAt = 0;
       this._noCdpPromptedPid = 0;
+      const hadActiveCdpPort = Boolean(this._hasActiveCdpPort);
       this._hasActiveCdpPort = true;
       const prevActivePort = this._lastActiveCdpPort;
       const portChanged = prevActivePort !== null && prevActivePort !== port;
@@ -6404,12 +6697,15 @@ export class PrismDaemon {
         this._maybeSyncShortcuts(false, { hasActivePort: true });
       }
 
+      if (this.browserSession && this.browserPort && this.browserPort !== port) {
+        this.closeBrowserDiscovery();
+      }
       if (this.timer) {
-        void this.ensureBrowserDiscovery(port);
+        await this.ensureBrowserDiscovery(port);
       }
 
       const eligible = rawPages.filter((t) => this._isEligibleDaemonTarget(t));
-      const activeUrls = new Set(eligible.map((t) => t.webSocketDebuggerUrl));
+      const activeUrls = new Set(eligible.map((t) => this._resolveTargetSessionKey(t)).filter(Boolean));
 
       for (const [wsUrl, entry] of this.sessions.entries()) {
         if (entry.session.closed) {
@@ -6449,7 +6745,7 @@ export class PrismDaemon {
             }
             await entry.session.evaluate(this.cdp.REMOVE_EXPRESSION).catch(() => {});
           }
-          entry.session.close();
+          this._closeEntrySession(entry.session);
           this.sessions.delete(wsUrl);
         }
       }
@@ -6458,10 +6754,11 @@ export class PrismDaemon {
 
       await Promise.allSettled(
         eligible.map((target) => {
-          if (!this.sessions.has(target.webSocketDebuggerUrl)) {
+          const key = this._resolveTargetSessionKey(target);
+          if (!key || !this.sessions.has(key)) {
             return this.attachTarget(target);
           }
-          return this.verifyAndHealEntry(this.sessions.get(target.webSocketDebuggerUrl));
+          return this.verifyAndHealEntry(this.sessions.get(key));
         })
       );
 
@@ -6477,11 +6774,13 @@ export class PrismDaemon {
           this._disconnectedAllSessions = false;
         }
         if ((recoveredFromAllDisconnected || recoveredFromZero) && !forcedShortcutSyncThisTick) {
-          this._resetShortcutBackoff(
-            recoveredFromAllDisconnected ? 'all-windows-reconnected' : 'active-windows-recovered-from-zero'
-          );
-          if (canRunShortcutSync) {
-            this._maybeSyncShortcuts(true, { hasActivePort: true });
+          if (portChanged || !hadActiveCdpPort || !this._shortcutAllClean) {
+            this._resetShortcutBackoff(
+              recoveredFromAllDisconnected ? 'all-windows-reconnected' : 'active-windows-recovered-from-zero'
+            );
+            if (canRunShortcutSync) {
+              this._maybeSyncShortcuts(true, { hasActivePort: true });
+            }
           }
         }
       }
@@ -6597,12 +6896,16 @@ export class PrismDaemon {
           const sameRoot = Boolean(meta?.rootDir && normPath(meta.rootDir) === normPath(this.rootDir));
           const sameVer = Boolean(curVer && lockVer && lockVer === curVer);
           if (sameRoot && sameVer && this._verifyLiveDaemonPid(prevPid)) {
-            this.log(
-              `[boot] Incumbent PrismDaemon already active (pid=${prevPid}, version=${curVer}); exiting without fratricide`
-            );
-            const exit = typeof exitFn === 'function' ? exitFn : (code) => process.exit(code);
-            exit(0);
-            return;
+            if (typeof exitFn === 'function' || isAutomatedTestRuntime()) {
+              this.log(
+                `[boot] Incumbent PrismDaemon already active (pid=${prevPid}, version=${curVer}); exiting without fratricide`
+              );
+              const exit = typeof exitFn === 'function' ? exitFn : (code) => process.exit(code);
+              exit(0);
+              return false;
+            }
+            this.log(`[i] Incumbent PrismDaemon already active (PID ${prevPid}); entering standby watcher`);
+            return { standby: true, incumbentPid: prevPid };
           }
         }
       } catch {}
@@ -6612,9 +6915,9 @@ export class PrismDaemon {
     try {
       try {
         const st = fs.lstatSync(this.pidFile);
-        if (st.isSymbolicLink()) return;
+        if (st.isSymbolicLink()) return false;
       } catch (err) {
-        if (err && err.code !== 'ENOENT') return;
+        if (err && err.code !== 'ENOENT') return false;
       }
       writeFileAtomicSync(
         this.pidFile,
@@ -6629,6 +6932,7 @@ export class PrismDaemon {
       );
       this._ownerFileCache = null;
     } catch {}
+    return true;
   }
 
   isCurrentOwner() {
@@ -6677,8 +6981,34 @@ export class PrismDaemon {
 
   start({ claimPid = true, watchFiles = true } = {}) {
     if (this.running) return;
+    if (this._standbyTimer) {
+      clearInterval(this._standbyTimer);
+      this._standbyTimer = null;
+    }
+    const claimed = claimPid ? this.claimOwnership() : true;
+    if (claimed === false) return;
+    if (claimed && typeof claimed === 'object' && claimed.standby) {
+      this._standbyTimer = setInterval(() => {
+        let pidFileMatches = false;
+        if (this.pidFile) {
+          try {
+            const st = fs.lstatSync(this.pidFile);
+            if (!st.isSymbolicLink() && st.isFile()) {
+              const raw = fs.readFileSync(this.pidFile, 'utf8').trim();
+              const meta = raw.startsWith('{') ? JSON.parse(raw) : null;
+              pidFileMatches = Number(meta?.pid) === claimed.incumbentPid;
+            }
+          } catch {}
+        }
+        if (!pidFileMatches || !isPidAlive(claimed.incumbentPid)) {
+          clearInterval(this._standbyTimer);
+          this._standbyTimer = null;
+          this.start({ claimPid, watchFiles });
+        }
+      }, 15000);
+      return;
+    }
     this.running = true;
-    if (claimPid) this.claimOwnership();
     const initialPort = discoverActivePort(this.overridePort, this.portFile);
     this.log(`[boot] PrismDaemon started (pid=${process.pid}, activePort=${initialPort || 'none'}, root=${this.rootDir})`);
     this.rebuildBundle();
@@ -6758,6 +7088,10 @@ export class PrismDaemon {
   async stop(cleanPageDom = false) {
     this._flushUsageDiskCache();
     this.running = false;
+    if (this._standbyTimer) {
+      clearInterval(this._standbyTimer);
+      this._standbyTimer = null;
+    }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
