@@ -2917,7 +2917,7 @@
       ) {
         sawChange = true;
       }
-      if (!sawChange && elapsed >= 110) { hideChatSwitchVeil(); return; }
+      if (!sawChange && elapsed >= 260) { hideChatSwitchVeil(); return; }
       const hasClosedWf = countClosedWorkedFor(cv) > 0;
       if (hasClosedWf) {
         try { streamChoreoCtl.syncWorkedForAutoUnfold?.(); } catch {}
@@ -2951,11 +2951,11 @@
           return;
         }
       }
-      if (elapsed >= 380) { hideChatSwitchVeil(); return; }
+      if (elapsed >= 620) { hideChatSwitchVeil(); return; }
       queueNext(step, 16);
     };
 
-    veilMaxTm = ST(hideChatSwitchVeil, 380);
+    veilMaxTm = ST(hideChatSwitchVeil, 620);
     queueNext(step, 16);
   };
   const twHasPatches = [];
@@ -3765,10 +3765,12 @@
   const flushHostEnhancerSync = () => {
     cancelHostEnhancerSync();
     if (destroyed) return;
+    const t0 = freezeNowMs();
     lastEnhancerSyncAt = Date.now();
     const mask = { ...enhancerDirty };
     resetEnhancerDirty();
     try { hostEnhancerCtl.sync?.(mask.f ? undefined : mask); } catch {}
+    markPrismTask('hostEnhancer', t0);
   };
   let lastSyncMutAt = 0;
   const queueHostEnhancerAsync = () => {
@@ -3776,7 +3778,7 @@
     if (!D.hidden && typeof requestAnimationFrame === 'function') {
       enhancerSyncRaf = requestAnimationFrame(() => {
         enhancerSyncRaf = 0;
-        if (!destroyed && performance.now() - lastSyncMutAt < 2.2) {
+        if (!destroyed && freezeNowMs() - lastSyncMutAt < 2.2) {
           enhancerSyncRaf = requestAnimationFrame(() => { enhancerSyncRaf = 0; flushHostEnhancerSync(); });
           return;
         }
@@ -3820,7 +3822,7 @@
 
   const runSync = (forceFull = false) => {
     if (destroyed) return;
-    const t0 = performance.now();
+    const t0 = freezeNowMs();
     if (forceFull) markAllDirty();
 
     const flags = { ...dirtyFlags };
@@ -3951,6 +3953,7 @@
         };
         streamChoreoCtl.scheduleDeferredConvEntry?.(
           () => {
+            const t0 = freezeNowMs();
             const convNow = verifyTargetConv();
             if (!convNow) return false;
             const hdrs = streamChoreoCtl.measureVisibleChangedHeaders?.() || [];
@@ -3963,10 +3966,12 @@
             });
             scheduleHostEnhancerSync(false, { f: true });
             smoothCaretCtl.queue(false, false, false);
+            markPrismTask('deferredConv', t0);
             return true;
           },
-          140,
+          16,
           () => {
+            const t0 = freezeNowMs();
             if (!verifyTargetConv()) return;
             const unfolded = streamChoreoCtl.syncWorkedForAutoUnfold?.();
             if (unfolded) {
@@ -3975,6 +3980,7 @@
                 streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
               });
             }
+            markPrismTask('autoUnfold', t0);
           }
         );
       }
@@ -3982,15 +3988,16 @@
         ensureSettingsSection();
       }
       syncDeferredStyleSheets(measured, effectiveFull, flags);
-      if (flags.f || flags.r || flags.c || flags.t) {
+      let pbH;
+      if (flags.f || flags.r || flags.t || (flags.c && (!(pbH = pulseBridgeInst?.getActiveHost?.()) || pbH[K_IC] === false))) {
         ensurePulseBridge(!!(flags.f || flags.t));
       }
       if (measured.ovCenterPlans) {
         try { hostEnhancerCtl.applyOverviewChatCenter?.(measured.ovCenterPlans); } catch {}
       }
-      lastSyncMutAt = performance.now();
+      lastSyncMutAt = freezeNowMs();
     });
-    if (!deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.c || flags.b || flags.t || flags.s || flags.g || flags.o)) {
+    if (!deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.b || flags.t || flags.s || flags.g || flags.o)) {
       const enhFlags = routeJumped ? { ...flags, f: true } : flags;
       scheduleHostEnhancerSync(!!(flags.f || routeJumped || flags.g || flags.o || (flags.t && !isConvRunning())), enhFlags);
     }
@@ -4008,8 +4015,9 @@
       }
     }
 
-    perfStats.lastSyncMs = +(performance.now() - t0).toFixed(3);
+    perfStats.lastSyncMs = +(freezeNowMs() - t0).toFixed(3);
     perfStats.syncCount += 1;
+    markPrismTask('runSync', t0);
   };
 
   function scheduleSync() {
@@ -4067,6 +4075,8 @@
   }
 
   const freezeNowMs = () => (typeof performance === 'object' && isFn(performance.now) ? performance.now() : Date.now());
+  let lastPrismTag = '', lastPrismEnd = 0, lastPrismMs = 0;
+  const markPrismTask = (tag, t0) => { const t1 = freezeNowMs(), d = t1 - t0; if (d >= 1.5 || t1 - lastPrismEnd > 48) { lastPrismTag = tag; lastPrismEnd = t1; lastPrismMs = d; } };
   const freezeRing = [], freezeQueue = [], freezeObservers = [];
   const FREEZE_INPUT_EVS = new Set(['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'click', 'contextmenu', 'wheel', 'input', 'paste']);
   let freezeIdleId = null, freezeFlushTm = null, probeRaf = 0, probePrev = 0, probeUntil = 0, minFrameDt = 16.7, burstDrops = 0, lastFreezeAct = '', lastFreezeTgt = '';
@@ -4075,7 +4085,11 @@
     if (!el) return '';
     const tag = el.tagName ? String(el.tagName).toLowerCase() : '';
     const id = el.id ? '#' + el.id : '';
-    const tid = el.getAttribute?.('data-testid') || el.parentElement?.getAttribute?.('data-testid') || '';
+    const tid = tidOf(el) || tidOf(el[K_PE]);
+    if (!id && !tid && isElementLike(el)) {
+      const c0 = (ga(el, 'class') || '').trim().split(/\s+/)[0] || '', aTid = tidOf(cl(el, '[data-testid]'));
+      return (tag + (c0 ? '.' + c0.slice(0, 24) : '') + (aTid ? '[@' + aTid + ']' : '')).slice(0, 64);
+    }
     return (tag + id + (tid ? '[' + tid + ']' : '')).slice(0, 56);
   };
   const cancelFreezeFlush = () => {
@@ -4083,14 +4097,14 @@
     if (freezeFlushTm !== null) { CT(freezeFlushTm); freezeFlushTm = null; }
   };
   const scheduleFreezeFlush = () => {
-    if (destroyed || freezeIdleId !== null || freezeFlushTm !== null || !freezeQueue.length || typeof W.__agPrismReportFreeze !== 'function') return;
+    if (destroyed || freezeIdleId !== null || freezeFlushTm !== null || !freezeQueue.length || !isFn(W.__agPrismReportFreeze)) return;
     if (typeof W.requestIdleCallback === 'function') freezeIdleId = W.requestIdleCallback(() => { freezeIdleId = null; flushFreezeQueue(); }, { timeout: 2500 });
     else freezeFlushTm = ST(() => { freezeFlushTm = null; flushFreezeQueue(); }, 1500);
   };
   function flushFreezeQueue() {
     cancelFreezeFlush();
     if (destroyed || !freezeQueue.length) return;
-    if (typeof W.__agPrismReportFreeze === 'function') {
+    if (isFn(W.__agPrismReportFreeze)) {
       const batch = freezeQueue.splice(0, 24);
       try { W.__agPrismReportFreeze(SJ({ v: 1, url: String(W.location?.pathname || '').slice(0, 96), events: batch })); } catch {}
     }
@@ -4100,7 +4114,7 @@
     if (destroyed) return;
     freezeRing.push(ev); if (freezeRing.length > 60) freezeRing.shift();
     freezeQueue.push(ev); if (freezeQueue.length > 48) freezeQueue.shift();
-    if (typeof W.__agPrismReportFreeze === 'function' && freezeIdleId === null && freezeFlushTm === null) scheduleFreezeFlush();
+    if (isFn(W.__agPrismReportFreeze) && freezeIdleId === null && freezeFlushTm === null) scheduleFreezeFlush();
   };
   const cancelFreezeProbe = () => {
     if (probeRaf) { try { W.cancelAnimationFrame?.(probeRaf); } catch {} probeRaf = 0; }
@@ -4159,7 +4173,7 @@
   };
   const startFreezeFlight = () => {
     W.__agPrismFreezeFlight = { getRecent: () => freezeRing.slice(), clear: () => { freezeRing.length = 0; freezeQueue.length = 0; cancelFreezeFlush(); }, flush: flushFreezeQueue };
-    if (typeof W.PerformanceObserver !== 'function') return;
+    if (!isFn(W.PerformanceObserver)) return;
     addFreezePo({ type: 'long-animation-frame', buffered: false }, (entries) => {
       for (const e of entries) {
         if (!e || !(e.duration >= 50)) continue;
@@ -4170,7 +4184,9 @@
           src: String(s.sourceURL || '').split(/[\\/]/).pop().slice(0, 48), pos: s.sourceCharPosition != null && s.sourceCharPosition !== '' && Number(s.sourceCharPosition) >= 0 ? Number(s.sourceCharPosition) : -1,
           ms: Math.round(s.duration || 0), fsl: Math.round(s.forcedStyleAndLayoutDuration || 0),
         }));
-        pushFreezeEvent({ k: 'loaf', ts: Date.now(), dur: Math.round(e.duration), block: Math.round(e.blockingDuration || 0), styleMs: e.styleAndLayoutStart > 0 ? Math.max(0, Math.round(e.startTime + e.duration - e.styleAndLayoutStart)) : 0, uiWaitMs: e.firstUIEventTimestamp > 0 ? Math.max(0, Math.round(e.startTime - e.firstUIEventTimestamp)) : 0, scripts });
+        const ev = { k: 'loaf', ts: Date.now(), dur: Math.round(e.duration), block: Math.round(e.blockingDuration || 0), styleMs: e.styleAndLayoutStart > 0 ? Math.max(0, Math.round(e.startTime + e.duration - e.styleAndLayoutStart)) : 0, uiWaitMs: e.firstUIEventTimestamp > 0 ? Math.max(0, Math.round(e.startTime - e.firstUIEventTimestamp)) : 0, scripts };
+        if (lastPrismEnd >= e.startTime && lastPrismMs >= 1.5) ev.prism = lastPrismTag + ':' + Math.round(lastPrismMs) + 'ms';
+        pushFreezeEvent(ev);
       }
     });
     addFreezePo({ type: 'event', durationThreshold: 16, buffered: false }, (entries) => {
@@ -4729,7 +4745,6 @@
     'ag-shimmer-mask': { duration: 1700, easing: 'steps(51)', syncPhase: true },
     'ag-shimmer-track': { duration: 1700, easing: 'steps(51)', syncPhase: true },
     'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true },
-    'ag-cs-caret-blink': { easing: 'steps(2)', syncPhase: false },
     'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true },
     'ag-cs-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
     'ag-viz-dot-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
@@ -4808,17 +4823,19 @@
   const flushAnimStartPace = () => {
     animStartRaf = 0;
     if (destroyed || !pendingAnimEls.size) { pendingAnimEls.clear(); return; }
+    const t0 = freezeNowMs();
     const batch = AF(pendingAnimEls);
     pendingAnimEls.clear();
     for (let b = 0; b < batch.length; b++) {
       const el = batch[b];
-      if (!el || el.isConnected === false || typeof el.getAnimations !== 'function') continue;
+      if (!el || el.isConnected === false || !isFn(el.getAnimations)) continue;
       try {
         let anims = el.getAnimations();
         if (!anims || !anims.length) anims = el.getAnimations({ subtree: true });
         for (let i = 0; i < anims.length; i++) paceAnimationEffect(anims[i]);
       } catch {}
     }
+    markPrismTask('animPace', t0);
   };
   const onDocAnimStart = (ev) => {
     if (destroyed || !ev || !ev.animationName || !STEPPED_ANIM_PACER[ev.animationName]) return;

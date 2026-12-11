@@ -255,7 +255,8 @@ function formatTailLine(ev) {
           .map((s) => `${s.src || '?'}:${s.pos ?? -1} ${s.fn || '(anon)'}${s.inv ? ` [${s.inv}]` : ''} (${s.ms || 0}ms${s.fsl ? `, fsl=${s.fsl}ms` : ''})`)
           .join('; ')
       : 'no-scripts';
-    return `${ts} [${kind}] ${durStr} block=${ev.block || 0}ms style=${ev.styleMs || 0}ms uiWait=${ev.uiWaitMs || 0}ms | ${scripts}`;
+    const prismStr = typeof ev.prism === 'string' && ev.prism ? ` prism=${ev.prism}` : '';
+    return `${ts} [${kind}] ${durStr} block=${ev.block || 0}ms style=${ev.styleMs || 0}ms uiWait=${ev.uiWaitMs || 0}ms${prismStr} | ${scripts}`;
   }
   if (ev.k === 'input') {
     return `${ts} [${kind}] ${durStr} ev=${ev.ev || '?'} delay=${ev.delayMs || 0}ms proc=${ev.procMs || 0}ms paint=${ev.paintMs || 0}ms tgt=${ev.tgt || '-'}`;

@@ -420,8 +420,9 @@
     cachedSbEl = typeof document !== "undefined" ? document.querySelector("[data-testid=\"conversation-list-sidebar\"]") : null;
     return cachedSbEl;
   }
+  const isEd = (e) => Boolean(e.isContentEditable || e.getAttribute?.("contenteditable") === "true");
   function isOwnSkippedEl(el) {
-    if (!el || el.nodeType !== 1) return true;
+    if (!el || el.nodeType !== 1 || isEd(el)) return true;
     const cl = el.classList;
     if (cl && (cl.contains("ag-cs-smooth-caret") || cl.contains("ag-v2-mascot-actor"))) return true;
     if (el.getAttribute && (el.getAttribute("data-ag-owned") === "1" || el.hasAttribute("data-ag-owned"))) return true;
@@ -481,18 +482,20 @@
     destroy();
     scanRoot(document.body);
     obs = new MutationObserver((muts) => {
-      const sbEl = getSidebarEl();
+      let sbEl;
+      const getSb = () => (sbEl === undefined ? (sbEl = getSidebarEl()) : sbEl);
       for (let i = 0; i < muts.length; i++) {
         const m = muts[i];
         if (m.type === "childList") {
-          if (spinHosts.size && m.removedNodes && m.removedNodes.length > 0) pruneSpinHosts();
-          if (trackedStepItems.size && m.removedNodes && m.removedNodes.length > 0) pruneStepItems();
+          const mt = m.target, rem = m.removedNodes;
+          if (mt && mt.nodeType === 1 && isEd(mt) && (!rem || !rem.length || (!spinHosts.size && !trackedStepItems.size))) continue;
+          if (spinHosts.size && rem && rem.length > 0) pruneSpinHosts();
+          if (trackedStepItems.size && rem && rem.length > 0) pruneStepItems();
           const added = m.addedNodes;
           if (!added || added.length === 0) continue;
-          const mt = m.target;
           if (mt && mt.nodeType === 1) {
             if (isOwnSkippedEl(mt)) continue;
-            if (isSidebarSkippedEl(mt, sbEl)) {
+            if (isSidebarSkippedEl(mt, getSb())) {
               for (let j = 0; j < added.length; j++) syncSbAnimMark(added[j]);
               continue;
             }
@@ -504,7 +507,7 @@
             const n = added[j];
             if (!n || n.nodeType !== 1) continue;
             if (isOwnSkippedEl(n)) continue;
-            if (isSidebarSkippedEl(n, sbEl)) {
+            if (isSidebarSkippedEl(n, getSb())) {
               syncSbAnimMark(n);
               continue;
             }
@@ -518,19 +521,19 @@
               }
             }
             if (isLeafTextWithoutChildren(n)) continue;
-            queue(n, sbEl);
+            queue(n, getSb());
           }
         } else if (m.type === "attributes") {
           const t = m.target;
-          if (!t || t.nodeType !== 1) continue;
+          if (!t || t.nodeType !== 1 || isEd(t)) continue;
           if (m.attributeName === "d") {
             if (spinHosts.size) pruneSpinHosts();
             const p = t.parentElement;
-            if (p && p.nodeType === 1 && !p.classList?.contains?.("ag-solar-ic") && !(p.__agSolarSkip === true && p.__agSolarD === t.getAttribute("d")) && !isFastSkippedEl(p, sbEl)) {
-              queue(p, sbEl);
+            if (p && p.nodeType === 1 && !p.classList?.contains?.("ag-solar-ic") && !(p.__agSolarSkip === true && p.__agSolarD === t.getAttribute("d")) && !isFastSkippedEl(p, getSb())) {
+              queue(p, getSb());
             }
           } else if (m.attributeName === "aria-label") {
-            if (!isLeafTextWithoutChildren(t) && !isFastSkippedEl(t, sbEl)) queue(t, sbEl);
+            if (!isLeafTextWithoutChildren(t) && !isFastSkippedEl(t, getSb())) queue(t, getSb());
           }
         }
       }

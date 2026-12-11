@@ -110,6 +110,7 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
   & [data-ag-cs-live-spin]::after,
   & .animate-spin,
   & .ag-ov-swm-spin,
+  & [data-skeleton] .ag-cs-home-stat-value,
   & :is(
     [data-agent-state-dot],
     .animate-shimmer-text,
@@ -117,8 +118,7 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
     .shimmer-text-track,
     .skeleton-shimmer,
     .ag-cs-smooth-caret,
-    [data-skeleton],
-    [data-skeleton] .ag-cs-home-stat-value
+    [data-skeleton]
   ) {
     animation-play-state: paused !important;
   }

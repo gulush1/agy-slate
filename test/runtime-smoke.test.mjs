@@ -1091,3 +1091,180 @@ test('syncWorkedForAutoUnfold handles raw NodeList without .slice and cdp channe
   assert.match(cdp.buildChatExecVizChannelExpression({}), /\/\/# sourceURL=obsidian-prism-exec-viz\.js$/);
   assert.match(cdp.buildMemoryPanelChannelExpression({}), /\/\/# sourceURL=obsidian-prism-memory-panel\.js$/);
 });
+
+test('smooth-caret applyMutations never calls caret.getAnimations on typing or cursor moves and clears typing attr after idle timer', () => {
+  const smoothCaretSrc = fs.readFileSync(path.join(ROOT_DIR, 'smooth-caret.js'), 'utf8');
+  const { doc, bodyEl } = createMiniDom();
+  let getAnimationsCalls = 0;
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.getAnimations = () => {
+      getAnimationsCalls += 1;
+      return [];
+    };
+    return el;
+  };
+  let nextTimerId = 1;
+  const timers = new Map();
+  const sandbox = {
+    window: null,
+    globalThis: null,
+    document: doc,
+    devicePixelRatio: 1,
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
+    requestAnimationFrame: (cb) => {
+      cb();
+      return 1;
+    },
+    cancelAnimationFrame: () => {},
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(smoothCaretSrc, sandbox);
+
+  const ctl = sandbox.__agPrismSmoothCaret.createSmoothCaretController({
+    isDestroyed: () => false,
+    isEnabled: () => true,
+    setAttrIfChanged: (el, k, v) => {
+      if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v));
+    },
+    runGuardedMut: (fn) => fn(),
+  });
+
+  const host = doc.createElement('div');
+  const ed = doc.createElement('div');
+  host.appendChild(ed);
+  bodyEl.appendChild(host);
+
+  const makeSnap = (left, top) => [
+    {
+      ed,
+      host,
+      isFocused: true,
+      measured: { collapsed: true, left, top, height: 18 },
+      hostRect: { left: 0, top: 0 },
+      clientLeft: 0,
+      clientTop: 0,
+      scrollLeft: 0,
+      scrollTop: 0,
+      isNowEmpty: false,
+      scrolledOnly: false,
+    },
+  ];
+
+  try {
+    ctl.applyMutations(makeSnap(10, 12), true);
+    const caret = host.querySelector('.ag-cs-smooth-caret');
+    assert.ok(caret);
+    assert.equal(getAnimationsCalls, 0);
+    assert.equal(caret.getAttribute('data-ag-cs-caret-typing'), '1');
+    assert.equal(timers.size, 1);
+    const [firstTimer] = timers.values();
+    assert.equal(firstTimer.ms, 420);
+    firstTimer.fn();
+    timers.clear();
+    assert.equal(caret.getAttribute('data-ag-cs-caret-typing'), null);
+
+    // Non-typing cursor moves (x delta then y delta) keep getAnimations untouched and reset typing after idle timer
+    ctl.applyMutations(makeSnap(28, 12), false);
+    assert.equal(getAnimationsCalls, 0);
+    assert.equal(caret.getAttribute('data-ag-cs-caret-typing'), '1');
+    assert.equal(timers.size, 1);
+
+    ctl.applyMutations(makeSnap(28, 30), false);
+    assert.equal(getAnimationsCalls, 0);
+    assert.equal(caret.getAttribute('data-ag-cs-caret-typing'), '1');
+    assert.equal(timers.size, 1);
+    const [moveTimer] = timers.values();
+    assert.equal(moveTimer.ms, 420);
+    moveTimer.fn();
+    timers.clear();
+    assert.equal(caret.getAttribute('data-ag-cs-caret-typing'), null);
+  } finally {
+    ctl.teardown();
+  }
+});
+
+test('check-freezes renders prism tag on [LOAF] tail lines when ev.prism is present', () => {
+  const { analyzeFreezeRecords, formatTailLine, formatTextReport } = require('../tools/check-freezes.cjs');
+  const analysis = analyzeFreezeRecords([
+    {
+      k: 'loaf',
+      ts: 1700000001000,
+      dur: 84,
+      block: 34,
+      styleMs: 9,
+      uiWaitMs: 5,
+      prism: 'runSync:14ms',
+      scripts: [{ fn: 'runSync', src: 'ui-runtime.js', pos: 100, ms: 14 }],
+    },
+    {
+      k: 'loaf',
+      ts: 1700000002000,
+      dur: 62,
+      block: 12,
+      styleMs: 4,
+      uiWaitMs: 2,
+      scripts: [],
+    },
+  ]);
+
+  assert.equal(analysis.tail.length, 2);
+  assert.equal(analysis.tail[0].prism, 'runSync:14ms');
+
+  const withPrismLine = formatTailLine(analysis.tail[0]);
+  assert.match(withPrismLine, /\[LOAF\].*uiWait=5ms prism=runSync:14ms \|/);
+
+  const withoutPrismLine = formatTailLine(analysis.tail[1]);
+  assert.equal(withoutPrismLine.includes('prism='), false);
+
+  const reportText = formatTextReport(analysis);
+  assert.match(reportText, /\[LOAF\][^\n]*prism=runSync:14ms/);
+});
+
+test('STEPPED_ANIM_PACER omits ag-cs-caret-blink and host-workbench-enhancer sync({ c: true }) skips __agPrismInlineDiff.sync while sync({ l: true }) runs it', () => {
+  const uiRuntimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+  const pacerMatch = /const STEPPED_ANIM_PACER = \{[\s\S]*?\n  \};/.exec(uiRuntimeSrc);
+  assert.ok(pacerMatch, 'STEPPED_ANIM_PACER declaration must exist in ui-runtime.js');
+  assert.equal(
+    pacerMatch[0].includes('ag-cs-caret-blink'),
+    false,
+    'STEPPED_ANIM_PACER must not include ag-cs-caret-blink'
+  );
+
+  const { doc } = createMiniDom();
+  let inlineDiffSyncCalls = 0;
+  const mockWin = {
+    navigator: { language: 'en' },
+    __agPrismInlineDiff: {
+      sync: () => {
+        inlineDiffSyncCalls += 1;
+      },
+      unbindHooks: () => {},
+    },
+  };
+  const ctrl = hostWorkbenchEnhancer.createHostEnhancerController({
+    doc,
+    win: mockWin,
+    getLang: () => 'en',
+    getConfig: () => ({}),
+    runGuardedMut: (fn) => fn(),
+  });
+  try {
+    ctrl.sync({ c: true });
+    assert.equal(inlineDiffSyncCalls, 0, 'sync({ c: true }) must not invoke __agPrismInlineDiff.sync');
+
+    ctrl.sync({ l: true });
+    assert.equal(inlineDiffSyncCalls, 1, 'sync({ l: true }) must invoke __agPrismInlineDiff.sync');
+  } finally {
+    ctrl.destroy();
+  }
+});

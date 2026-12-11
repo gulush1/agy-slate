@@ -383,6 +383,7 @@
           const h = Math.max(15, snapDevicePx(measured.height || 18, rawDpr));
           const wasVisible = caret.getAttribute('data-ag-cs-caret-visible') === '1';
           const prev = caretPrevState.get(caret);
+          const moved = Boolean(prev && (prev.x !== x || prev.y !== y));
           const clearedToEmpty = Boolean(prev && prev.empty === false && isNowEmpty);
 
           if ((isFocused && !wasVisible) || clearedToEmpty || scrolledOnly) {
@@ -397,8 +398,7 @@
               caret.style.transition = '';
             }
           } else {
-            if (isTypingEvent) setAttrIfChanged(caret, 'data-ag-cs-caret-typing', '1');
-            if (!prev || prev.x !== x || prev.y !== y) {
+            if (!prev || moved) {
               caret.style.transform = `translate3d(${x}px, ${y}px, 0)`;
             }
             if (!prev || prev.h !== h) {
@@ -410,17 +410,13 @@
           if (isFocused) {
             setAttrIfChanged(caret, 'data-ag-cs-caret-visible', '1');
             setAttrIfChanged(ed, 'data-ag-cs-smooth-caret', '1');
-            if (isTypingEvent) {
+            if (isTypingEvent || moved) {
               setAttrIfChanged(caret, 'data-ag-cs-caret-typing', '1');
               if (caretTypingTimer) clearTimeout(caretTypingTimer);
               caretTypingTimer = setTimeout(() => {
                 caretTypingTimer = null;
                 if (caret.isConnected) caret.removeAttribute('data-ag-cs-caret-typing');
               }, 420);
-            } else if (prev && (prev.x !== x || prev.y !== y) && typeof caret.getAnimations === 'function') {
-              for (const anim of caret.getAnimations()) {
-                if (anim && anim.animationName === 'ag-cs-caret-blink') anim.currentTime = 0;
-              }
             }
           } else {
             if (caret.hasAttribute('data-ag-cs-caret-visible')) caret.removeAttribute('data-ag-cs-caret-visible');

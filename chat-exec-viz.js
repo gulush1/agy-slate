@@ -2771,18 +2771,35 @@
   const CONV_SUBTREE_SEL =
     '[data-testid="conversation-view"], [data-testid="subagent-group-collapsible"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"]';
 
+  let cachedCompEl = null, cachedSbEl = null;
+
   function isOwnVizNode(node) {
     if (!node || node.nodeType !== 1) return false;
     return Boolean(node.closest?.('[data-ag-cs-exec-viz="1"], .ag-viz-root'));
   }
 
   function isIgnoredZone(node) {
-    if (!node || node.nodeType !== 1 || isOwnVizNode(node)) return true;
+    if (!node || node.nodeType !== 1) return true;
+    if (node.isContentEditable || node.getAttribute?.('contenteditable') === 'true') return true;
+    const cl = node.classList;
+    if (cl && (cl.contains('ag-cs-smooth-caret') || cl.contains('ag-v2-mascot-actor'))) return true;
+    if (cachedCompEl && cachedCompEl.isConnected !== false && cachedCompEl.contains?.(node)) return true;
+    if (cachedSbEl && cachedSbEl.isConnected !== false && cachedSbEl.contains?.(node)) return true;
+    if (isOwnVizNode(node)) return true;
     const id = node.id;
     if (id === 'ag-cs-settings-sec' || id === 'ag-prism-chat-veil') return true;
     const tid = node.getAttribute?.('data-testid');
-    if (tid === 'agent-input-box' || tid === 'conversation-list-sidebar' || tid === 'overlay-scrollbar') return true;
-    return Boolean(node.closest?.(IGNORED_ZONE_SEL));
+    if (tid === 'agent-input-box') { cachedCompEl = node; return true; }
+    if (tid === 'conversation-list-sidebar') { cachedSbEl = node; return true; }
+    if (tid === 'overlay-scrollbar') return true;
+    const hit = node.closest?.(IGNORED_ZONE_SEL);
+    if (hit) {
+      const htid = hit.getAttribute?.('data-testid');
+      if (htid === 'agent-input-box') cachedCompEl = hit;
+      else if (htid === 'conversation-list-sidebar') cachedSbEl = hit;
+      return true;
+    }
+    return false;
   }
 
   function isRelevantChildList(nodes, inConv) {
@@ -2940,6 +2957,8 @@
       } catch {}
       storeUnsub = null;
     }
+    cachedCompEl = null;
+    cachedSbEl = null;
     cachedStore = null;
     lastTrajSlice = undefined;
     lastConvSlice = undefined;

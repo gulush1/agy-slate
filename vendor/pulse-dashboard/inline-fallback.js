@@ -138,7 +138,7 @@
     let mode = 'auto', waitTm = null, rescTm = null, pollTm = null;
     let hasHost = false, yielded = false, lastSig = '', detAt = 0;
     let docOff = null, popOff = null, winResOff = null, lastSnap = null, mApi = null, mRes = null, seatObs = null, healTm = null, extBarRef = null;
-    let cachedSidebarEl = null, cachedChatScrollEl = null, lastSeatCacheAt = 0;
+    let cachedSidebarEl = null, cachedChatScrollEl = null, cachedComposerEl = null, lastSeatCacheAt = 0;
     let expLang = '', activeHost = null, winBlur = false, pollSusp = false, blurOff = null, blurObs = null, extGuardHeld = false;
     const pend = new Map(), insts = new Map(), instByHost = new WeakMap(), extTiers = new Map(), snapByCid = new Map(), locSnaps = new WeakMap();
 
@@ -422,7 +422,7 @@
       if (healTm !== null) { clearTimeout(healTm); healTm = null; }
       if (seatObs) { try { seatObs.disconnect(); } catch {} seatObs = null; }
       if (popOff) { try { popOff(); } catch {} popOff = null; }
-      cachedSidebarEl = cachedChatScrollEl = null;
+      cachedSidebarEl = cachedChatScrollEl = cachedComposerEl = null;
       lastSeatCacheAt = 0;
       clrTier();
     };
@@ -1294,12 +1294,14 @@
       const refreshSeatScrollCache = (d) => {
         if (cachedSidebarEl && !isConn(d, cachedSidebarEl)) cachedSidebarEl = null;
         if (cachedChatScrollEl && !isConn(d, cachedChatScrollEl)) cachedChatScrollEl = null;
-        if ((!cachedSidebarEl || !cachedChatScrollEl) && d?.querySelector) {
+        if (cachedComposerEl && !isConn(d, cachedComposerEl)) cachedComposerEl = null;
+        if ((!cachedSidebarEl || !cachedChatScrollEl || !cachedComposerEl) && d?.querySelector) {
           const now = Date.now();
           if (now - lastSeatCacheAt >= 250) {
             lastSeatCacheAt = now;
             if (!cachedSidebarEl) cachedSidebarEl = d.querySelector('[data-testid="conversation-list-sidebar"]') || null;
             if (!cachedChatScrollEl) cachedChatScrollEl = d.querySelector('[data-testid="autoscroll-viewport"]') || null;
+            if (!cachedComposerEl) cachedComposerEl = d.querySelector('[data-testid="agent-input-box"]') || null;
           }
         }
       };
@@ -1340,8 +1342,7 @@
           }
           let routeMut = false;
           if (Array.isArray(recs) && recs.length > 0) {
-            refreshSeatScrollCache(d);
-            let rel = false;
+            let rel = false, cacheRefreshed = false;
             for (let i = 0; i < recs.length; i++) {
               if (recs[i]?.type === 'attributes' && recs[i]?.attributeName === 'data-cascade-id') {
                 rel = routeMut = true;
@@ -1350,10 +1351,17 @@
               const tgt = recs[i]?.target;
               const el = tgt && (tgt.nodeType === 1 ? tgt : tgt.parentElement);
               if (el) {
+                if (el.isContentEditable || el.getAttribute?.('contenteditable') === 'true' || el.classList?.contains?.('ag-cs-smooth-caret')) continue;
+                if (cachedComposerEl && isConn(d, cachedComposerEl) && cachedComposerEl.contains?.(el)) continue;
                 if (cachedChatScrollEl && isConn(d, cachedChatScrollEl) && cachedChatScrollEl.contains?.(el)) continue;
                 if (cachedSidebarEl && isConn(d, cachedSidebarEl) && cachedSidebarEl.contains?.(el)) continue;
               }
               if (isIgnoredStreamNode(tgt)) continue;
+              if (!cacheRefreshed) {
+                cacheRefreshed = true;
+                refreshSeatScrollCache(d);
+                if (el && ((cachedComposerEl && cachedComposerEl.contains?.(el)) || (cachedChatScrollEl && cachedChatScrollEl.contains?.(el)) || (cachedSidebarEl && cachedSidebarEl.contains?.(el)))) continue;
+              }
               if (tgt === d.body || tgt === d.documentElement) {
                 if (recs[i].addedNodes || recs[i].removedNodes) {
                   const nodes = [...(recs[i].addedNodes || []), ...(recs[i].removedNodes || [])];
@@ -1363,11 +1371,12 @@
                 rel = true; break;
               }
               if (!el) { rel = true; break; }
-              const ignEl = el.closest?.('[data-testid="conversation-list-sidebar"], [data-testid="autoscroll-viewport"], [role="presentation"], [role="tooltip"], [data-hover-card-popup], [data-overlay-scrollbar-track]');
+              const ignEl = el.closest?.('[data-testid="conversation-list-sidebar"], [data-testid="autoscroll-viewport"], [data-testid="agent-input-box"], [contenteditable="true"], [data-lexical-editor="true"], [role="presentation"], [role="tooltip"], [data-hover-card-popup], [data-overlay-scrollbar-track]');
               if (ignEl) {
                 const itid = ignEl.getAttribute?.('data-testid');
                 if (itid === 'autoscroll-viewport') cachedChatScrollEl = ignEl;
                 else if (itid === 'conversation-list-sidebar') cachedSidebarEl = ignEl;
+                else if (itid === 'agent-input-box') cachedComposerEl = ignEl;
                 continue;
               }
               rel = true; break;

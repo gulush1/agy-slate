@@ -971,19 +971,37 @@
       }, NAV_SYNC_DEBOUNCE_MS);
     }
 
+    const IGNORED_NAV_MUT_SEL =
+      '[data-testid="conversation-view"], [data-testid="agent-input-box"], [data-testid="conversation-list-sidebar"], [data-testid="overview-panel"], .agy-overlay';
+
+    function isIgnoredNavTarget(target) {
+      if (!target) return false;
+      if (modalEl && modalEl.contains(target)) return true;
+      const el = target.nodeType === 1 ? target : target.parentElement;
+      if (!el) return false;
+      if (
+        el.isContentEditable ||
+        el.getAttribute?.('contenteditable') === 'true' ||
+        el.classList?.contains?.('ag-cs-smooth-caret')
+      ) {
+        return true;
+      }
+      return Boolean(el.closest?.(IGNORED_NAV_MUT_SEL));
+    }
+
     function onNavMutations(records) {
       if (selfMutating || !mounted || destroyed) return;
       const doc = getDoc();
       if (!doc || doc.hidden) return;
-      if (modalEl && Array.isArray(records)) {
-        let hasOutsideModal = false;
+      if (Array.isArray(records)) {
+        let hasRelevant = false;
         for (const rec of records) {
-          if (!rec.target || !modalEl.contains(rec.target)) {
-            hasOutsideModal = true;
+          if (!isIgnoredNavTarget(rec?.target)) {
+            hasRelevant = true;
             break;
           }
         }
-        if (!hasOutsideModal) return;
+        if (!hasRelevant) return;
       }
       scheduleSidebarSync();
     }
@@ -994,6 +1012,7 @@
         navObserver = null;
       }
       observedNavTarget = null;
+      observedSplitRoot = null;
       if (rootObserver) {
         rootObserver.disconnect();
         rootObserver = null;
@@ -1004,6 +1023,7 @@
       }
     }
 
+    let observedSplitRoot = null;
     function ensureObservers() {
       if (!mounted || destroyed) return;
       const doc = getDoc();
@@ -1012,7 +1032,10 @@
       if (!MO) return;
 
       const splitEl = doc.querySelector?.('[data-testid="sidebar-split"]') || null;
-      const desiredTarget = splitEl || doc.body || doc.documentElement || null;
+      const leftPaneEl = splitEl
+        ? doc.querySelector?.('[data-testid="sidebar-split"] > div.flex') || null
+        : doc.querySelector?.('aside') || null;
+      const desiredTarget = leftPaneEl || splitEl || doc.body || doc.documentElement || null;
 
       if (!desiredTarget) {
         if (!domReadyBound && typeof doc.addEventListener === 'function') {
@@ -1029,18 +1052,33 @@
         observedNavTarget = desiredTarget;
       }
 
-      if (splitEl && !rootObserver) {
-        const appRoot = doc.getElementById?.('root') || doc.body;
-        if (appRoot) {
-          rootObserver = new MO(() => {
-            if (selfMutating || !mounted || destroyed || doc.hidden) return;
-            if (!observedNavTarget || !observedNavTarget.isConnected) {
-              ensureObservers();
-              scheduleSidebarSync();
-            }
-          });
-          rootObserver.observe(appRoot, { childList: true });
+      if (splitEl) {
+        if (!rootObserver) {
+          const appRoot = doc.getElementById?.('root') || doc.body;
+          if (appRoot) {
+            rootObserver = new MO(() => {
+              if (selfMutating || !mounted || destroyed || doc.hidden) return;
+              const curSplit = doc.querySelector?.('[data-testid="sidebar-split"]') || null;
+              const curLeft = curSplit ? doc.querySelector?.('[data-testid="sidebar-split"] > div.flex') || null : null;
+              if (
+                !observedNavTarget ||
+                !observedNavTarget.isConnected ||
+                observedSplitRoot !== curSplit ||
+                (curLeft && observedNavTarget !== curLeft)
+              ) {
+                ensureObservers();
+                scheduleSidebarSync();
+              }
+            });
+            rootObserver.observe(appRoot, { childList: true });
+          }
         }
+        if (rootObserver && observedSplitRoot !== splitEl) {
+          rootObserver.observe(splitEl, { childList: true });
+          observedSplitRoot = splitEl;
+        }
+      } else {
+        observedSplitRoot = null;
       }
 
       if (!langObserver && doc.documentElement) {

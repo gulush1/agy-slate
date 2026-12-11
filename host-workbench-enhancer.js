@@ -1676,8 +1676,6 @@
     let ovPollTimer = 0;
     let ovPollDelayMs = 0;
     let ovPollResumeTimer = 0;
-    let lastSubagentChatSyncAt = 0;
-    let subagentChatTrailingTimer = 0;
 
     function isOvHiddenOrBlurred() {
       return Boolean(doc?.hidden || ha(doc?.documentElement, 'data-ag-cs-win-blur'));
@@ -2671,9 +2669,8 @@
       nonDiffAnimTimers.add(tid);
     }
 
-    function handleOverviewSectionClick(ev) {
-      const btn = cl(ev.target, 'button');
-      if (!btn || ga(btn, 'data-testid') === 'overview-panel-customize-trigger' || ga(btn, 'aria-haspopup') === 'menu') return false;
+    function handleOverviewSectionClick(btn) {
+      if (!btn || tagU(btn) !== 'BUTTON' || ga(btn, 'data-testid') === 'overview-panel-customize-trigger' || ga(btn, 'aria-haspopup') === 'menu') return false;
       const secEl = btn.parentElement;
       if (!secEl?.classList?.contains?.('p-1') || ha(secEl, 'data-ag-ov-embed') || secEl.firstElementChild !== btn || !cl(secEl, '[data-testid="overview-panel"]')) return false;
 
@@ -2735,17 +2732,6 @@
         if (isDead() || !t?.closest) return;
         const clickedCv = cl(t, S_CV);
         if (isFormalConv(clickedCv)) cachedConvView = clickedCv;
-        const pt = cl(t, '[data-testid="permissions-selector-trigger"]');
-        if (pt) {
-          const dd = ga(pt, 'data-disabled');
-          if (pt.disabled || ha(pt, 'disabled') || ga(pt, 'aria-disabled') === 'true' || (dd != null && dd !== 'false')) return;
-          win?.requestAnimationFrame?.(() => {
-            if (!isDead()) syncPermissionsMenuState();
-          });
-          schedNonDiffTimer(syncPermissionsMenuState, 20);
-          schedNonDiffTimer(syncPermissionsMenuState, 90);
-          return;
-        }
         const sb = cl(t, '.agy-scroll-bottom');
         if (sb) {
           if (runFastScrollToBottom(sb)) {
@@ -2754,19 +2740,34 @@
           }
           return;
         }
-        if (handleOverviewSectionClick(ev)) return;
-        const ovTog = cl(t, '[data-testid="toggle-overview-panel"], [data-testid="toggle-aux-sidebar"]');
-        if (ovTog) {
+        const btn = cl(t, 'button, [role="button"], [role="tab"]');
+        if (!btn) return;
+        const tid = ga(btn, 'data-testid') || '';
+        if (tid === 'permissions-selector-trigger') {
+          const dd = ga(btn, 'data-disabled');
+          if (btn.disabled || ha(btn, 'disabled') || ga(btn, 'aria-disabled') === 'true' || (dd != null && dd !== 'false')) return;
+          win?.requestAnimationFrame?.(() => {
+            if (!isDead()) syncPermissionsMenuState();
+          });
+          schedNonDiffTimer(syncPermissionsMenuState, 20);
+          schedNonDiffTimer(syncPermissionsMenuState, 90);
+          return;
+        }
+        if (handleOverviewSectionClick(btn)) return;
+        if (tid === 'toggle-overview-panel' || tid === 'toggle-aux-sidebar') {
           win?.requestAnimationFrame?.(() => {
             if (!isDead()) syncOverviewChatCenter();
           });
           schedNonDiffTimer(syncOverviewChatCenter, 80);
         }
-        const qb = cl(t, 'button'),
-          qc = cl(qb, '[data-testid="queued-messages-card"]');
-        if (qb && qc) return triggerQueuedRowActionFeedback(qb, qc);
-        const dh = cl(t, '[data-ag-cs-settings-dlg="1"] button, [role="dialog"] button, [role="dialog"] [role="tab"]');
-        if (dh && !cl(dh, '#ag-cs-settings-sec')) {
+        const isBtn = tagU(btn) === 'BUTTON';
+        const qc = isBtn ? cl(btn, '[data-testid="queued-messages-card"]') : null;
+        if (qc) return triggerQueuedRowActionFeedback(btn, qc);
+        if (
+          (isBtn || ga(btn, 'role') === 'tab') &&
+          cl(btn, '[data-ag-cs-settings-dlg="1"], [role="dialog"]') &&
+          !cl(btn, '#ag-cs-settings-sec')
+        ) {
           win?.requestAnimationFrame?.(() => {
             if (!isDead()) syncSettingsDialogChrome(doc, mut, setA);
           });
@@ -2815,37 +2816,11 @@
       const curLang = String(getLang() || '');
       const langChanged = Boolean(lastSyncedLang && curLang !== lastSyncedLang);
       lastSyncedLang = curLang;
-      const needOvLayout = isFull || flags.l || flags.r || flags.t || langChanged || flags.o;
-      if (needOvLayout) {
-        if (subagentChatTrailingTimer) {
-          clearTimeout(subagentChatTrailingTimer);
-          subagentChatTrailingTimer = 0;
-        }
-        lastSubagentChatSyncAt = Date.now();
-        syncSubagentRunningAmbient(true);
-      } else if (flags.c) {
-        const nowTs = Date.now();
-        const elapsed = nowTs - lastSubagentChatSyncAt;
-        if (elapsed >= 650) {
-          if (subagentChatTrailingTimer) {
-            clearTimeout(subagentChatTrailingTimer);
-            subagentChatTrailingTimer = 0;
-          }
-          lastSubagentChatSyncAt = nowTs;
-          syncSubagentRunningAmbient(false);
-        } else if (!subagentChatTrailingTimer) {
-          subagentChatTrailingTimer = setTimeout(() => {
-            subagentChatTrailingTimer = 0;
-            if (isDead()) return;
-            lastSubagentChatSyncAt = Date.now();
-            syncSubagentRunningAmbient(false);
-          }, Math.max(80, 650 - elapsed));
-          if (subagentChatTrailingTimer && typeof subagentChatTrailingTimer.unref === 'function') subagentChatTrailingTimer.unref();
-        }
-      }
+      const needConvSync = isFull || flags.l || flags.r || flags.t || langChanged;
+      if (needConvSync || flags.o) syncSubagentRunningAmbient(true);
       if (isFull || flags.l || flags.r || flags.s) syncCascadeChange(true);
       if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-      if (isFull || flags.l || flags.r || flags.t || langChanged || (flags.c && !isConvRunning())) {
+      if (needConvSync) {
         syncCodeBlocks(hasFlags ? flags.scope || null : null);
         syncNavRails();
       }
@@ -2858,7 +2833,7 @@
       if (isFull || flags.g || flags.o || flags.r) {
         syncSettingsDialogChrome(doc, mut, setA);
       }
-      if (isFull || flags.l || flags.r || flags.t || langChanged || (flags.c && !isConvRunning())) {
+      if (needConvSync) {
         try {
           win?.__agPrismInlineDiff?.sync?.(getConfig(), {
             t: tFn,
@@ -2882,10 +2857,6 @@
       localDestroyed = true;
       stopOvPoll();
       clearOvStealth();
-      if (subagentChatTrailingTimer) {
-        clearTimeout(subagentChatTrailingTimer);
-        subagentChatTrailingTimer = 0;
-      }
       if (spChipClickTimer) {
         clearTimeout(spChipClickTimer);
         spChipClickTimer = 0;

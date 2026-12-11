@@ -456,6 +456,48 @@ test('src/styles modules and ui-runtime eliminate universal sibling bombs, broad
     false,
     'win-blur rule must target parent attributes rather than rightmost span/.shrink-0 subjects'
   );
+  const isMatch = /&\s*:is\s*\(/.exec(blurBlock);
+  assert.ok(isMatch, 'win-blur rule must contain an & :is(...) selector group');
+  let parenDepth = 0;
+  let isEnd = -1;
+  const isOpenIdx = blurBlock.indexOf('(', isMatch.index);
+  for (let i = isOpenIdx; i < blurBlock.length; i++) {
+    if (blurBlock[i] === '(') parenDepth += 1;
+    else if (blurBlock[i] === ')') {
+      parenDepth -= 1;
+      if (parenDepth === 0) {
+        isEnd = i;
+        break;
+      }
+    }
+  }
+  assert.ok(isEnd > isOpenIdx, 'win-blur & :is(...) group must have matching closing parenthesis');
+  const isInner = blurBlock.slice(isOpenIdx + 1, isEnd);
+  const isItems = isInner
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  assert.ok(isItems.length > 0, 'win-blur & :is(...) group must not be empty');
+  for (const item of isItems) {
+    const unquoted = item.replace(/"[^"]*"|'[^']*'/g, '""');
+    assert.equal(
+      /\s|[>+~]/.test(unquoted),
+      false,
+      `win-blur & :is(...) item must be a flat single-element selector without combinators: ${item}`
+    );
+  }
+  const outsideIs = blurBlock.slice(0, isMatch.index) + blurBlock.slice(isEnd + 1);
+  assert.equal(
+    isInner.includes('.ag-cs-home-stat-value'),
+    false,
+    '& [data-skeleton] .ag-cs-home-stat-value must not be placed inside :is(...)'
+  );
+  assert.match(
+    outsideIs,
+    /&\s*\[data-skeleton\]\s+\.ag-cs-home-stat-value\b/,
+    'win-blur rule must include & [data-skeleton] .ag-cs-home-stat-value outside :is(...)'
+  );
   assert.ok(uiRuntimeSrc.includes("':has(:is(:focus-visible))'"), 'patchHostTailwindHas must rewrite AG 2.39 :has(:is(:focus-visible)) rules');
   assert.ok(uiRuntimeSrc.includes('__agPrismFreezeFlight'), 'ui-runtime.js must expose passive __agPrismFreezeFlight recorder');
 });
