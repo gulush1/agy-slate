@@ -1657,6 +1657,7 @@
       if (plans && plans.length) applyOverviewChatCenter(plans);
     }
 
+    const OV_DEFAULT_CTX_LIMIT = 512000;
     const OV_EMBED_SPECS = [
       { key: 'context', label: 'Context', labelRu: 'Контекст', defaultOpen: true },
       { key: 'swarm', label: 'Swarm', labelRu: 'Рой', defaultOpen: false },
@@ -1676,6 +1677,7 @@
       lastSwmAt: 0,
       inflight: false,
     };
+    let ovLastSidecarEp = null;
     let ovStealthTimer = 0;
     let ovStealthRaf = 0;
     let ovPollTimer = 0;
@@ -1734,16 +1736,18 @@
     }
 
     function getContextSidecarEndpoint() {
-      if (!doc?.querySelectorAll) return null;
-      for (const f of qa(doc, 'iframe')) {
-        const src = String(f.getAttribute?.('src') || f.src || '');
-        if (!src || !src.includes('context--context_meter')) continue;
-        try {
-          const u = new URL(src);
-          return { origin: u.origin, token: u.searchParams.get('token') || '' };
-        } catch {}
+      if (doc?.querySelectorAll) {
+        for (const f of qa(doc, 'iframe')) {
+          const src = String(f.getAttribute?.('src') || f.src || '');
+          if (!src || !src.includes('context--context_meter')) continue;
+          try {
+            const u = new URL(src);
+            ovLastSidecarEp = { origin: u.origin, token: u.searchParams.get('token') || '' };
+            return ovLastSidecarEp;
+          } catch {}
+        }
       }
-      return null;
+      return ovLastSidecarEp;
     }
 
     function triggerNativePluginSidecar(ovPanel, sidecarId) {
@@ -1823,7 +1827,7 @@
         bodyEl.replaceChildren(mk('div', 'ag-ov-embed-empty', isRu ? 'Загрузка контекста…' : 'Loading context…'));
         return;
       }
-      const limit = Math.max(1, Number(data.config?.contextWindowTokens) || 550000);
+      const limit = Math.max(1, Number(data.config?.contextWindowTokens) || OV_DEFAULT_CTX_LIMIT);
       const active = Math.max(0, Number(data.activeTokens) || 0);
       const usedPct = Math.min(100, Math.round((active / limit) * 100));
       if (metaEl) metaEl.textContent = `${fmtOvTok(active)} / ${fmtOvTok(limit)} (${usedPct}%)`;
@@ -2093,45 +2097,86 @@
       const wantCtx = force || cidChanged || !ovNativeCache.ctx || (ovEmbedOpenState.context && now - ovNativeCache.lastCtxAt >= ctxTtl);
       const wantSwm = force || cidChanged || !ovNativeCache.swm || (ovEmbedOpenState.swarm && now - ovNativeCache.lastSwmAt >= swmTtl);
       if (!wantCtx && !wantSwm) return;
+      const prevEp = ovLastSidecarEp;
       const ep = getContextSidecarEndpoint();
-      if (!ep || typeof win?.fetch !== 'function') return;
+      const epFromCache = Boolean(ep && ep === prevEp);
       ovNativeCache.inflight = true;
       if (wantCtx) ovNativeCache.lastCtxAt = now;
       if (wantSwm) ovNativeCache.lastSwmAt = now;
       try {
-        const headers = ep.token ? { Authorization: `Bearer ${ep.token}` } : {};
-        const mkUrl = (pathPart, etag) => {
-          const p = new URLSearchParams();
-          if (cid) p.set('conversationId', cid);
-          if (ep.token) p.set('token', ep.token);
-          if (etag) p.set('etag', etag);
-          return `${ep.origin}${pathPart}?${p.toString()}`;
-        };
-        const [rCtx, rSwm] = await Promise.all([
-          wantCtx
-            ? win.fetch(mkUrl('/api/context', ovNativeCache.ctxEtag), { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-            : null,
-          wantSwm
-            ? win.fetch(mkUrl('/api/swarm', ovNativeCache.swmEtag), { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-            : null,
-        ]);
-        if (isDead() || ovNativeCache.cid !== cid) return;
-        let changed = false;
-        if (rCtx && !rCtx.unchanged) {
-          ovNativeCache.ctx = {
-            config: { contextWindowTokens: Number(rCtx.config?.contextWindowTokens) || 550000 },
-            activeTokens: Number(rCtx.activeTokens) || 0,
-            systemTokens: Number(rCtx.systemTokens) || 0,
-            breakdown: Array.isArray(rCtx.breakdown)
-              ? rCtx.breakdown.map((b) => ({ id: b.id, tokens: Number(b.tokens) || 0 }))
-              : [],
+        let rCtx = null;
+        let rSwm = null;
+        if (ep && typeof win?.fetch === 'function') {
+          const headers = ep.token ? { Authorization: `Bearer ${ep.token}` } : {};
+          const mkUrl = (pathPart, etag) => {
+            const p = new URLSearchParams();
+            if (cid) p.set('conversationId', cid);
+            if (ep.token) p.set('token', ep.token);
+            if (etag) p.set('etag', etag);
+            return `${ep.origin}${pathPart}?${p.toString()}`;
           };
-          ovNativeCache.ctxEtag = rCtx.etag || String(now);
-          changed = true;
+          [rCtx, rSwm] = await Promise.all([
+            wantCtx
+              ? win.fetch(mkUrl('/api/context', ovNativeCache.ctxEtag), { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+              : null,
+            wantSwm
+              ? win.fetch(mkUrl('/api/swarm', ovNativeCache.swmEtag), { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+              : null,
+          ]);
+          if (isDead() || ovNativeCache.cid !== cid) return;
+          if (epFromCache && (!wantCtx || !rCtx) && (!wantSwm || !rSwm)) ovLastSidecarEp = null;
+        }
+        if ((wantCtx && !rCtx) || (wantSwm && !rSwm)) {
+          const ovRes = await Promise.resolve()
+            .then(() =>
+              win?.__agPrismUsageBridge?.overview?.({
+                conversationId: cid,
+                wantCtx: wantCtx && !rCtx,
+                wantSwm: wantSwm && !rSwm,
+                ctxEtag: ovNativeCache.ctxEtag,
+                swmEtag: ovNativeCache.swmEtag,
+              })
+            )
+            .catch(() => null);
+          if (isDead() || ovNativeCache.cid !== cid) return;
+          if (ovRes?.ok) {
+            rCtx = rCtx || ovRes.ctx || null;
+            rSwm = rSwm || ovRes.swm || null;
+          }
+        }
+        if (wantCtx && (!rCtx || rCtx.empty || (rCtx.unchanged && !ovNativeCache.ctx?.activeTokens)) && (!ovNativeCache.ctx || !ovNativeCache.ctx.activeTokens || String(ovNativeCache.ctxEtag || '').startsWith('snap|'))) {
+          const snap = win?.__agPrismMetricsBridge?.getLatestSnapshot?.();
+          const sc = snap?.speed?.context;
+          const used = Number(sc?.usedTokens) || 0;
+          if (sc && used > 0 && (!cid || !snap.speed.conversationId || snap.speed.conversationId === cid)) {
+            rCtx = {
+              config: { contextWindowTokens: Number(sc.maxTokens) || OV_DEFAULT_CTX_LIMIT },
+              activeTokens: used,
+              systemTokens: 0,
+              breakdown: [{ id: 'model', tokens: used }],
+              etag: 'snap|' + used,
+            };
+          }
+        }
+        let changed = false;
+        if (rCtx && !rCtx.unchanged && !(rCtx.empty && ovNativeCache.ctx)) {
+          const nextEtag = rCtx.etag || (rCtx.empty ? 'empty' : String(now));
+          if (!ovNativeCache.ctx || nextEtag !== ovNativeCache.ctxEtag) {
+            ovNativeCache.ctx = {
+              config: { contextWindowTokens: Number(rCtx.config?.contextWindowTokens) || OV_DEFAULT_CTX_LIMIT },
+              activeTokens: Number(rCtx.activeTokens) || 0,
+              systemTokens: Number(rCtx.systemTokens) || 0,
+              breakdown: Array.isArray(rCtx.breakdown)
+                ? rCtx.breakdown.map((b) => ({ id: b.id, tokens: Number(b.tokens) || 0 }))
+                : [],
+            };
+            ovNativeCache.ctxEtag = nextEtag;
+            changed = true;
+          }
         }
         if (rSwm && !rSwm.unchanged) {
           ovNativeCache.swm = rSwm;
-          ovNativeCache.swmEtag = rSwm.etag || String(now);
+          ovNativeCache.swmEtag = rSwm.etag || (rSwm.swarm ? String(now) : 'empty');
           changed = true;
         }
         if (changed) {
@@ -2207,6 +2252,23 @@
       onWinOvFocus();
     }
 
+    const OV_SEC_ICOS = [
+      [/subagent|субагент/, 'subagents'],
+      [/context|контекст/, 'context'],
+      [/swarm|рой/, 'swarm'],
+      [/background|фонов|task|задач/, 'tasks'],
+      [/goal|цел/, 'goals'],
+      [/artifact|артефакт/, 'artifacts'],
+    ];
+
+    function resolveOvSecIconKey(btn, sec) {
+      const emb = ga(sec, 'data-ag-ov-embed');
+      if (emb === 'context' || emb === 'swarm') return emb;
+      const t = String(qs(btn, '.agy-hover-label')?.textContent || btn?.textContent || '').trim().toLowerCase();
+      for (const [re, k] of OV_SEC_ICOS) if (re.test(t)) return k;
+      return '';
+    }
+
     function syncOverviewEmbeddedSections(ovPanel) {
       for (const old of qa(ovPanel, '[data-testid="overview-panel-row-ag-context"], [data-testid="overview-panel-row-ag-swarm"]')) {
         old.remove();
@@ -2227,6 +2289,7 @@
           );
           btn.type = 'button';
           setA(btn, 'aria-expanded', isOpen ? 'true' : 'false');
+          setA(btn, 'data-ag-ov-ico', spec.key);
           const body = mk('div', 'ag-ov-embed-body');
           body.hidden = !isOpen;
           sec = markNoTr(mk('div', 'p-1', null, btn, body));
@@ -2244,6 +2307,8 @@
             if (next) refreshOverviewNativeData(true);
           });
           divY.appendChild(sec);
+        } else {
+          setA(qs(sec, 'button'), 'data-ag-ov-ico', spec.key);
         }
       }
       paintOverviewNativeSections(ovPanel);
@@ -2376,6 +2441,8 @@
             if (ha(sec, 'data-ag-ov-embed')) continue;
             const hb = qs(sec, 'button');
             if (!hb) continue;
+            const ik = resolveOvSecIconKey(hb, sec);
+            if (ik) setA(hb, 'data-ag-ov-ico', ik);
             const sp = Boolean(qs(sec, SP));
             if (sp || hasActiveFiberSubagents(sec)) {
               setA(hb, 'data-ag-sub-sec-running', '1');
@@ -2752,6 +2819,7 @@
       if (localDestroyed) return;
       localDestroyed = true;
       stopOvPoll();
+      ovLastSidecarEp = null;
       clearOvStealth();
       if (spChipClickTimer) {
         clearTimeout(spChipClickTimer);
@@ -2821,7 +2889,7 @@
           ]) {
             qa(doc, sel).forEach((n) => n.remove());
           }
-          for (const k of 'cs-code-folded|cs-code-sticky|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|sb-more-hidden|sb-more-item|scrolling|ov-sec-anim|ov-hide|ov-stealth|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split(
+          for (const k of 'cs-code-folded|cs-code-sticky|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|sb-more-hidden|sb-more-item|scrolling|ov-sec-anim|ov-hide|ov-ico|ov-stealth|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split(
             '|'
           )) {
             const a = 'data-ag-' + k;

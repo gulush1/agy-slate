@@ -31,6 +31,9 @@ const defaultCdp = require(path.join(DEFAULT_ROOT_DIR, 'cdp.js'));
 const { MEMORY_BINDING: BRIDGE_MEMORY_BINDING, handleMemoryBridgeCall } = require(
   path.join(DEFAULT_ROOT_DIR, 'lib', 'memory-bridge.cjs')
 );
+const { handleOverviewNativeCall } = require(
+  path.join(DEFAULT_ROOT_DIR, 'lib', 'overview-bridge.cjs')
+);
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
 export const USAGE_BINDING = '__agPrismUsageCall';
@@ -5533,14 +5536,18 @@ export class PrismDaemon {
       this._lastTelemetryActivityAt = Date.now();
       let result;
       try {
-        const reqScopeKey = typeof parsed.scopeKey === 'string' && parsed.scopeKey.trim() ? parsed.scopeKey.trim() : '';
-        result = await this.fetchUsageRollupBatch(parsed.items, {
-          action: parsed.action || 'fetch-batch',
-          includeSummaries: Boolean(parsed.includeSummaries),
-          refresh: parsed?.refresh === true,
-          entry,
-          ...(reqScopeKey ? { scopeKey: reqScopeKey } : {}),
-        });
+        if (parsed.action === 'overview-native') {
+          result = await handleOverviewNativeCall(parsed);
+        } else {
+          const reqScopeKey = typeof parsed.scopeKey === 'string' && parsed.scopeKey.trim() ? parsed.scopeKey.trim() : '';
+          result = await this.fetchUsageRollupBatch(parsed.items, {
+            action: parsed.action || 'fetch-batch',
+            includeSummaries: Boolean(parsed.includeSummaries),
+            refresh: parsed?.refresh === true,
+            entry,
+            ...(reqScopeKey ? { scopeKey: reqScopeKey } : {}),
+          });
+        }
       } catch (err) {
         result = { ok: false, error: sanitizeSecretText(err?.message || err), records: [] };
       } finally {

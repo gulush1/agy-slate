@@ -6796,7 +6796,7 @@ function getInjectWrapperTemplate() {
     const ensureUsage = () => {
       try {
         const cur = W.__agPrismUsageBridge;
-        if (cur?.__prismBridgeReady && isF(cur.listSummaries)) return;
+        if (cur?.__prismBridgeReady && isF(cur.listSummaries) && isF(cur.overview)) return;
         try { cur?.dispose?.(); } catch {}
         const fu = (x) => ({ ok: false, records: [], summaries: [], ...x });
         const c = mkRpc('__agPrismUsageCall', 12, () => fu({ timeout: true }), (e, b) => fu(b ? { busy: true } : { error: e }), fu({ disposed: true }));
@@ -6806,6 +6806,7 @@ function getInjectWrapperTemplate() {
           isOnline: () => isF(W.__agPrismUsageCall),
           fetchBatch: (o, ms = 18000) => (o && typeof o === 'object' && !Array.isArray(o) ? rpc({ action: o.action || 'fetch-batch', items: Array.isArray(o.items) ? o.items : [], includeSummaries: Boolean(o.includeSummaries) }, ms) : rpc({ action: 'fetch-batch', items: Array.isArray(o) ? o : [] }, ms)),
           listSummaries: (ms = 12000) => rpc({ action: 'list-summaries', items: [], includeSummaries: true }, ms),
+          overview: (p, ms = 8000) => rpc({ action: 'overview-native', ...(p && typeof p === 'object' ? p : {}) }, ms),
           resolve: c.resolve,
           dispose: c.dispose,
         };
