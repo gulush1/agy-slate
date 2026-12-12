@@ -1,4 +1,4 @@
-// Inject Obsidian Prism into every open Antigravity window over CDP.
+// Inject Slate (agy-slate) into every open Antigravity window over CDP.
 //
 //   node inject.js           one-shot: inject now and exit
 //   node inject.js --watch   daemon mode: auto-inject into new/reloaded windows
@@ -573,7 +573,7 @@ async function injectOnce() {
       } else if (!memoryPanelEnabled && MEMORY_PANEL_REMOVE_EXPRESSION) {
         await session.evaluate(MEMORY_PANEL_REMOVE_EXPRESSION).catch(() => {});
       }
-      log(`[✓] ${shortTitle(page)} (obsidian-prism ${res.version} · status: ${res.status})`);
+      log(`[✓] ${shortTitle(page)} (agy-slate ${res.version} · status: ${res.status})`);
     } catch (err) {
       log(`[!] Skipped window ${shortTitle(page)}: ${err.message}`);
     } finally {
@@ -625,7 +625,7 @@ async function watch() {
     fs.writeFileSync(LOG_FILE, '', { encoding: 'utf8', mode: 0o600 });
     try { fs.chmodSync(LOG_FILE, 0o600); } catch {}
   } catch {}
-  log(`[*] Obsidian Prism watch mode started (PID ${process.pid})`);
+  log(`[*] Slate (agy-slate) watch mode started (PID ${process.pid})`);
 
   const attached = new Map();
   let omniServer = null;
@@ -1234,7 +1234,7 @@ async function watch() {
         await session.send('Runtime.addBinding', { name: MEMORY_BINDING }).catch(() => {});
       }
       const res = await apply(entry);
-      log(`[✓] Injected obsidian-prism: ${shortTitle(page)} (${res.status})`);
+      log(`[✓] Injected agy-slate: ${shortTitle(page)} (${res.status})`);
     } catch (err) {
       const entry = attached.get(page.id);
       if (entry) {

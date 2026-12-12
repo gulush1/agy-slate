@@ -391,7 +391,7 @@ html[data-ag-cs-style]:not(#_) :is(
   transition: none !important;
 }
 
-html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-motion="off"]) {
+html[data-ag-cs-style]:not([data-ag-cs-motion="off"]) {
   --ag-ease-out: cubic-bezier(.165, .84, .44, 1);
   --ag-ease-standard: cubic-bezier(.32, .72, 0, 1);
 }

@@ -1,28 +1,35 @@
 {
-  "name": "obsidian-prism",
-  "version": "1.0.8-beta.2",
-  "description": "Obsidian Prism — Modular Optical UI & Workbench Suite for Antigravity. Daylight Crystal & Smoked Obsidian palettes, 512K telemetry vial, reasoning effort slider, inline diff, Omni file viewer, and Studio dashboard.",
+  "name": "agy-slate",
+  "version": "1.1.0",
+  "description": "Slate (agy-slate) — Matte Optical UI, 512K Context Monitor, Native Memory Suite & Workbench Enhancer for Google Antigravity.",
   "license": "GPL-3.0-only",
-  "author": "RMvdesi",
+  "author": "gulush1",
   "private": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/RMvdesi/obsidian-prism.git"
+    "url": "git+https://github.com/gulush1/agy-slate.git"
   },
-  "homepage": "https://github.com/RMvdesi/obsidian-prism#readme",
+  "homepage": "https://github.com/gulush1/agy-slate#readme",
   "bugs": {
-    "url": "https://github.com/RMvdesi/obsidian-prism/issues"
+    "url": "https://github.com/gulush1/agy-slate/issues"
   },
   "engines": {
     "node": ">=22.0.0"
   },
   "keywords": [
     "antigravity",
-    "theme",
-    "optical-ui",
+    "antigravity-ide",
+    "antigravity-theme",
+    "antigravity-plugin",
+    "agy-slate",
+    "claude-style",
+    "dark-theme",
+    "matte-ui",
+    "context-window",
+    "ai-ide",
     "telemetry",
-    "inline-diff",
-    "omni-viewer"
+    "gemini",
+    "obsidian-prism"
   ],
   "scripts": {
     "build:css": "node tools/build-css.cjs",

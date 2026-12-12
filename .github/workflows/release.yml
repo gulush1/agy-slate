@@ -1,0 +1,131 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Read and verify version
+        id: meta
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version v${VERSION}"
+            exit 1
+          fi
+
+      - name: Verify version parity
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const want = process.env.VERSION;
+          const grab = (file, re) => {
+            const m = re.exec(fs.readFileSync(file, 'utf8'));
+            return m ? m[1] : null;
+          };
+          const found = {
+            'package.json': JSON.parse(fs.readFileSync('package.json', 'utf8')).version,
+            'plugin.json': JSON.parse(fs.readFileSync('plugin.json', 'utf8')).version,
+            'cdp.js PLUGIN_VERSION': grab('cdp.js', /const\s+PLUGIN_VERSION\s*=\s*['"]([^'"]+)['"]/),
+            'ui-runtime.js VERSION': grab('ui-runtime.js', /const\s+VERSION\s*=\s*['"]([^'"]+)['"]/),
+            'omni-client.js VERSION': grab('vendor/omni-viewer/omni-client.js', /const\s+VERSION\s*=\s*['"]([^'"]+)['"]/),
+            'omni-server.mjs OMNI_VERSION': grab('vendor/omni-viewer/omni-server.mjs', /OMNI_VERSION\s*=\s*['"]([^'"]+)['"]/),
+          };
+          let bad = false;
+          for (const [name, ver] of Object.entries(found)) {
+            if (ver !== want) {
+              console.log(`::error::${name} is ${ver}, expected ${want}`);
+              bad = true;
+            } else {
+              console.log(`ok ${name} = ${ver}`);
+            }
+          }
+          if (bad) process.exit(1);
+          EOF
+
+      - name: Build CSS
+        run: npm run build:css
+
+      - name: Run tests
+        run: npm test
+
+      - name: Stage clean release bundle
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          STAGE_DIR="/tmp/agy-slate-release/agy-slate"
+          rm -rf /tmp/agy-slate-release dist
+          mkdir -p "$STAGE_DIR" dist
+
+          for file in \
+            package.json \
+            plugin.json \
+            LICENSE \
+            NOTICE \
+            THIRD_PARTY_NOTICES.md \
+            README.md \
+            README.zh-CN.md \
+            style.css \
+            config.example.json \
+            inject.bat \
+            watch.bat \
+            remove.bat
+          do
+            if [ -f "$file" ]; then
+              cp -f "$file" "$STAGE_DIR/"
+            fi
+          done
+
+          for js_file in ./*.js; do
+            if [ -f "$js_file" ]; then
+              cp -f "$js_file" "$STAGE_DIR/"
+            fi
+          done
+
+          for dir in assets lib sidecars src tools vendor; do
+            if [ -d "$dir" ]; then
+              cp -R "$dir" "$STAGE_DIR/"
+            fi
+          done
+
+          find "$STAGE_DIR" -name '*.log' -delete
+          find "$STAGE_DIR" -type d \( -name 'test' -o -name '.git' -o -name '.github' \) -prune -exec rm -rf {} +
+
+          for req in package.json plugin.json tools/install-plugin.cjs style.css cdp.js; do
+            if [ ! -f "$STAGE_DIR/$req" ]; then
+              echo "::error::Missing required release file: $req"
+              exit 1
+            fi
+          done
+
+          (cd "$STAGE_DIR" && zip -rq "${GITHUB_WORKSPACE}/dist/agy-slate-v${VERSION}.zip" .)
+          (cd dist && sha256sum "agy-slate-v${VERSION}.zip" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: Slate v${{ steps.meta.outputs.version }}
+          generate_release_notes: true
+          files: |
+            dist/agy-slate-v${{ steps.meta.outputs.version }}.zip
+            dist/SHA256SUMS.txt

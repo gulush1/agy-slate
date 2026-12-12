@@ -28,15 +28,15 @@ test('parseMarkdown parses 4-backtick carousel with 5 Windows C:/ images, captio
     '# Walkthrough Gallery',
     '',
     '````carousel',
-    '![Hero Banner Light](C:/Users/vital/Pictures/walkthrough/01-hero-light.png)',
+    '![Hero Banner Light](C:/Users/demo/Pictures/walkthrough/01-hero-light.png)',
     '<!-- slide -->',
-    '![Sidebar Navigation Dark](C:/Users/vital/Pictures/walkthrough/02-sidebar-dark.png)',
+    '![Sidebar Navigation Dark](C:/Users/demo/Pictures/walkthrough/02-sidebar-dark.png)',
     '<!-- slide -->',
-    '![Telemetry Vial 512K](C:/Users/vital/Pictures/walkthrough/03-telemetry-vial.png)',
+    '![Telemetry Vial 512K](C:/Users/demo/Pictures/walkthrough/03-telemetry-vial.png)',
     '<!-- slide -->',
-    '![Omni File Viewer](C:/Users/vital/Pictures/walkthrough/04-omni-viewer.png)',
+    '![Omni File Viewer](C:/Users/demo/Pictures/walkthrough/04-omni-viewer.png)',
     '<!-- slide -->',
-    '![](C:/Users/vital/Pictures/walkthrough/05-settings-modal.png)',
+    '![](C:/Users/demo/Pictures/walkthrough/05-settings-modal.png)',
     '',
     'Settings Modal Fallback Caption',
     '````',
@@ -69,7 +69,7 @@ test('parseMarkdown parses 4-backtick carousel with 5 Windows C:/ images, captio
     assert.ok(html.includes(`data-slide-i="${i}" data-slide-cap="${cap}"`), `Missing slide ${i} caption "${cap}"`);
     assert.ok(html.includes(`<div class="ag-md-car-grid-cap">${cap}</div>`), `Missing grid caption "${cap}"`);
     assert.ok(html.includes(`title="${cap}"`), `Missing thumb tooltip "${cap}"`);
-    assert.ok(html.includes(`C:/Users/vital/Pictures/walkthrough/0${i + 1}-`), `Missing Windows image path ${i + 1}`);
+    assert.ok(html.includes(`C:/Users/demo/Pictures/walkthrough/0${i + 1}-`), `Missing Windows image path ${i + 1}`);
   }
   assert.ok(html.includes('<span class="ag-md-car-cap">Hero Banner Light</span>'));
   assert.ok(html.includes('data-ag-thumb="1"'));
@@ -400,14 +400,14 @@ test('parseMarkdown handles YAML frontmatter, headings h1..h6, GitHub alerts (en
 
   // 7. Local file:/// links with #L10-L45
   const linkMd = [
-    '[md-reader.js](file:///C:/Users/vital/.gemini/antigravity/scratch/obsidian-prism/md-reader.js#L10-L45)',
+    '[md-reader.js](file:///C:/Users/demo/.gemini/antigravity/scratch/obsidian-prism/md-reader.js#L10-L45)',
     'and [cdp.js#L50](C:/repo/cdp.js#L50)',
     'and [docs](https://example.com/guide).',
   ].join(' ');
   const linkHtml = parseMarkdown(linkMd, { lang: 'en' }).html;
   assert.ok(
     linkHtml.includes(
-      'class="ag-md-file-link" data-ag-md-link="file:///C:/Users/vital/.gemini/antigravity/scratch/obsidian-prism/md-reader.js#L10-L45"'
+      'class="ag-md-file-link" data-ag-md-link="file:///C:/Users/demo/.gemini/antigravity/scratch/obsidian-prism/md-reader.js#L10-L45"'
     )
   );
   assert.ok(linkHtml.includes('<span>md-reader.js</span><span class="ag-md-line-badge">L10-L45</span>'));

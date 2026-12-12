@@ -1,4 +1,4 @@
-// Obsidian Prism — Clean Accordion Settings Panel & Config Backup Module
+// Slate (agy-slate) — Clean Accordion Settings Panel & Config Backup Module
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : window);
@@ -13,7 +13,7 @@
   const STORAGE_SETTINGS_SUBTAB_KEY = 'ag-prism:settings-subtab';
   const SETTINGS_STYLE_ID = 'ag-prism-settings-v101-css';
   const SETTINGS_FALLBACK_CSS = '.ag-cs-settings-fold-body:not(.is-open),.ag-cs-settings-group[hidden]{display:none!important}';
-  const FALLBACK_BRAND_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3L3 19h18L12 3z"/><path d="M12 3v16"/></svg>';
+  const FALLBACK_BRAND_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 3 21 8 12 13 3 8 12 3"/><polyline points="3 12.5 12 17.5 21 12.5"/><polyline points="3 17 12 22 21 17"/></svg>';
   const CHEVRON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>';
   const PRISM_STORAGE_KEYS = [
     'ag-prism:config', 'ag-prism:lastFileConfig', 'agClaudeStyle.settings.v3', 'ag-claude-style:config',
@@ -36,7 +36,7 @@
     codeFont: mkSp(['default', 'jetbrains', 'cascadia', 'sfmono']),
     codeLigatures: S_F,
     homeLayout: mkSp(['studio', 'classic', 'off']),
-    language: mkSp(['auto', 'en', 'ru'], 'auto'),
+    language: mkSp(['auto', 'en', 'ru', 'zh'], 'auto'),
     composerRestyle: S_T,
     placeholderStyle: mkSp(['studio', 'host']),
     smoothCaret: S_T,
@@ -53,6 +53,7 @@
     omniModule: S_ON,
     execVizModule: S_ON,
     linkTarget: mkSp(['builtin', 'external']),
+    autoUpdate: S_T,
   });
 
   const MASCOT_SPECIES = O.freeze(['c', 'k', 'w']);
@@ -128,7 +129,7 @@
       if (!s) return { valid: false };
       if (s === 'auto') return { valid: true, value: 'auto' };
       const normFn = G.__agCsI18nCore?.normalizeLanguage;
-      return { valid: true, value: isFn(normFn) ? normFn(val, 'en') : /^ru(?:$|[-_])/i.test(s) ? 'ru' : 'en' };
+      return { valid: true, value: isFn(normFn) ? normFn(val, 'en') : /^ru(?:$|[-_])/i.test(s) ? 'ru' : /^(?:zh(?:$|[-_.@])|chinese$|中文$|简体中文$)/i.test(s) ? 'zh' : 'en' };
     }
     if ((key === 'omniModule' || key === 'execVizModule') && typeof val === 'boolean') val = val ? 'on' : 'off';
     if (typeof spec.default === 'boolean' && typeof val === 'string') {
@@ -138,13 +139,13 @@
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
   }
 
-  function buildSanitizedConfigExport(currentSettings = {}, _unused = null, version = '1.0.8-beta.2') {
+  function buildSanitizedConfigExport(currentSettings = {}, _unused = null, version = '1.1.0') {
     const settings = {};
     for (const [k, spec] of O.entries(PRISM_SETTINGS_SCHEMA)) {
       const c = sanitizeKeyVal(k, currentSettings[k]);
       settings[k] = c.valid ? c.value : spec.default;
     }
-    return { schema: 'obsidian-prism-config-v1', version: String(version || '1.0.8-beta.2'), exportedAt: new Date().toISOString(), settings };
+    return { schema: 'obsidian-prism-config-v1', version: String(version || '1.1.0'), exportedAt: new Date().toISOString(), settings };
   }
 
   function validateImportedConfigJson(rawInput) {
@@ -225,7 +226,7 @@
     const onOff = [[true, U('onLabel', 'On')], [false, U('offLabel', 'Off')]];
     const autoOnOff = [['auto', U('optAutoCoexist', 'Auto')], ['on', U('onLabel', 'On')], ['off', U('offLabel', 'Off')]];
     const onOffStr = autoOnOff.slice(1);
-    const langOpts = (i18nCore?.LANG_OPTIONS || [{ id: 'auto', label: 'Auto' }, { id: 'en', label: 'English' }, { id: 'ru', label: 'Русский' }])
+    const langOpts = (i18nCore?.LANG_OPTIONS || [{ id: 'auto', label: 'Auto' }, { id: 'en', label: 'English' }, { id: 'ru', label: 'Русский' }, { id: 'zh', label: '简体中文' }])
       .map((o) => [o.id, o.id === 'auto' ? U('optAutoCoexist', o.label) : o.label]);
     const RS = (key, opts, s = key[0].toUpperCase() + key.slice(1)) => ({ key, title: U(`set${s}Title`, key), desc: U(`set${s}Desc`), opts });
     const R = (key, tk, dk, opts) => ({ key, title: U(tk, key), desc: U(dk), opts });
@@ -275,7 +276,7 @@
 
   function mountOrSyncSettingsSection(ctx) {
     const {
-      version = '1.0.8-beta.2', getLang, uiText, i18nCore, formatSettingsSummary,
+      version = '1.1.0', getLang, uiText, i18nCore, formatSettingsSummary,
       resolveSettingRowActiveValue, isSettingButtonMatch, saveSetting, saveSettingsBatch,
       handledGroupClicks, runGuardedMut,
     } = ctx || {};
@@ -371,6 +372,14 @@
           : u.setLightPresetDesc || '';
         if (lpDescEl.textContent !== lpText) lpDescEl.textContent = lpText;
       }
+      const autoBtn = qs(rootEl, '[data-ag-cs-upd-action="auto"]');
+      if (autoBtn) {
+        const onAuto = isSwitchValOn(effVal('autoUpdate', l));
+        const lbl = onAuto ? (u.updAutoOn || 'Auto: On') : (u.updAutoOff || 'Auto: Off');
+        if (autoBtn.textContent !== lbl) autoBtn.textContent = lbl;
+        sa(autoBtn, 'aria-pressed', onAuto);
+        if (onAuto) sa(autoBtn, 'data-primary', '1'); else ra(autoBtn, 'data-primary');
+      }
     };
 
     const installDetachObserver = (targetSec) => {
@@ -442,7 +451,7 @@
       sa(foldHead, 'aria-expanded', initOpen);
       sa(foldHead, 'aria-label', initOpen ? ui.foldCollapseHint || 'Collapse' : ui.foldExpandHint || 'Expand');
       const brandMark = mkEl('span', 'ag-cs-settings-brand-mark'); sa(brandMark, 'aria-hidden', 'true'); brandMark.innerHTML = renderObsidianPrismBrandSvg();
-      const foldLeft = ap(mkEl('span', 'ag-cs-settings-fold-left'), brandMark, mkEl('h3', '', ui.sectionTitle || 'Obsidian Prism'), mkEl('span', 'ag-cs-settings-ver', `v${version}`));
+      const foldLeft = ap(mkEl('span', 'ag-cs-settings-fold-left'), brandMark, mkEl('h3', '', ui.sectionTitle || 'Slate'), mkEl('span', 'ag-cs-settings-ver', `v${version}`));
       const chevron = mkEl('span', 'ag-cs-settings-fold-chevron'); sa(chevron, 'data-ag-cs-chevron'); sa(chevron, 'aria-hidden', 'true'); chevron.innerHTML = CHEVRON_SVG;
       ap(foldHead, foldLeft, ap(mkEl('span', 'ag-cs-settings-fold-right'), foldSummaryEl, chevron));
       const foldBody = mkEl('div', initOpen ? 'ag-cs-settings-fold-body is-open' : 'ag-cs-settings-fold-body');
@@ -544,6 +553,70 @@
 
           const cfgGrp = mkEl('div', 'ag-cs-settings-group'); sa(cfgGrp, 'data-ag-cs-group', 'config');
           groupElsById.set('config', cfgGrp);
+
+          const updBox = mkEl('div', 'ag-cs-about-box'); sa(updBox, 'data-ag-cs-updates', '1');
+          const updHint = mkEl('span', 'ag-cs-cfg-hint', 'gulush1/agy-slate'); sa(updHint, 'data-ag-cs-upd-status');
+          const setUpdStatus = (msg, tone = '') => mutate(() => { updHint.textContent = msg; if (tone) sa(updHint, 'data-tone', tone); else ra(updHint, 'data-tone'); });
+          const autoBtn = mkB('ag-cs-thought-btn', U('updAutoOn', 'Auto: On'), 'data-ag-cs-upd-action', 'auto');
+          const checkBtn = mkB('ag-cs-thought-btn', U('updCheckBtn', 'Check'), 'data-ag-cs-upd-action', 'check');
+          const installBtn = mkB('ag-cs-thought-btn', U('updInstallBtn', 'Update'), 'data-ag-cs-upd-action', 'apply');
+          sa(installBtn, 'data-primary', '1'); setVis(installBtn, false);
+          const applyUpdRes = (r, isCheck = false) => {
+            if (!sec.isConnected) return;
+            const uNow = uiText(getLang()) || {}, repo = r?.repo || 'gulush1/agy-slate';
+            if (r?.applying) {
+              installBtn.disabled = true; checkBtn.disabled = true;
+              setUpdStatus(uNow.updInstalling || 'Downloading & installing…');
+              return;
+            }
+            if (r?.updateAvailable) {
+              mutate(() => setVis(installBtn, true));
+              setUpdStatus(`${uNow.updAvailable || 'Update available'}: v${r.latestVersion || ''}`, 'ok');
+              return;
+            }
+            mutate(() => setVis(installBtn, false));
+            if (r?.offline) setUpdStatus(isCheck ? (uNow.updOffline || 'Updater offline') : repo, isCheck ? 'err' : '');
+            else if (r?.ok) setUpdStatus(`${uNow.updUpToDate || 'Up to date'} (${repo})`);
+            else if (r?.error && isCheck) setUpdStatus(`${uNow.updErr || 'Update check failed'}: ${r.error}`, 'err');
+            else setUpdStatus(repo);
+          };
+          onClk(autoBtn, () => {
+            const cur = isSwitchValOn(effVal('autoUpdate', getLang()));
+            applyBatch({ autoUpdate: !cur });
+            if (sec.isConnected) {
+              const lNow = getLang();
+              syncRootState(sec, lNow, uiText(lNow) || ui);
+            }
+          });
+          onClk(checkBtn, () => {
+            const br = getWin()?.__agPrismUsageBridge, uNow = uiText(getLang()) || {};
+            if (!isFn(br?.updater)) { setUpdStatus(uNow.updOffline || 'Updater offline', 'err'); return; }
+            checkBtn.disabled = true;
+            setUpdStatus(uNow.updChecking || 'Checking GitHub…');
+            Promise.resolve(br.updater({ op: 'check' })).then((r) => applyUpdRes(r, true)).catch(() => {
+              if (sec.isConnected) setUpdStatus((uiText(getLang()) || {}).updErr || 'Update check failed', 'err');
+            }).finally(() => { checkBtn.disabled = false; });
+          });
+          onClk(installBtn, () => {
+            const br = getWin()?.__agPrismUsageBridge, uNow = uiText(getLang()) || {};
+            if (!isFn(br?.updater)) { setUpdStatus(uNow.updOffline || 'Updater offline', 'err'); return; }
+            installBtn.disabled = true; checkBtn.disabled = true;
+            setUpdStatus(uNow.updInstalling || 'Downloading & installing…');
+            Promise.resolve(br.updater({ op: 'apply' }, 120000)).then((r) => {
+              if (!sec.isConnected) return;
+              const u2 = uiText(getLang()) || {};
+              if (r?.ok || r?.disposed) {
+                mutate(() => setVis(installBtn, false));
+                setUpdStatus(r?.alreadyLatest ? `${u2.updUpToDate || 'Up to date'} (${r.repo || 'gulush1/agy-slate'})` : (u2.updApplied || 'Updated — hot-reloading…'), 'ok');
+              } else setUpdStatus(r?.offline ? (u2.updOffline || 'Updater offline') : `${u2.updErr || 'Update check failed'}: ${r?.error || 'error'}`, 'err');
+            }).catch(() => {
+              if (sec.isConnected) setUpdStatus((uiText(getLang()) || {}).updErr || 'Update check failed', 'err');
+            }).finally(() => { installBtn.disabled = false; checkBtn.disabled = false; });
+          });
+          ap(updBox, ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-cfg-meta'), mkEl('span', 'ag-cs-cfg-title', `${U('updTitle', 'Updates')} · v${version}`), updHint), ap(mkEl('div', 'ag-cs-thought-btn-group'), autoBtn, checkBtn, installBtn)));
+          const brInit = getWin()?.__agPrismUsageBridge;
+          if (isFn(brInit?.updater)) Promise.resolve(brInit.updater({ op: 'status' }, 4000)).then((r) => applyUpdRes(r, false)).catch(() => {});
+
           const cfgBox = mkEl('div', 'ag-cs-about-box'); sa(cfgBox, 'data-ag-cs-config', '1');
           const cfgHint = mkEl('span', 'ag-cs-cfg-hint', U('cfgToolbarHint', 'Export settings to JSON, import a backup, or reset defaults.'));
           sa(cfgHint, 'data-ag-cs-cfg-status');
@@ -564,7 +637,7 @@
             try {
               if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && isFn(URL.createObjectURL)) {
                 const url = URL.createObjectURL(new Blob([jsonStr], { type: 'application/json;charset=utf-8' }));
-                const dl = mkEl('a'); dl.href = url; dl.download = `obsidian-prism-settings-v${version}.json`;
+                const dl = mkEl('a'); dl.href = url; dl.download = `agy-slate-settings-v${version}.json`;
                 dl.click?.(); setTimeout(() => URL.revokeObjectURL(url), 1500);
               } else win?.navigator?.clipboard?.writeText?.(jsonStr);
             } catch { try { win?.navigator?.clipboard?.writeText?.(jsonStr); } catch {} }
@@ -602,7 +675,7 @@
           onClk(resetBtn, () => applyRestoredPatch(getDefaultSettingsPatch(true), 'cfgResetOk', 'Reset'));
 
           ap(cfgBox, ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-cfg-meta'), mkEl('span', 'ag-cs-cfg-title', U('cfgToolbarTitle', 'Config')), cfgHint), ap(mkEl('div', 'ag-cs-thought-btn-group'), exportBtn, importBtn, resetBtn)));
-          ap(groupsWrap, ap(cfgGrp, mkEl('div', 'ag-cs-settings-subhead', U('grpConfig', 'Configuration Backup & Reset')), cfgBox));
+          ap(groupsWrap, ap(cfgGrp, mkEl('div', 'ag-cs-settings-subhead', U('grpConfig', 'Configuration Backup & Reset')), updBox, cfgBox));
           ap(foldBody, groupsWrap);
 
           applySubTab(activeSubTab);

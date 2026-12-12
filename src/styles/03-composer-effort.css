@@ -1397,17 +1397,16 @@ html[data-ag-cs-style] {
   }
 }
 
-html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+html[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] {
   &[data-ag-cs-composer="on"] {
     & .surface-composer-card:not(.agy-floating-composer-pill .surface-composer-card) > div.relative.w-full > div.w-full.rounded-lg {
-      background-color: #303030 !important;
       border: 0 !important;
       border-radius: 14px !important;
-      box-shadow: 0 4px 20px rgba(0, 0, 0, .14), inset 0 0 0 1px rgba(255, 255, 255, .08) !important;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, .14), inset 0 0 0 1px var(--ag-cs-border-2) !important;
       transition: none !important;
 
       &:focus-within {
-        box-shadow: 0 4px 20px rgba(0, 0, 0, .18), inset 0 0 0 1px rgba(255, 255, 255, .15) !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, .18), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent) !important;
       }
     }
 
@@ -1419,24 +1418,11 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
     }
 
-    & .agy-composer-footer > div.flex-1 > button[aria-haspopup="menu"]:hover,
-    & .agy-composer-footer [data-tooltip-id="input-send-button-record-tooltip"]:hover,
-    & .agy-composer-footer [data-testid="voice-start-button"]:hover,
-    & :is([data-testid="send-button"]:not(:disabled), [data-testid="input-cancel-button"]):hover {
-      background-color: rgba(255, 255, 255, .075) !important;
-    }
-
     & .agy-composer-footer > div.flex-1 > button[aria-haspopup="menu"]:not(:disabled):active,
     & .agy-composer-footer [data-tooltip-id="input-send-button-record-tooltip"]:not(:disabled):active,
     & .agy-composer-footer [data-testid="voice-start-button"]:not(:disabled):active,
     & :is([data-testid="send-button"], [data-testid="input-cancel-button"]):not(:disabled):active {
       transition-duration: 0ms !important;
-    }
-
-    & [data-testid="send-button"]::after {
-      --_m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat;
-      mask: var(--_m) !important;
-      -webkit-mask: var(--_m) !important;
     }
 
     & .agy-composer-footer :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]),
@@ -1445,13 +1431,6 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button {
       border-radius: 7px !important;
       transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
-    }
-
-    & .agy-composer-footer :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):is(:hover, [aria-expanded="true"]),
-    & .agy-composer-footer > div.flex-1 > div.flex button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):hover,
-    & .agy-composer-footer > div.shrink-0:not(#ag-prism-pulse-bar):not([data-ag-prism-pulse-bar]):not(#ag-pulse-status-bar) > div.flex > div button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]):hover,
-    & #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button:hover {
-      background-color: rgba(255, 255, 255, .075) !important;
     }
 
     & .agy-composer-footer :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):active,
@@ -1464,21 +1443,56 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
 
   & :is(.agy-scroll-bottom, button[aria-label="Scroll to Bottom"]) {
     border-radius: var(--ag-cs-r-btn, 8px) !important;
+    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1) !important;
+
+    &:active {
+      transition-duration: 0ms !important;
+    }
+  }
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+  &[data-ag-cs-composer="on"] {
+    & .surface-composer-card:not(.agy-floating-composer-pill .surface-composer-card) > div.relative.w-full > div.w-full.rounded-lg {
+      background-color: #303030 !important;
+
+      &:focus-within {
+        box-shadow: 0 4px 20px rgba(0, 0, 0, .18), inset 0 0 0 1px rgba(255, 255, 255, .15) !important;
+      }
+    }
+
+    & .agy-composer-footer > div.flex-1 > button[aria-haspopup="menu"]:hover,
+    & .agy-composer-footer [data-tooltip-id="input-send-button-record-tooltip"]:hover,
+    & .agy-composer-footer [data-testid="voice-start-button"]:hover,
+    & :is([data-testid="send-button"]:not(:disabled), [data-testid="input-cancel-button"]):hover {
+      background-color: rgba(255, 255, 255, .075) !important;
+    }
+
+    & [data-testid="send-button"]::after {
+      --_m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.5 6.5v5a2 2 0 0 1-2 2H5.5m0 0 4-4m-4 4 4 4'/%3E%3C/svg%3E") center/contain no-repeat;
+      mask: var(--_m) !important;
+      -webkit-mask: var(--_m) !important;
+    }
+
+    & .agy-composer-footer :is([data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):is(:hover, [aria-expanded="true"]),
+    & .agy-composer-footer > div.flex-1 > div.flex button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]):not(:disabled, [aria-disabled="true"], [data-disabled=""], [data-disabled="true"]):hover,
+    & .agy-composer-footer > div.shrink-0:not(#ag-prism-pulse-bar):not([data-ag-prism-pulse-bar]):not(#ag-pulse-status-bar) > div.flex > div button:not([data-tooltip-id="input-send-button-record-tooltip"]):not([data-testid^="send-button"]):not([data-testid="input-cancel-button"]):hover,
+    & #antigravity\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"] button:hover {
+      background-color: rgba(255, 255, 255, .075) !important;
+    }
+  }
+
+  & :is(.agy-scroll-bottom, button[aria-label="Scroll to Bottom"]) {
     background-color: #303030 !important;
     background-image: none !important;
     border: 1px solid rgba(255, 255, 255, .10) !important;
     box-shadow: 0 4px 14px rgba(0, 0, 0, .32) !important;
     color: rgba(255, 255, 255, .72) !important;
-    transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1) !important;
 
     &:hover {
       background-color: #3A3A3A !important;
       border-color: rgba(255, 255, 255, .16) !important;
       color: rgba(255, 255, 255, .95) !important;
-    }
-
-    &:active {
-      transition-duration: 0ms !important;
     }
   }
 }

@@ -1,12 +1,12 @@
 "use strict";
 
 /**
- * Obsidian Prism 原生自启动插件一键同步安装器 (tools/install-plugin.cjs)
+ * Slate (agy-slate) 原生自启动插件一键同步安装器 (tools/install-plugin.cjs)
  *
  * 职责：
- * 1. 将 obsidian-prism 完整同步部署至 ~/.gemini/config/plugins/obsidian-prism
+ * 1. 将 agy-slate 完整同步部署至 ~/.gemini/config/plugins/agy-slate
  *    （含 plugin.json、assets/logo.svg、THIRD_PARTY_NOTICES.md、sidecars/daemon/sidecar.json、全部运行时与 vendor/）；
- * 2. 自动停用并清理旧临时插件目录 ~/.gemini/config/plugins/antigravity-prism（若存在用户配置则平滑迁入新目录）；
+ * 2. 自动停用并清理旧插件目录 ~/.gemini/config/plugins/{obsidian-prism,antigravity-prism}（若存在用户配置与更新状态则平滑迁入新目录）；
  * 3. 写入 repo-meta.json 链接本地 Git 源码目录，支持设置面板「检查 / 同步 Git 更新」；
  * 4. 通过 PowerShell Start-Process -WindowStyle Hidden 脱离终端 Job Object 确保后台守护实例已启动并接管当前 CDP 窗口！
  */
@@ -47,18 +47,36 @@ function pathsEqual(a, b, platform = process.platform) {
   return platform === "win32" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
 }
 
+const LEGACY_PLUGIN_DIR_NAMES = Object.freeze(["obsidian-prism", "antigravity-prism"]);
+
 function getDefaultPluginTargetDir() {
-  return path.join(os.homedir(), ".gemini", "config", "plugins", "obsidian-prism");
+  return path.join(os.homedir(), ".gemini", "config", "plugins", "agy-slate");
 }
 
-function getLegacyTempPluginDir(targetDir = getDefaultPluginTargetDir(), platform = process.platform) {
-  const parent = path.dirname(path.resolve(targetDir));
-  const candidate = path.join(parent, "antigravity-prism");
-  if (pathsEqual(candidate, targetDir, platform)) {
-    return null;
+function getLegacyPluginDirs(targetDir = getDefaultPluginTargetDir(), platform = process.platform) {
+  const resolvedTarget = path.resolve(targetDir);
+  const parent = path.dirname(resolvedTarget);
+  const dirs = [];
+  for (const name of LEGACY_PLUGIN_DIR_NAMES) {
+    const candidate = path.join(parent, name);
+    if (!pathsEqual(candidate, resolvedTarget, platform)) {
+      dirs.push(candidate);
+    }
   }
-  return candidate;
+  return dirs;
 }
+
+function getLegacyPluginDir(targetDir = getDefaultPluginTargetDir(), platform = process.platform) {
+  const candidates = getLegacyPluginDirs(targetDir, platform);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates[0] || null;
+}
+
+const getLegacyTempPluginDir = getLegacyPluginDir;
 
 function resolveHostGeminiConfigDir(targetDir, explicitHostDir = null, platform = process.platform) {
   if (explicitHostDir) return path.resolve(explicitHostDir);
@@ -109,7 +127,7 @@ function isAllowedTelemetryOverrideDir(candidatePath, hostConfigDir = null) {
     .split(/[\\/]+/)
     .filter(Boolean)
     .map((s) => s.toLowerCase());
-  return segments.includes("telemetry") || segments.includes("obsidian-prism");
+  return segments.includes("telemetry") || segments.includes("agy-slate") || segments.includes("obsidian-prism");
 }
 
 function resolveTelemetryDir(hostConfigDir, explicitTelemetryDir = null) {
@@ -148,7 +166,7 @@ function isAllowedAddonsOverrideDir(candidatePath, hostConfigDir = null) {
     .split(/[\\/]+/)
     .filter(Boolean)
     .map((s) => s.toLowerCase());
-  return segments.includes("addons") || segments.includes("obsidian-prism");
+  return segments.includes("addons") || segments.includes("agy-slate") || segments.includes("obsidian-prism");
 }
 
 function resolveAddonsDir(hostConfigDir, explicitAddonsDir = null) {
@@ -453,13 +471,30 @@ function syncHostPluginRegistry(configDir, enable) {
         }
       }
       hostObj.plugins = hostObj.plugins && typeof hostObj.plugins === "object" && !Array.isArray(hostObj.plugins) ? hostObj.plugins : {};
-      const prevEntry = hostObj.plugins["obsidian-prism"];
-      hostObj.plugins["obsidian-prism"] =
-        prevEntry && typeof prevEntry === "object" && !Array.isArray(prevEntry)
-          ? { ...prevEntry, enabled: true }
-          : { enabled: true };
-      if (hostObj.plugins["antigravity-prism"]) {
+      const rawPrevAgySlate = hostObj.plugins["agy-slate"];
+      const prevAgySlate =
+        rawPrevAgySlate && typeof rawPrevAgySlate === "object" && !Array.isArray(rawPrevAgySlate)
+          ? rawPrevAgySlate
+          : null;
+      const rawPrevObsidianPrism = hostObj.plugins["obsidian-prism"];
+      const prevObsidianPrism =
+        rawPrevObsidianPrism && typeof rawPrevObsidianPrism === "object" && !Array.isArray(rawPrevObsidianPrism)
+          ? rawPrevObsidianPrism
+          : null;
+      hostObj.plugins["agy-slate"] = { ...(prevAgySlate || prevObsidianPrism || {}), enabled: true };
+      if ("obsidian-prism" in hostObj.plugins) {
+        delete hostObj.plugins["obsidian-prism"];
+      }
+      if ("antigravity-prism" in hostObj.plugins) {
         delete hostObj.plugins["antigravity-prism"];
+      }
+      if (hostObj.sidecars && typeof hostObj.sidecars === "object" && !Array.isArray(hostObj.sidecars)) {
+        if ("obsidian-prism/daemon" in hostObj.sidecars) {
+          delete hostObj.sidecars["obsidian-prism/daemon"];
+        }
+        if ("antigravity-prism/daemon" in hostObj.sidecars) {
+          delete hostObj.sidecars["antigravity-prism/daemon"];
+        }
       }
       atomicWriteFileSync(hostConfigPath, JSON.stringify(hostObj, null, 2) + "\n", {
         encoding: "utf8",
@@ -474,13 +509,15 @@ function syncHostPluginRegistry(configDir, enable) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           let changed = false;
-          if (parsed.plugins && typeof parsed.plugins === "object") {
+          if (parsed.plugins && typeof parsed.plugins === "object" && !Array.isArray(parsed.plugins)) {
+            if ("agy-slate" in parsed.plugins) { delete parsed.plugins["agy-slate"]; changed = true; }
             if ("obsidian-prism" in parsed.plugins) { delete parsed.plugins["obsidian-prism"]; changed = true; }
             if ("antigravity-prism" in parsed.plugins) { delete parsed.plugins["antigravity-prism"]; changed = true; }
           }
-          if (parsed.sidecars && typeof parsed.sidecars === "object" && "obsidian-prism/daemon" in parsed.sidecars) {
-            delete parsed.sidecars["obsidian-prism/daemon"];
-            changed = true;
+          if (parsed.sidecars && typeof parsed.sidecars === "object" && !Array.isArray(parsed.sidecars)) {
+            if ("agy-slate/daemon" in parsed.sidecars) { delete parsed.sidecars["agy-slate/daemon"]; changed = true; }
+            if ("obsidian-prism/daemon" in parsed.sidecars) { delete parsed.sidecars["obsidian-prism/daemon"]; changed = true; }
+            if ("antigravity-prism/daemon" in parsed.sidecars) { delete parsed.sidecars["antigravity-prism/daemon"]; changed = true; }
           }
           if (changed) {
             atomicWriteFileSync(hostConfigPath, JSON.stringify(parsed, null, 2) + "\n", {
@@ -613,10 +650,10 @@ function normalizeMacosAntigravityAppPath(rawPath) {
   return normalized.toLowerCase().endsWith(".app") ? normalized : fallback;
 }
 
-function generateMacosLauncherInfoPlist(version = "1.0.8-beta.2") {
-  const safeShort = escapeXmlText(version || "1.0.8-beta.2");
-  const numericMatch = String(version || "1.0.8-beta.2").match(/^\d+(?:\.\d+){0,2}/);
-  const safeBundleVer = escapeXmlText(numericMatch ? numericMatch[0] : "1.0.8");
+function generateMacosLauncherInfoPlist(version = "1.1.0") {
+  const safeShort = escapeXmlText(version || "1.1.0");
+  const numericMatch = String(version || "1.1.0").match(/^\d+(?:\.\d+){0,2}/);
+  const safeBundleVer = escapeXmlText(numericMatch ? numericMatch[0] : "1.1.0");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -661,7 +698,7 @@ function generateMacosLauncherScript(targetApp = "/Applications/Antigravity.app"
     "#!/bin/sh",
     "set -eu",
     "",
-    "# Obsidian Prism lossless wrapper launcher (never modifies Antigravity.app)",
+    "# Slate (agy-slate) lossless wrapper launcher (never modifies Antigravity.app)",
     `PREFERRED_APP=${quotedTarget}`,
     "",
     "resolve_target_app() {",
@@ -737,7 +774,7 @@ function generateMacosLauncherScript(targetApp = "/Applications/Antigravity.app"
     "      cmd = $0",
     '      sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", cmd)',
     "      low = tolower(cmd)",
-    '      if (index(low, "sidecars/daemon/main.mjs") > 0 || index(low, "/daemon/main.mjs") > 0 || index(low, "sidecar_sdk") > 0 || index(low, "obsidian-prism") > 0 || index(low, "antigravity-prism") > 0 || index(low, "agy-claude-style") > 0 || index(low, "/watch.js") > 0) next',
+    '      if (index(low, "sidecars/daemon/main.mjs") > 0 || index(low, "/daemon/main.mjs") > 0 || index(low, "sidecar_sdk") > 0 || index(low, "agy-slate") > 0 || index(low, "obsidian-prism") > 0 || index(low, "antigravity-prism") > 0 || index(low, "agy-claude-style") > 0 || index(low, "/watch.js") > 0) next',
     "      if (index(low, macos_pfx) > 0 || index(low, fw_pfx) > 0) print pid",
     "    }",
     "  '",
@@ -773,14 +810,14 @@ function generateMacosLauncherScript(targetApp = "/Applications/Antigravity.app"
     "    *zh*|*ZH*|*cn*|*CN*)",
     '      PROMPT_BTN="立即重启并开启"',
     '      KEEP_BTN="保持现状"',
-    '      PROMPT_TITLE="Antigravity Prism"',
-    "      PROMPT_MSG=\"$(printf '检测到 Antigravity 当前正在运行，但未开启光学桥接端口（--remote-debugging-port=0）。\\n\\n是否温和重启 Antigravity 以激活 Obsidian Prism？')\"",
+    '      PROMPT_TITLE="Antigravity Slate"',
+    "      PROMPT_MSG=\"$(printf '检测到 Antigravity 当前正在运行，但未开启光学桥接端口（--remote-debugging-port=0）。\\n\\n是否温和重启 Antigravity 以激活 Slate (agy-slate)？')\"",
     "      ;;",
     "    *)",
-    '      PROMPT_BTN="Relaunch with Prism"',
+    '      PROMPT_BTN="Relaunch with Slate"',
     '      KEEP_BTN="Keep Running"',
-    '      PROMPT_TITLE="Antigravity Prism"',
-    "      PROMPT_MSG=\"$(printf 'Antigravity is currently running without --remote-debugging-port=0.\\n\\nGracefully relaunch Antigravity now to enable Obsidian Prism?')\"",
+    '      PROMPT_TITLE="Antigravity Slate"',
+    "      PROMPT_MSG=\"$(printf 'Antigravity is currently running without --remote-debugging-port=0.\\n\\nGracefully relaunch Antigravity now to enable Slate (agy-slate)?')\"",
     "      ;;",
     "  esac",
     '  USER_CHOICE="$(/usr/bin/osascript - "$PROMPT_MSG" "$PROMPT_TITLE" "$KEEP_BTN" "$PROMPT_BTN" <<\'APPLESCRIPT\' 2>/dev/null || true',
@@ -859,7 +896,11 @@ function isManagedMacosLauncherBundle(appPath) {
       const markerStat = fs.lstatSync(markerPath);
       if (!markerStat.isSymbolicLink() && markerStat.isFile()) {
         const parsed = JSON.parse(fs.readFileSync(markerPath, "utf8").replace(/^\uFEFF/, ""));
-        if (parsed && typeof parsed === "object" && parsed.managedBy === "obsidian-prism") {
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          (parsed.managedBy === "agy-slate" || parsed.managedBy === "obsidian-prism")
+        ) {
           return true;
         }
       }
@@ -917,9 +958,9 @@ function createMacosLosslessLauncher(opts = {}) {
   if (!version) {
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(opts.sourceDir || ROOT_DIR, "package.json"), "utf8"));
-      version = pkg?.version || "1.0.8-beta.2";
+      version = pkg?.version || "1.1.0";
     } catch {
-      version = "1.0.8-beta.2";
+      version = "1.1.0";
     }
   }
   const targetApp = normalizeMacosAntigravityAppPath(opts.targetApp || "/Applications/Antigravity.app");
@@ -929,7 +970,7 @@ function createMacosLosslessLauncher(opts = {}) {
   const launchScriptPath = path.join(macosDir, "launch");
 
   const markerObj = {
-    managedBy: "obsidian-prism",
+    managedBy: "agy-slate",
     bundleIdentifier: MACOS_LAUNCHER_BUNDLE_ID,
     version,
     targetApp,
@@ -1166,17 +1207,17 @@ function resolveLinuxLauncherTargetExe(opts = {}) {
   return "antigravity";
 }
 
-function generateLinuxLauncherDesktop({ targetExe = "antigravity", iconPath = "obsidian-prism", version = "1.0.8-beta.2" } = {}) {
+function generateLinuxLauncherDesktop({ targetExe = "antigravity", iconPath = "obsidian-prism", version = "1.1.0" } = {}) {
   const safeIcon = String(iconPath || "obsidian-prism").replace(/[\r\n]+/g, "").trim() || "obsidian-prism";
-  const safeVersion = String(version || "1.0.8-beta.2").replace(/[\r\n]+/g, "").trim() || "1.0.8-beta.2";
+  const safeVersion = String(version || "1.1.0").replace(/[\r\n]+/g, "").trim() || "1.1.0";
   const execToken = formatDesktopExecArg(targetExe);
   return [
     "[Desktop Entry]",
     "Version=1.0",
     "Type=Application",
     "Name=Antigravity Prism",
-    "GenericName=Antigravity (Obsidian Prism)",
-    "Comment=Launch Antigravity with Obsidian Prism optical bridge (--remote-debugging-port=0)",
+    "GenericName=Antigravity (Slate)",
+    "Comment=Launch Antigravity with Slate (agy-slate) optical bridge (--remote-debugging-port=0)",
     `Exec=${execToken} --remote-debugging-port=0 %U`,
     `Icon=${safeIcon}`,
     "Terminal=false",
@@ -1195,7 +1236,7 @@ function isManagedLinuxLauncherDesktop(desktopPath) {
     const st = fs.lstatSync(desktopPath);
     if (st.isSymbolicLink() || !st.isFile()) return false;
     const content = fs.readFileSync(desktopPath, "utf8");
-    return /^\s*X-ObsidianPrism-Managed\s*=\s*true\s*$/im.test(content);
+    return /^\s*X-(?:AgySlate|ObsidianPrism)-Managed\s*=\s*true\s*$/im.test(content);
   } catch {
     return false;
   }
@@ -1225,9 +1266,9 @@ function createLinuxLosslessLauncher(opts = {}) {
   if (!version) {
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(opts.sourceDir || ROOT_DIR, "package.json"), "utf8"));
-      version = pkg?.version || "1.0.8-beta.2";
+      version = pkg?.version || "1.1.0";
     } catch {
-      version = "1.0.8-beta.2";
+      version = "1.1.0";
     }
   }
 
@@ -1553,6 +1594,21 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+function readPreservedSourceRepoDirSync(repoMetaPath) {
+  try {
+    const st = fs.lstatSync(repoMetaPath);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    const meta = JSON.parse(fs.readFileSync(repoMetaPath, "utf8").replace(/^\uFEFF/, ""));
+    const candidate = meta && typeof meta.sourceRepoDir === "string" ? meta.sourceRepoDir.trim() : "";
+    if (!candidate || candidate.includes("\0") || !path.isAbsolute(candidate)) return null;
+    const resolved = path.resolve(candidate);
+    const dirStat = fs.statSync(resolved);
+    return dirStat.isDirectory() ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
 async function verifyLiveWindowAttach(targetCdp, portOverride = null) {
   const port = portOverride || targetCdp.readPort();
   if (!port) return { cdpPort: null, attachedPages: [] };
@@ -1610,10 +1666,11 @@ async function installPlugin(opts = {}) {
   fs.mkdirSync(targetDir, { recursive: true });
   assertNotSymbolicLink(targetDir, "target directory");
 
-  // Migrate config & clean legacy temporary sibling directory `antigravity-prism` if present
+  // Migrate config/updater-state & clean legacy sibling directories (`obsidian-prism`, `antigravity-prism`) if present
   let cleanedLegacyPluginDir = false;
-  const legacyDir = opts.cleanLegacySibling !== false ? getLegacyTempPluginDir(targetDir) : null;
-  if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
+  const legacyDirs = opts.cleanLegacySibling !== false ? getLegacyPluginDirs(targetDir) : [];
+  for (const legacyDir of legacyDirs) {
+    if (!legacyDir || isProtectedUserDataPath(legacyDir)) continue;
     try {
       const legacyStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
       if (legacyStat && legacyStat.isDirectory()) {
@@ -1627,8 +1684,19 @@ async function installPlugin(opts = {}) {
             atomicWriteFileSync(newCfg, legacyContent, { encoding: "utf8", mode: 0o600 });
           } catch {}
         }
-        fs.rmSync(legacyDir, { recursive: true, force: true });
-        cleanedLegacyPluginDir = !fs.existsSync(legacyDir);
+        const legacyUpdaterState = path.join(legacyDir, "updater-state.json");
+        const newUpdaterState = path.join(targetDir, "updater-state.json");
+        const legacyUpdaterStat = assertNotSymbolicLink(legacyUpdaterState, "legacy updater-state.json");
+        if (legacyUpdaterStat && legacyUpdaterStat.isFile() && !fs.existsSync(newUpdaterState)) {
+          try {
+            const legacyStateContent = fs.readFileSync(legacyUpdaterState, "utf8");
+            atomicWriteFileSync(newUpdaterState, legacyStateContent, { encoding: "utf8", mode: 0o600 });
+          } catch {}
+        }
+        fs.rmSync(legacyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        if (!fs.existsSync(legacyDir)) {
+          cleanedLegacyPluginDir = true;
+        }
       }
     } catch {}
   }
@@ -1667,17 +1735,28 @@ async function installPlugin(opts = {}) {
   const prunedEntries =
     opts.pruneTarget === false ? 0 : pruneStaleTargetEntriesSync(sourceDir, targetDir);
 
-  // Record linked Git repository metadata
   const repoMetaPath = path.join(targetDir, "repo-meta.json");
-  assertNotSymbolicLink(repoMetaPath, "repo-meta.json");
-  try {
-    atomicWriteFileSync(
-      repoMetaPath,
-      JSON.stringify({ sourceRepoDir: sourceDir, installedAt: new Date().toISOString() }, null, 2) + "\n",
-      { encoding: "utf8", mode: 0o600 }
-    );
-  } catch (err) {
-    if (err && /symbolic link/i.test(err.message)) throw err;
+  const existingRepoMetaStat = assertNotSymbolicLink(repoMetaPath, "repo-meta.json");
+  const sourceInTmpWithoutGit =
+    isSubPath(sourceDir, os.tmpdir()) && !fs.existsSync(path.join(sourceDir, ".git"));
+  const shouldPreserveRepoMeta =
+    Boolean(opts.preserveRepoMeta) ||
+    (sourceInTmpWithoutGit && Boolean(existingRepoMetaStat && existingRepoMetaStat.isFile()));
+  const preservedSourceRepoDir =
+    shouldPreserveRepoMeta && existingRepoMetaStat && existingRepoMetaStat.isFile()
+      ? readPreservedSourceRepoDirSync(repoMetaPath)
+      : null;
+  const daemonRepoDir = shouldPreserveRepoMeta ? preservedSourceRepoDir : sourceDir;
+  if (!shouldPreserveRepoMeta) {
+    try {
+      atomicWriteFileSync(
+        repoMetaPath,
+        JSON.stringify({ sourceRepoDir: sourceDir, installedAt: new Date().toISOString() }, null, 2) + "\n",
+        { encoding: "utf8", mode: 0o600 }
+      );
+    } catch (err) {
+      if (err && /symbolic link/i.test(err.message)) throw err;
+    }
   }
 
   const hostConfigDir = resolveHostGeminiConfigDir(opts.targetDir ? targetDir : null, opts.hostConfigDir || null);
@@ -1719,7 +1798,7 @@ async function installPlugin(opts = {}) {
     }
   }
 
-  // Ensure ~/.gemini/config/config.json (including 0-byte empty file) registers `obsidian-prism` cleanly
+  // Ensure ~/.gemini/config/config.json (including 0-byte empty file) registers `agy-slate` cleanly
   const registrySynced = syncHostPluginRegistry(hostConfigDir, true);
 
   const effectivePlatform = opts.platformOverride || process.platform;
@@ -1854,7 +1933,8 @@ async function installPlugin(opts = {}) {
 
   if (startDaemon) {
     const daemonScript = path.join(targetDir, "sidecars", "daemon", "main.mjs");
-    const daemonArgs = [daemonScript, "--root", targetDir, "--repo", sourceDir];
+    const daemonArgs = [daemonScript, "--root", targetDir];
+    if (daemonRepoDir) daemonArgs.push("--repo", daemonRepoDir);
     if (cdpPort) daemonArgs.push("--port", String(cdpPort));
 
     const spawnRes = spawnBreakawayNodeProcess(daemonArgs, {
@@ -1949,14 +2029,16 @@ async function uninstallPlugin(opts = {}) {
     throw new Error(`Refusing to uninstall protected directory: ${targetDir}`);
   }
   const stoppedPid = await stopExistingDaemonInDir(targetDir, opts.daemonStopOpts);
-  const legacyDir = getLegacyTempPluginDir(targetDir);
-  if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
-    try {
-      const legStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
-      if (legStat && legStat.isDirectory()) {
-        await stopExistingDaemonInDir(legacyDir, opts.daemonStopOpts);
-      }
-    } catch {}
+  const legacyDirs = getLegacyPluginDirs(targetDir);
+  for (const legacyDir of legacyDirs) {
+    if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
+      try {
+        const legStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
+        if (legStat && legStat.isDirectory()) {
+          await stopExistingDaemonInDir(legacyDir, opts.daemonStopOpts);
+        }
+      } catch {}
+    }
   }
   let removedDomPages = 0;
 
@@ -2060,14 +2142,18 @@ async function uninstallPlugin(opts = {}) {
   }
 
   let cleanedLegacyPluginDir = false;
-  if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
-    try {
-      const legStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
-      if (legStat && legStat.isDirectory()) {
-        fs.rmSync(legacyDir, { recursive: true, force: true });
-        cleanedLegacyPluginDir = !fs.existsSync(legacyDir);
-      }
-    } catch {}
+  for (const legacyDir of legacyDirs) {
+    if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
+      try {
+        const legStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
+        if (legStat && legStat.isDirectory()) {
+          fs.rmSync(legacyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+          if (!fs.existsSync(legacyDir)) {
+            cleanedLegacyPluginDir = true;
+          }
+        }
+      } catch {}
+    }
   }
 
   const purgedPaths = [];
@@ -2076,6 +2162,7 @@ async function uninstallPlugin(opts = {}) {
       try {
         assertNotSymbolicLink(hostConfigDir, "host config directory");
         const exactFiles = [
+          "agy-slate-config.backup.json",
           "obsidian-prism-config.backup.json",
           "obsidian-prism-thought.json",
           "obsidian-prism-thought-cache.json",
@@ -2262,12 +2349,12 @@ function formatInstallSelfCheckSummary(res) {
   const launcherPath = res?.launcher?.desktopPath || res?.launcher?.appPath || null;
   const lines = [
     "",
-    "================ Obsidian Prism Install Self-Check Summary ================",
+    "================ Slate (agy-slate) Install Self-Check Summary ================",
     `Plugin Dir: ${res?.targetDir || getDefaultPluginTargetDir()} (copied ${res?.copiedFiles || 0}, pruned ${prunedCount})`,
     `Daemon: ${daemonAlive ? "alive (PID " + (res?.daemon?.pid || "?") + ")" : "stopped"} | Attached Windows: ${attachedCount} | Manifest: ${sc.hasManifest ? "ready" : "missing"} | Omni(Ch2): ${sc.hasOmniViewer ? "ready" : "missing"} | InlineDiff(Ch6): ${sc.hasInlineDiff ? "ready" : "missing"} | Watcher: ${sc.watcherInstalled ? "installed" : "not-installed"}`,
     `Shortcuts --remote-debugging-port=0: patched ${patchedCount}, already set ${alreadySetCount}${shadowCount > 0 ? ` (${shadowCount} XDG shadow override)` : ""}${skippedCount > 0 ? `, skipped ${skippedCount}` : ""}.`,
     ...(res?.registrySynced === false
-      ? ["Note: Could not update ~/.gemini/config/config.json automatically; verify plugins[\"obsidian-prism\"].enabled is true."]
+      ? ["Note: Could not update ~/.gemini/config/config.json automatically; verify plugins[\"agy-slate\"].enabled is true."]
       : []),
     ...(res?.shortcuts?.error
       ? [`Shortcut note (non-fatal): ${res.shortcuts.error}`]
@@ -2303,6 +2390,7 @@ function parseCliArgs(argv) {
   let createLauncher = undefined;
   let launcherDir = null;
   let targetExe = null;
+  let preserveRepoMeta = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--install") action = "install";
@@ -2316,6 +2404,7 @@ function parseCliArgs(argv) {
     else if (a === "--purge-data") purgeData = true;
     else if (a === "--create-launcher") createLauncher = true;
     else if (a === "--no-launcher") createLauncher = false;
+    else if (a === "--preserve-repo-meta") preserveRepoMeta = true;
     else if (a === "--launcher-dir" && args[i + 1]) launcherDir = args[++i];
     else if (a === "--target-exe" && args[i + 1]) targetExe = args[++i];
     else if (a === "--target" && args[i + 1]) targetDir = args[++i];
@@ -2333,6 +2422,7 @@ function parseCliArgs(argv) {
     createLauncher,
     launcherDir,
     targetExe,
+    preserveRepoMeta,
   };
 }
 
@@ -2365,11 +2455,12 @@ if (require.main === module) {
       createLauncher: cli.createLauncher,
       launcherDir: cli.launcherDir,
       targetExe: cli.targetExe,
+      preserveRepoMeta: cli.preserveRepoMeta,
     });
     console.log(JSON.stringify(res, null, 2));
     console.error(formatInstallSelfCheckSummary(res));
   })().catch((err) => {
-    console.error("[Obsidian Prism InstallPlugin] Error:", err);
+    console.error("[Slate InstallPlugin] Error:", err);
     process.exit(1);
   });
 }
@@ -2386,6 +2477,8 @@ module.exports = {
   pathsEqual,
   renderPrismIconPng,
   getDefaultPluginTargetDir,
+  getLegacyPluginDir,
+  getLegacyPluginDirs,
   getLegacyTempPluginDir,
   resolveHostGeminiConfigDir,
   resolveTelemetryDir,

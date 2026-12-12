@@ -273,7 +273,7 @@ function formatTailLine(ev) {
 function formatTextReport(analysis, meta = {}) {
   const lines = [];
   const fileLabel = meta.file || DEFAULT_FREEZES_FILE;
-  lines.push(`Obsidian Prism Freeze Report (${fileLabel})`);
+  lines.push(`Slate (agy-slate) Freeze Report (${fileLabel})`);
   if (analysis.total === 0) {
     lines.push(`Total events: 0 (raw=${analysis.rawTotal})`);
     return lines.join('\n');

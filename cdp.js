@@ -1,4 +1,4 @@
-// Chrome DevTools Protocol (CDP) & zero-dependency bundle compiler for Obsidian Prism (obsidian-prism).
+// Chrome DevTools Protocol (CDP) & zero-dependency bundle compiler for Slate (agy-slate).
 // Node >= 22: uses built-in fetch and WebSocket (zero external dependencies).
 const crypto = require('crypto');
 const fs = require('fs');
@@ -8,7 +8,7 @@ const { execFile, execFileSync, spawn } = require('child_process');
 
 const STYLE_ID = 'ag-prism-css';
 const LEGACY_STYLE_ID = 'ag-claude-style-css';
-const PLUGIN_VERSION = '1.0.8-beta.2';
+const PLUGIN_VERSION = '1.1.0';
 const SETTING_BINDING = '__agPrismSetting';
 const LEGACY_SETTING_BINDING = '__agClaudeStyleSetting';
 const OMNI_BINDING = '__agPrismOmniCall';
@@ -123,6 +123,7 @@ const VALIDATORS = {
   execVizModule: ['on', 'off'],
   memoryPanel: ['on', 'off'],
   linkTarget: ['builtin', 'external'],
+  autoUpdate: 'boolean',
 };
 
 const LEGACY_REMOVED_CONFIG_KEYS = new Set([
@@ -138,7 +139,6 @@ const LEGACY_REMOVED_CONFIG_KEYS = new Set([
   'hostLocalization',
   'wallpaper',
   'suggester',
-  'autoUpdate',
   'updateChannel',
   'autoArchiveOnExit',
 ]);
@@ -179,6 +179,7 @@ function normalizeConfigLangPref(raw) {
   if (!low) return null;
   if (low === 'auto') return 'auto';
   if (low === 'ru' || low.startsWith('ru-') || low === 'russian' || low === 'русский') return 'ru';
+  if (low === 'zh' || low.startsWith('zh-') || low === 'chinese' || low === '中文' || low === '简体中文') return 'zh';
   if (low === 'en' || low.startsWith('en-') || low === 'english') return 'en';
   return null;
 }
@@ -425,6 +426,7 @@ function findDaemonLockMetaForPid(pid, customLockFile = null) {
   candidates.push(path.join(__dirname, '.daemon.pid'));
   const envPluginDir = process.env.AG_PRISM_PLUGIN_DIR;
   if (envPluginDir) candidates.push(path.join(envPluginDir, '.daemon.pid'));
+  candidates.push(path.join(os.homedir(), '.gemini', 'config', 'plugins', 'agy-slate', '.daemon.pid'));
   candidates.push(path.join(os.homedir(), '.gemini', 'config', 'plugins', 'obsidian-prism', '.daemon.pid'));
   const seen = new Set();
   for (const filePath of candidates) {
@@ -465,12 +467,12 @@ function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = null
       return false;
     }
   }
-  if (/\b(?:node|nodejs|obsidian-prism|watcher|agy-claude-style)(?:\.exe)?\b/.test(img)) {
+  if (/\b(?:node|nodejs|agy-slate|obsidian-prism|watcher|agy-claude-style)(?:\.exe)?\b/.test(img)) {
     return true;
   }
   if (/(?:antigravity|electron|agy)(?:\.exe|\b)/.test(img)) {
     if (!cmd) return false;
-    const hasPrismOwner = /(?:obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
+    const hasPrismOwner = /(?:agy-slate|obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
     const hasDaemonEntry = /(?:sidecars\/daemon\/main\.mjs|\/daemon\/main\.mjs|\/watch\.js)\b/.test(cmd);
     if (hasPrismOwner && hasDaemonEntry) return true;
     // 宿主以插件子目录为 cwd 拉起 Sidecar 时命令行为 `Antigravity --import=.../sidecar_sdk/register_loader.js main.mjs`
@@ -740,6 +742,7 @@ function isAntigravityLinuxTarget(targetPath) {
     lowPath.includes('antigravity-tools') ||
     lowPath.includes('antigravity_tools') ||
     lowPath.includes('uninstall') ||
+    lowPath.includes('agy-slate') ||
     lowPath.includes('obsidian-prism') ||
     lowPath.includes('chrome_crashpad_handler') ||
     lowPath.includes('language_server')
@@ -2222,20 +2225,31 @@ function buildRelaunchDialogCopy(lang = 'auto') {
   const low = String(rawLang || 'en').trim().toLowerCase();
   if (low.startsWith('ru') || low === 'russian' || low === 'русский') {
     return {
-      title: 'Obsidian Prism',
+      title: 'Slate',
       body:
-        'Antigravity запущен или обновлён без параметра --remote-debugging-port=0, поэтому Obsidian Prism не может подключиться.\n\n' +
-        'Перезапустить Antigravity сейчас для восстановления интерфейса Obsidian Prism?\n' +
+        'Antigravity запущен или обновлён без параметра --remote-debugging-port=0, поэтому Slate не может подключиться.\n\n' +
+        'Перезапустить Antigravity сейчас для восстановления интерфейса Slate?\n' +
         '(Выберите «Позже», если выполняется задача; ярлыки уже обновлены для следующего запуска.)',
       laterBtn: 'Позже',
       relaunchBtn: 'Перезапустить сейчас',
     };
   }
+  if (low.startsWith('zh') || low === 'chinese' || low === '中文' || low === '简体中文') {
+    return {
+      title: 'Slate',
+      body:
+        'Antigravity 启动或更新时未携带 --remote-debugging-port=0 参数，Slate 无法注入连接。\n\n' +
+        '是否立即重启 Antigravity 以恢复 Slate 界面？\n' +
+        '（若当前有任务运行可选择“稍后”；快捷方式已更新，下次启动自动生效。）',
+      laterBtn: '稍后',
+      relaunchBtn: '立即重启',
+    };
+  }
   return {
-    title: 'Obsidian Prism',
+    title: 'Slate',
     body:
-      'Antigravity started or updated without --remote-debugging-port=0, so Obsidian Prism cannot attach.\n\n' +
-      'Relaunch Antigravity now to restore Obsidian Prism?\n' +
+      'Antigravity started or updated without --remote-debugging-port=0, so Slate cannot attach.\n\n' +
+      'Relaunch Antigravity now to restore Slate?\n' +
       '(Choose "No / Later" if a task is running; shortcuts have been updated for next launch.)',
     laterBtn: 'Later',
     relaunchBtn: 'Relaunch Now',
@@ -2559,7 +2573,7 @@ function spawnDetachedHostRelaunchHelper(task, opts = {}) {
   const effectivePlatform = opts.platformOverride || process.platform;
   const spawnFn = typeof opts.spawnFn === 'function' ? opts.spawnFn : spawn;
   if (effectivePlatform === 'win32') {
-    const privateStateDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'obsidian-prism');
+    const privateStateDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'agy-slate');
     fs.mkdirSync(privateStateDir, { recursive: true });
     const privateTaskFile = path.join(privateStateDir, '.relaunch-task.json');
     const resolvedExe =
@@ -2574,7 +2588,7 @@ function spawnDetachedHostRelaunchHelper(task, opts = {}) {
     fs.renameSync(tmpTaskFile, privateTaskFile);
     if (!opts.disableWmiBreakaway) {
       try {
-        const wmiRunnerPs = `$env:AG_PRISM_RELAUNCH_TASK_FILE = [System.IO.Path]::Combine($env:USERPROFILE, '.gemini', 'config', 'plugins', 'obsidian-prism', '.relaunch-task.json'); powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${WIN_DETACHED_RELAUNCH_B64}`;
+        const wmiRunnerPs = `$env:AG_PRISM_RELAUNCH_TASK_FILE = [System.IO.Path]::Combine($env:USERPROFILE, '.gemini', 'config', 'plugins', 'agy-slate', '.relaunch-task.json'); powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${WIN_DETACHED_RELAUNCH_B64}`;
         const wmiRunnerB64 = Buffer.from(wmiRunnerPs, 'utf16le').toString('base64');
         const out = execFileSync(
           'powershell.exe',
@@ -6580,6 +6594,7 @@ function normalizeLangIdNode(rawLang, fallback = 'en') {
   const raw = typeof rawLang === 'string' ? rawLang.trim().toLowerCase().replace(/_/g, '-').split(/[.@]/)[0] : '';
   if (!raw || raw === 'auto') return fallback;
   if (raw === 'ru' || raw.startsWith('ru-') || raw === 'russian' || raw === 'русский') return 'ru';
+  if (raw === 'zh' || raw.startsWith('zh-') || raw === 'chinese' || raw === '中文' || raw === '简体中文') return 'zh';
   if (raw === 'en' || raw.startsWith('en-') || raw === 'english') return 'en';
   return fallback;
 }
@@ -6623,13 +6638,19 @@ function buildRuntimeUiSlicePayload(config, hostLocaleHint = null) {
   const pObj = extractSingleLangRuntimeSlice(mod, primary);
   const enObj = isAuto && primary !== 'en' ? extractSingleLangRuntimeSlice(mod, 'en') : null;
   const ruObj = isAuto && primary !== 'ru' ? extractSingleLangRuntimeSlice(mod, 'ru') : null;
+  const zhObj = isAuto && primary !== 'zh' ? extractSingleLangRuntimeSlice(mod, 'zh') : null;
   const keyList = resolveRuntimeSliceKeys(mod);
   const keys = keyList.filter(
-    (k) => typeof pObj[k] === 'string' || typeof enObj?.[k] === 'string' || typeof ruObj?.[k] === 'string'
+    (k) =>
+      typeof pObj[k] === 'string' ||
+      typeof enObj?.[k] === 'string' ||
+      typeof ruObj?.[k] === 'string' ||
+      typeof zhObj?.[k] === 'string'
   );
   const vals = { [primary]: keys.map((k) => pObj[k] ?? '') };
   if (enObj) vals.en = keys.map((k) => enObj[k] ?? '');
   if (ruObj) vals.ru = keys.map((k) => ruObj[k] ?? '');
+  if (zhObj) vals.zh = keys.map((k) => zhObj[k] ?? '');
   return { active: primary, keys, vals };
 }
 
@@ -6796,7 +6817,7 @@ function getInjectWrapperTemplate() {
     const ensureUsage = () => {
       try {
         const cur = W.__agPrismUsageBridge;
-        if (cur?.__prismBridgeReady && isF(cur.listSummaries) && isF(cur.overview)) return;
+        if (cur?.__prismBridgeReady && isF(cur.listSummaries) && isF(cur.overview) && isF(cur.updater)) return;
         try { cur?.dispose?.(); } catch {}
         const fu = (x) => ({ ok: false, records: [], summaries: [], ...x });
         const c = mkRpc('__agPrismUsageCall', 12, () => fu({ timeout: true }), (e, b) => fu(b ? { busy: true } : { error: e }), fu({ disposed: true }));
@@ -6807,6 +6828,7 @@ function getInjectWrapperTemplate() {
           fetchBatch: (o, ms = 18000) => (o && typeof o === 'object' && !Array.isArray(o) ? rpc({ action: o.action || 'fetch-batch', items: Array.isArray(o.items) ? o.items : [], includeSummaries: Boolean(o.includeSummaries) }, ms) : rpc({ action: 'fetch-batch', items: Array.isArray(o) ? o : [] }, ms)),
           listSummaries: (ms = 12000) => rpc({ action: 'list-summaries', items: [], includeSummaries: true }, ms),
           overview: (p, ms = 8000) => rpc({ action: 'overview-native', ...(p && typeof p === 'object' ? p : {}) }, ms),
+          updater: (p, ms = 30000) => rpc({ action: 'updater', ...(p && typeof p === 'object' ? p : {}) }, ms),
           resolve: c.resolve,
           dispose: c.dispose,
         };
@@ -6912,7 +6934,7 @@ function getInjectWrapperTemplate() {
         if (de && !de.hasAttribute('data-ag-prism')) de.setAttribute('data-ag-prism', VER);
       } catch (e) {
         status = 'error: ' + (e?.message || String(e));
-        if (typeof console !== 'undefined' && console.error) console.error('[obsidian-prism] init error:', e);
+        if (typeof console !== 'undefined' && console.error) console.error('[agy-slate] init error:', e);
       }
     };
 
@@ -6932,7 +6954,7 @@ function getInjectWrapperTemplate() {
     const api = W.__agPrism || W.__agClaudeStyle;
     return { version: VER, status, state: isF(api?.getState) ? api.getState() : null };
   })()`;
-  _injectWrapperTemplate = minifySingleSource(rawTpl) + '\n//# sourceURL=obsidian-prism-core.js';
+  _injectWrapperTemplate = minifySingleSource(rawTpl) + '\n//# sourceURL=agy-slate-core.js';
   return _injectWrapperTemplate;
 }
 
@@ -8210,7 +8232,7 @@ function buildOmniClientExpression(serverMeta = null, customClientSource = null,
       document.addEventListener('DOMContentLoaded', mountOmni, { once: true });
     }
     return { ok: true, status: omniStatus, version: ${verJson}, codeHash: omniHash };
-  })()\n//# sourceURL=obsidian-prism-omni.js`;
+  })()\n//# sourceURL=agy-slate-omni.js`;
   return recordExpressionCodeHash(expr, codeHash || 'bridge-only');
 }
 
@@ -8415,7 +8437,7 @@ function buildInlineDiffInjectExpression(config = null, opts = null) {
       return { ok: true, status: 'deferred', codeHash: targetHash };
     }
     return mountOrReuse();
-  })()\n//# sourceURL=obsidian-prism-inline-diff.js`;
+  })()\n//# sourceURL=agy-slate-inline-diff.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8531,6 +8553,7 @@ function buildSettingsChannelExpression(config = null, opts = null) {
       try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
       return { ok: true, reused: true, codeHash: targetHash };
     }
+    try { document.getElementById('ag-cs-settings-sec')?.remove(); } catch {}
     ${minRuntime};
     try {
       const panel = globalThis.__agPrismSettingsPanel || window.__agPrismSettingsPanel;
@@ -8546,7 +8569,7 @@ function buildSettingsChannelExpression(config = null, opts = null) {
     } catch {}
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     return { ok: true, codeHash: targetHash };
-  })()\n//# sourceURL=obsidian-prism-settings.js`;
+  })()\n//# sourceURL=agy-slate-settings.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8665,7 +8688,7 @@ function buildMascotChannelExpression(config = null, opts = null) {
     } catch {}
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     return { ok: true, codeHash: targetHash };
-  })()\n//# sourceURL=obsidian-prism-mascot.js`;
+  })()\n//# sourceURL=agy-slate-mascot.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8837,7 +8860,7 @@ function buildHomeStudioChannelExpression(config = null, opts = null) {
       else api?.sync?.();
     } catch {}
     return { ok: true, status: 'mounted', codeHash: targetHash };
-  })()\n//# sourceURL=obsidian-prism-home-studio.js`;
+  })()\n//# sourceURL=agy-slate-home-studio.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -8950,7 +8973,7 @@ function buildMdReaderChannelExpression(config = null, opts = null) {
     }
     try { (window.__agPrism || window.__agClaudeStyle)?.hydrateMdReader?.(); } catch {}
     return { ok: true, status: 'applied', codeHash: hash };
-  })()\n//# sourceURL=obsidian-prism-md-reader.js`;
+  })()\n//# sourceURL=agy-slate-md-reader.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -9085,7 +9108,7 @@ function buildChatExecVizChannelExpression(config = null, opts = null) {
       document.addEventListener?.('DOMContentLoaded', () => { try { window.__agPrismExecViz?.mount?.(); } catch {} }, { once: true });
     }
     return { ok: true, status: 'applied', codeHash: hash };
-  })()\n//# sourceURL=obsidian-prism-exec-viz.js`;
+  })()\n//# sourceURL=agy-slate-exec-viz.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 
@@ -9215,7 +9238,7 @@ function buildMemoryPanelChannelExpression(config = null, opts = null) {
       document.addEventListener?.('DOMContentLoaded', () => { try { window.__agPrismMemoryPanel?.mount?.(); } catch {} }, { once: true });
     }
     return { ok: true, status: 'applied', codeHash: hash };
-  })()\n//# sourceURL=obsidian-prism-memory-panel.js`;
+  })()\n//# sourceURL=agy-slate-memory-panel.js`;
   return recordExpressionCodeHash(expr, codeHash);
 }
 

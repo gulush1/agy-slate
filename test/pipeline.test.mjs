@@ -223,7 +223,7 @@ test('cdp.readWindowsPreferredUiLanguage completes without spawning reg.exe (< 5
 
 test('100% parity between settings-panel.js PRISM_SETTINGS_SCHEMA and cdp.validateConfigEntry + legacy tolerance', () => {
   const schemaEntries = Object.entries(settingsPanel.PRISM_SETTINGS_SCHEMA);
-  assert.equal(schemaEntries.length, 23);
+  assert.equal(schemaEntries.length, 24);
 
   for (const [key, spec] of schemaEntries) {
     assert.equal(
@@ -386,10 +386,23 @@ test('sidecars/daemon/main.mjs exports daemon symbols and instantiates PrismDaem
     });
     assert.equal(sentCommands.length, 0);
 
-    // Valid trusted main-frame call resolves back to executionContextId via __agPrismMemoryResolve
+    // Without installed memory plugin (no plugin.json / api.json), memory panel & binding stay cleanly disabled
     const prevEnv = process.env.AGY_MEMORY_API_JSON;
-    process.env.AGY_MEMORY_API_JSON = path.join(tmpDir, 'nonexistent-api.json');
+    const fakePluginDir = path.join(tmpDir, 'fake-memory-plugin');
+    fs.mkdirSync(path.join(fakePluginDir, 'data'), { recursive: true });
+    process.env.AGY_MEMORY_API_JSON = path.join(fakePluginDir, 'data', 'api.json');
     try {
+      await daemon.handleBindingCall(mockEntry, {
+        name: daemonMod.MEMORY_BINDING,
+        executionContextId: 7,
+        payload: JSON.stringify({ id: 41, method: 'GET', path: '/api/health' }),
+      });
+      assert.equal(sentCommands.length, 0);
+
+      // Once memory plugin is installed (plugin.json present), trusted main-frame call resolves via __agPrismMemoryResolve
+      fs.writeFileSync(path.join(fakePluginDir, 'plugin.json'), '{"name":"memory"}\n', 'utf8');
+      const memBridge = require('../lib/memory-bridge.cjs');
+      memBridge.isMemoryPluginInstalled(process.env.AGY_MEMORY_API_JSON, { forceReload: true });
       await daemon.handleBindingCall(mockEntry, {
         name: daemonMod.MEMORY_BINDING,
         executionContextId: 7,
@@ -398,6 +411,7 @@ test('sidecars/daemon/main.mjs exports daemon symbols and instantiates PrismDaem
     } finally {
       if (prevEnv === undefined) delete process.env.AGY_MEMORY_API_JSON;
       else process.env.AGY_MEMORY_API_JSON = prevEnv;
+      require('../lib/memory-bridge.cjs').isMemoryPluginInstalled(undefined, { forceReload: true });
     }
     assert.equal(sentCommands.length, 1);
     assert.equal(sentCommands[0].method, 'Runtime.evaluate');

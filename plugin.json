@@ -1,7 +1,8 @@
 {
-  "name": "obsidian-prism",
-  "displayName": "Obsidian Prism",
-  "description": "Optical UI & Motion Suite for Antigravity — unified 4-tier spring choreography, daylight crystal themes, 512K telemetry vial, and effort slider.",
-  "version": "1.0.8-beta.2",
+  "name": "agy-slate",
+  "displayName": "Slate",
+  "description": "Slate (agy-slate) — Matte Optical UI, 512K Context Monitor, Flat Swarm & Zero-Restart GitHub Auto-Updates for Google Antigravity.",
+  "version": "1.1.0",
+  "repository": "https://github.com/gulush1/agy-slate",
   "logo": "assets/logo.svg"
 }

@@ -219,44 +219,83 @@ function createMiniDom() {
 }
 
 test('i18n-core.js exports SUPPORTED_LANG_IDS and normalizes locale variants cleanly', () => {
-  assert.deepEqual(i18nCore.SUPPORTED_LANG_IDS, ['auto', 'en', 'ru']);
+  assert.deepEqual(i18nCore.SUPPORTED_LANG_IDS, ['auto', 'en', 'ru', 'zh']);
+  assert.deepEqual(i18nCore.LANG_OPTIONS, [
+    { id: 'auto', label: 'Auto' },
+    { id: 'en', label: 'English' },
+    { id: 'ru', label: 'Русский' },
+    { id: 'zh', label: '简体中文' },
+  ]);
   assert.equal(i18nCore.normalizeLanguage('ru-RU'), 'ru');
+  assert.equal(i18nCore.normalizeLanguage('zh'), 'zh');
+  assert.equal(i18nCore.normalizeLanguage('zh-CN'), 'zh');
+  assert.equal(i18nCore.normalizeLanguage('zh_TW'), 'zh');
+  assert.equal(i18nCore.normalizeLanguage('zh-Hans'), 'zh');
+  assert.equal(i18nCore.normalizeLanguage('chinese'), 'zh');
+  assert.equal(i18nCore.normalizeLanguage('中文'), 'zh');
+  assert.equal(i18nCore.normalizeLanguage('简体中文'), 'zh');
   assert.equal(i18nCore.normalizeLanguage('en-US'), 'en');
   assert.equal(i18nCore.normalizeLanguage('fr'), 'en');
   assert.equal(i18nCore.normalizeLanguage('auto'), 'en');
   assert.equal(i18nCore.normalizeLanguage('auto', 'ru'), 'ru');
+  assert.equal(i18nCore.normalizeLanguage('auto', 'zh'), 'zh');
   assert.equal(i18nCore.normalizeLanguage(null, 'ru'), 'ru');
+  assert.equal(i18nCore.isCjkLanguage('zh-CN'), true);
+  assert.equal(i18nCore.isCjkLanguage('zh'), true);
+  assert.equal(i18nCore.isCjkLanguage('中文'), true);
+  assert.equal(i18nCore.isCjkLanguage('en-US'), false);
+  assert.equal(i18nCore.isCjkLanguage('ru-RU'), false);
+  assert.equal(i18nCore.isCjkLanguage('auto'), false);
+
+  const coreSrc = fs.readFileSync(path.join(ROOT_DIR, 'i18n-core.js'), 'utf8');
+  assert.equal(/\\u[0-9a-fA-F]{4}/.test(coreSrc), false, 'i18n-core.js must not contain \\uXXXX escapes');
 });
 
-test('i18n-locales.js has exact en/ru key parity, zero empty strings, and zero \\u04xx escapes', () => {
-  assert.deepEqual(i18nLocales.SUPPORTED_LANGS, ['en', 'ru']);
+test('i18n-locales.js has exact en/ru/zh key parity, zero empty strings, and zero \\uXXXX escapes', () => {
+  assert.deepEqual(i18nLocales.SUPPORTED_LANGS, ['en', 'ru', 'zh']);
+  assert.deepEqual(i18nLocales.LANG_INDEX, { en: 0, ru: 1, zh: 2 });
 
   const enKeys = Object.keys(i18nLocales.UI_STRINGS.en).sort();
   const ruKeys = Object.keys(i18nLocales.UI_STRINGS.ru).sort();
+  const zhKeys = Object.keys(i18nLocales.UI_STRINGS.zh).sort();
   assert.deepEqual(enKeys, ruKeys);
+  assert.deepEqual(enKeys, zhKeys);
   assert.ok(enKeys.length > 50);
 
   for (const k of enKeys) {
+    const row = i18nLocales.UI_TABLE[k];
+    assert.equal(Array.isArray(row), true, `UI_TABLE.${k} must be an array`);
+    assert.equal(row.length, 3, `UI_TABLE.${k} must have 3 entries [en, ru, zh]`);
     const enVal = i18nLocales.UI_STRINGS.en[k];
     const ruVal = i18nLocales.UI_STRINGS.ru[k];
+    const zhVal = i18nLocales.UI_STRINGS.zh[k];
     assert.equal(typeof enVal, 'string');
     assert.equal(typeof ruVal, 'string');
+    assert.equal(typeof zhVal, 'string');
     assert.ok(enVal.trim().length > 0, `Empty en string for key ${k}`);
     assert.ok(ruVal.trim().length > 0, `Empty ru string for key ${k}`);
+    assert.ok(zhVal.trim().length > 0, `Empty zh string for key ${k}`);
   }
 
   const localeSrc = fs.readFileSync(path.join(ROOT_DIR, 'i18n-locales.js'), 'utf8');
-  assert.equal(/\\u04[0-9a-fA-F]{2}/.test(localeSrc), false, 'i18n-locales.js must not contain \\u04xx escapes');
+  assert.equal(/\\u[0-9a-fA-F]{4}/.test(localeSrc), false, 'i18n-locales.js must not contain \\uXXXX escapes');
 
   const enResolved = i18nLocales.resolveUiStrings('en');
   const ruResolved = i18nLocales.resolveUiStrings('ru');
+  const zhResolved = i18nLocales.resolveUiStrings('zh-CN');
   assert.equal(enResolved.subTabAppearance, 'Appearance');
   assert.equal(ruResolved.subTabAppearance, 'Оформление');
+  assert.equal(zhResolved.subTabAppearance, '外观');
   assert.equal(enResolved.setExecVizTitle, 'Execution Visualizer');
   assert.equal(ruResolved.setExecVizTitle, 'Визуализатор выполнения');
+  assert.equal(zhResolved.setExecVizTitle, '执行可视化器');
   assert.equal(enResolved.showMoreN(3), 'Show 3 more');
   assert.equal(ruResolved.showMoreN(3), 'Показать ещё 3');
+  assert.equal(zhResolved.showMoreN(3), '再显示 3 项');
   assert.equal(typeof ruResolved.swarmSplitSub(70, 30), 'string');
+  assert.equal(typeof zhResolved.swarmSplitSub(70, 30), 'string');
+  assert.equal(zhResolved.swarmSplitSub(70, 30).includes('70%'), true);
+  assert.equal(i18nLocales.getRuntimeUiSlice('zh-CN').lang, 'zh');
 });
 
 test('settings-panel.js exports schema/helpers, round-trips export/import, and has zero \\u04xx escapes', () => {
@@ -291,7 +330,7 @@ test('settings-panel.js exports schema/helpers, round-trips export/import, and h
       composerRestyle: false,
     },
     null,
-    '1.0.8-beta.2'
+    '1.1.0'
   );
   assert.equal(exported.schema, 'obsidian-prism-config-v1');
   const roundTrip = settingsPanel.validateImportedConfigJson(JSON.stringify(exported));
@@ -346,7 +385,7 @@ test('settings-panel.js exports schema/helpers, round-trips export/import, and h
 
     const cfg = { ...defaults, language: 'ru' };
     settingsPanel.mountOrSyncSettingsSection({
-      version: '1.0.8-beta.2',
+      version: '1.1.0',
       getLang: () => 'ru',
       uiText: (l) => i18nLocales.resolveUiStrings(l),
       i18nCore,
@@ -1087,9 +1126,9 @@ test('syncWorkedForAutoUnfold handles raw NodeList without .slice and cdp channe
   ctl.syncWorkedForAutoUnfold();
   assert.deepEqual(Array.from(clicked, String), ['wf-5', 'wf-4', 'wf-3']);
 
-  assert.match(cdp.buildInjectExpression({}), /\/\/# sourceURL=obsidian-prism-core\.js$/);
-  assert.match(cdp.buildChatExecVizChannelExpression({}), /\/\/# sourceURL=obsidian-prism-exec-viz\.js$/);
-  assert.match(cdp.buildMemoryPanelChannelExpression({}), /\/\/# sourceURL=obsidian-prism-memory-panel\.js$/);
+  assert.match(cdp.buildInjectExpression({}), /\/\/# sourceURL=agy-slate-core\.js$/);
+  assert.match(cdp.buildChatExecVizChannelExpression({}), /\/\/# sourceURL=agy-slate-exec-viz\.js$/);
+  assert.match(cdp.buildMemoryPanelChannelExpression({}), /\/\/# sourceURL=agy-slate-memory-panel\.js$/);
 });
 
 test('smooth-caret applyMutations never calls caret.getAnimations on typing or cursor moves and clears typing attr after idle timer', () => {
@@ -1450,5 +1489,390 @@ test('host-workbench-enhancer caches measureOverviewChatCenter geometry and gate
     );
   } finally {
     ctrl.destroy();
+  }
+});
+
+test('Wave 2 perf regressions: ui-runtime stepped CSS pacer & virtualizer clamp, daemon sync/SPA debounce, and inline-fallback zero-layout guards', async () => {
+  const PRISM_STEPPED_ANIMS = [
+    'ag-cs-row-text-shimmer',
+    'ag-shimmer-mask',
+    'ag-shimmer-track',
+    'ag-cs-orbit-spin',
+    'ag-cs-unread-spark',
+    'ag-cs-pulse',
+    'ag-viz-dot-pulse',
+    'ag-viz-bar-live',
+  ];
+
+  // a) STEPPED_ANIM_PACER marks all 8 Prism-owned animations with css: 1 so onDocAnimStart skips getAnimations(),
+  //    and boostSidebarVirtualizer clamps overscan to 12..16 (never >= 48).
+  const uiRuntimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+  const pacerMatch = /const STEPPED_ANIM_PACER = (\{[\s\S]*?\n  \});/.exec(uiRuntimeSrc);
+  assert.ok(pacerMatch, 'STEPPED_ANIM_PACER declaration must exist in ui-runtime.js');
+  const pacerObj = vm.runInNewContext(`(${pacerMatch[1]})`, Object.create(null));
+  for (const name of PRISM_STEPPED_ANIMS) {
+    assert.equal(pacerObj[name]?.css, 1, `STEPPED_ANIM_PACER['${name}'] must set css: 1`);
+  }
+
+  {
+    const { doc, rootEl, bodyEl } = createMiniDom();
+    doc.hidden = false;
+    doc.hasFocus = () => true;
+    doc.styleSheets = [];
+    doc.getAnimations = () => [];
+
+    const sb = doc.createElement('div');
+    sb.setAttribute('data-testid', 'conversation-list-sidebar');
+    const appliedOverscans = [];
+    const virtInst = {
+      scrollElement: sb,
+      options: { overscan: 4 },
+      setOptions(opts) {
+        appliedOverscans.push(opts.overscan);
+        this.options = opts;
+      },
+      _willUpdate() {},
+    };
+    sb.__reactFiber$test = {
+      memoizedState: { memoizedState: virtInst, next: null },
+      return: null,
+    };
+    bodyEl.appendChild(sb);
+
+    const animTarget = doc.createElement('div');
+    let targetGetAnimationsCalls = 0;
+    animTarget.getAnimations = () => {
+      targetGetAnimationsCalls += 1;
+      return [];
+    };
+    bodyEl.appendChild(animTarget);
+
+    let rafQueue = [];
+    const winListeners = new Map();
+    const sandbox = {
+      window: null,
+      globalThis: null,
+      document: doc,
+      navigator: { language: 'en' },
+      location: { pathname: '/' },
+      innerWidth: 1280,
+      innerHeight: 800,
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      MutationObserver: class {
+        observe() {}
+        disconnect() {}
+        takeRecords() { return []; }
+      },
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      clearInterval: () => {},
+      requestAnimationFrame: (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      },
+      cancelAnimationFrame: () => {},
+      addEventListener: (ev, fn) => {
+        if (!winListeners.has(ev)) winListeners.set(ev, new Set());
+        winListeners.get(ev).add(fn);
+      },
+      removeEventListener: (ev, fn) => winListeners.get(ev)?.delete(fn),
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(uiRuntimeSrc, sandbox);
+    assert.equal(typeof sandbox.__agCsUiMain, 'function');
+
+    sandbox.__agCsUiMain({
+      sidebarRestyle: true,
+      smoothCaret: false,
+      telemetryModule: 'off',
+      homeLayout: 'off',
+      mascot: 'off',
+      omniModule: 'off',
+      execVizModule: 'off',
+      effortMemory: 'off',
+    });
+
+    try {
+      assert.ok(virtInst.__agPrismVirtPatched, 'boostSidebarVirtualizer must patch sidebar virtualizer');
+      assert.deepEqual(appliedOverscans, [12], 'initial overscan 4 must clamp up to 12');
+      virtInst.setOptions({ overscan: 48 });
+      virtInst.setOptions({ overscan: 64 });
+      virtInst.setOptions({ overscan: 14 });
+      virtInst.setOptions({ overscan: 2 });
+      assert.deepEqual(appliedOverscans, [12, 16, 16, 14, 12], 'overscan must always clamp to 12..16 and never >= 48');
+
+      rafQueue.length = 0;
+      for (const name of PRISM_STEPPED_ANIMS) {
+        rootEl.dispatchEvent({ type: 'animationstart', animationName: name, target: animTarget, pseudoElement: '' });
+      }
+      assert.equal(rafQueue.length, 0, 'onDocAnimStart must not queue rAF for css: 1 Prism animations');
+      assert.equal(targetGetAnimationsCalls, 0, 'onDocAnimStart must skip getAnimations() for css: 1 Prism animations');
+
+      rootEl.dispatchEvent({ type: 'animationstart', animationName: 'skeleton-shimmer', target: animTarget, pseudoElement: '' });
+      assert.equal(rafQueue.length, 1, 'onDocAnimStart must still queue rAF for un-css-paced host animations');
+      rafQueue.shift()();
+      assert.ok(targetGetAnimationsCalls >= 1, 'host animation flush must call getAnimations()');
+    } finally {
+      sandbox.__agPrism?.destroy?.();
+    }
+  }
+
+  // b) sidecars/daemon/main.mjs: needsDashboardSync calls __agPrismTelemetry?.sync?.(cfg) without __agPrism?.sync?.(),
+  //    and Target.targetInfoChanged debounces same-origin verified SPA route transitions to 900ms.
+  {
+    const { PrismDaemon } = await import('../sidecars/daemon/main.mjs');
+    const daemon = new PrismDaemon({ rootDir: ROOT_DIR, silent: true });
+    daemon.running = true;
+    daemon.codeHash = 'hash-w2';
+    daemon._isOmniEnabled = () => false;
+    daemon._isInlineDiffEnabled = () => false;
+    daemon._isMascotEnabled = () => false;
+    daemon._isHomeStudioEnabled = () => false;
+    daemon._isChatExecVizEnabled = () => false;
+    daemon._isMemoryPanelEnabled = () => false;
+    daemon.cdp = {
+      ...daemon.cdp,
+      PLUGIN_VERSION: '1.1.0',
+      readConfig: () => ({}),
+    };
+
+    const evaluatedExprs = [];
+    const entry = {
+      pageId: 'PAGE-W2',
+      wsUrl: 'ws://127.0.0.1:9222/devtools/page/PAGE-W2',
+      url: 'http://127.0.0.1:4173/c/old-conv?project=alpha',
+      title: 'Old Conv',
+      mainFrameId: 'frame-1',
+      hostDomVerified: true,
+      detectedScopeKey: 'alpha',
+      _usageScopeVerified: true,
+      verifyDirty: false,
+      lastVerifiedCodeHash: 'hash-w2',
+      healthyStreak: 2,
+      session: {
+        closed: false,
+        send: async () => ({}),
+        evaluate: async (expr) => {
+          evaluatedExprs.push(expr);
+          if (evaluatedExprs.length === 1) {
+            return {
+              ready: true,
+              isHostDom: true,
+              href: 'http://127.0.0.1:4173/c/old-conv?project=alpha',
+              title: 'Old Conv',
+              scopeAttr: '',
+              prismAttr: '1.1.0',
+              hasPrism: true,
+              hasUsageBridge: true,
+              hasOmniBridge: true,
+              hasOmniServerMeta: true,
+              hasOmni: false,
+              omniMode: 'off',
+              hasInlineDiff: false,
+              hasMascot: false,
+              mascotCodeHash: '',
+              hasExecViz: false,
+              hasExecVizCss: false,
+              execVizCodeHash: '',
+              hasMemoryPanel: false,
+              hasMemoryPanelCss: false,
+              memoryPanelCodeHash: '',
+              hasHomeStudio: false,
+              homeStudioCodeHash: '',
+              needsHomeStudioChannel: false,
+              needsSettingsChannel: false,
+              codeHash: 'hash-w2',
+              hasLegacyCss: false,
+              needsDashboardSync: true,
+            };
+          }
+          return true;
+        },
+      },
+    };
+
+    const verifyRes = await daemon.verifyAndHealEntry(entry, true);
+    assert.equal(verifyRes.ready, true);
+    assert.equal(evaluatedExprs.length, 2, 'needsDashboardSync must evaluate exactly one targeted telemetry sync script');
+    const syncExpr = evaluatedExprs[1];
+    assert.equal(/__agPrism\??\.\s*sync/.test(syncExpr), false, 'needsDashboardSync must not call window.__agPrism?.sync()');
+    assert.match(syncExpr, /window\.__agPrismTelemetry\?\.\s*sync\?\.\(cfg\)/);
+
+    let prismSyncCalls = 0;
+    const telemetrySyncCfgs = [];
+    const syncWindow = {
+      __agPrism: {
+        getState: () => ({ cfg: { telemetryModule: 'auto', palette: 'claude' } }),
+        sync: () => { prismSyncCalls += 1; },
+      },
+      __agPrismTelemetry: {
+        sync: (cfg) => { telemetrySyncCfgs.push(cfg); },
+      },
+    };
+    vm.runInNewContext(syncExpr, { window: syncWindow });
+    assert.equal(prismSyncCalls, 0, 'needsDashboardSync script must not invoke __agPrism.sync()');
+    assert.deepEqual(telemetrySyncCfgs, [{ telemetryModule: 'auto', palette: 'claude' }]);
+
+    const browserEvents = new Map();
+    const mockBrowserSession = {
+      closed: false,
+      on: (ev, fn) => {
+        if (!browserEvents.has(ev)) browserEvents.set(ev, new Set());
+        browserEvents.get(ev).add(fn);
+      },
+      send: async () => ({}),
+      close: () => { mockBrowserSession.closed = true; },
+    };
+    daemon.cdp.getBrowserWsUrl = async () => 'ws://127.0.0.1:9222/devtools/browser/test';
+    daemon.cdp.CdpSession = { connect: async () => mockBrowserSession };
+    const tickDelays = [];
+    daemon.scheduleImmediateTick = (delayMs) => { tickDelays.push(delayMs); };
+    daemon.sessions.set(entry.wsUrl, entry);
+
+    await daemon.ensureBrowserDiscovery(9222);
+    const infoChangedHandlers = [...(browserEvents.get('Target.targetInfoChanged') || [])];
+    assert.equal(infoChangedHandlers.length, 1);
+    const onInfoChanged = infoChangedHandlers[0];
+
+    entry.healthyStreak = 3;
+    entry.verifyDirty = false;
+    onInfoChanged({
+      targetInfo: { targetId: 'PAGE-W2', type: 'page', url: 'http://127.0.0.1:4173/c/new-conv?project=alpha' },
+    });
+    assert.deepEqual(tickDelays, [900], 'same-origin verified SPA route transition must debounce to 900ms');
+    assert.equal(entry.healthyStreak, 3, 'same-origin SPA transition must preserve healthyStreak');
+    assert.equal(entry.verifyDirty, true);
+    assert.equal(entry.detectedScopeKey, 'alpha');
+    assert.equal(entry._usageScopeVerified, true);
+
+    onInfoChanged({
+      targetInfo: { targetId: 'PAGE-W2', type: 'page', url: 'http://127.0.0.1:4173/c/other-conv?project=beta' },
+    });
+    assert.deepEqual(tickDelays, [900, 900]);
+    assert.equal(entry.detectedScopeKey, '', 'cross-project same-origin transition must clear detectedScopeKey');
+    assert.equal(entry._usageScopeVerified, false);
+
+    onInfoChanged({
+      targetInfo: { targetId: 'PAGE-W2', type: 'page', url: 'https://other-origin.example/c/x' },
+    });
+    assert.deepEqual(tickDelays, [900, 900, 45], 'cross-origin navigation must reset streak and probe at 45ms');
+    assert.equal(entry.healthyStreak, 0);
+  }
+
+  // c) vendor/pulse-dashboard/inline-fallback.js: isHidAnc contains zero checkVisibility calls,
+  //    and attachTierRec skips synchronous getBoundingClientRect when ResizeObserver is active.
+  {
+    const fallbackSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'inline-fallback.js'), 'utf8');
+    const isHidAncMatch = /const isHidAnc = \(el\) => \{[\s\S]*?\n    \};/.exec(fallbackSrc);
+    assert.ok(isHidAncMatch, 'isHidAnc must exist in vendor/pulse-dashboard/inline-fallback.js');
+    assert.equal(
+      isHidAncMatch[0].includes('checkVisibility'),
+      false,
+      'isHidAnc must contain zero checkVisibility calls'
+    );
+
+    const { createTelemetryController } = require('../vendor/pulse-dashboard/inline-fallback.js');
+    const { doc, bodyEl } = createMiniDom();
+
+    const attachShadowToMini = (el) => {
+      el.attachShadow = () => {
+        const srRoot = doc.createElement('shadow-root');
+        srRoot.getElementById = (id) => srRoot.querySelector(`#${id}`);
+        return srRoot;
+      };
+    };
+    const origCreateEl = doc.createElement.bind(doc);
+    doc.createElement = (tag) => {
+      const el = origCreateEl(tag);
+      attachShadowToMini(el);
+      return el;
+    };
+    const origCreateNs = doc.createElementNS.bind(doc);
+    doc.createElementNS = (ns, tag) => {
+      const el = origCreateNs(ns, tag);
+      attachShadowToMini(el);
+      return el;
+    };
+
+    const convView = doc.createElement('div');
+    convView.setAttribute('data-testid', 'conversation-view');
+    const inputBox = doc.createElement('div');
+    inputBox.setAttribute('data-testid', 'agent-input-box');
+    const visibleFooter = doc.createElement('div');
+    visibleFooter.className = 'agy-composer-footer';
+    const hiddenWrap = doc.createElement('div');
+    hiddenWrap.setAttribute('aria-hidden', 'true');
+    const hiddenFooter = doc.createElement('div');
+    hiddenFooter.className = 'agy-composer-footer';
+
+    let checkVisCalls = 0;
+    let footerRectCalls = 0;
+    for (const node of [convView, inputBox, visibleFooter, hiddenWrap, hiddenFooter]) {
+      node.checkVisibility = () => {
+        checkVisCalls += 1;
+        return false;
+      };
+    }
+    visibleFooter.getBoundingClientRect = () => {
+      footerRectCalls += 1;
+      return { left: 0, top: 0, width: 500, height: 32 };
+    };
+    hiddenFooter.getBoundingClientRect = () => {
+      footerRectCalls += 1;
+      return { left: 0, top: 0, width: 500, height: 32 };
+    };
+
+    inputBox.appendChild(visibleFooter);
+    hiddenWrap.appendChild(hiddenFooter);
+    convView.appendChild(inputBox);
+    convView.appendChild(hiddenWrap);
+    bodyEl.appendChild(convView);
+
+    const observedNodes = [];
+    let roCallback = null;
+    class MockResizeObserver {
+      constructor(cb) {
+        roCallback = cb;
+      }
+      observe(target) {
+        observedNodes.push(target);
+      }
+      disconnect() {}
+    }
+
+    const fbRafQueue = [];
+    const mockWin = {
+      document: doc,
+      location: { pathname: '/c/11111111-2222-3333-4444-555555555555' },
+      navigator: { language: 'en' },
+      ResizeObserver: MockResizeObserver,
+      requestAnimationFrame: (cb) => {
+        fbRafQueue.push(cb);
+        return fbRafQueue.length;
+      },
+      cancelAnimationFrame: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    const ctl = createTelemetryController({ window: mockWin, document: doc });
+    try {
+      ctl.sync({ telemetryModule: 'on', language: 'en' });
+      assert.equal(checkVisCalls, 0, 'isHidAnc must never invoke checkVisibility');
+      assert.deepEqual(observedNodes, [visibleFooter], 'ResizeObserver must observe only the visible footer anchor');
+      assert.equal(footerRectCalls, 0, 'attachTierRec must skip synchronous getBoundingClientRect when ResizeObserver is active');
+      assert.equal(ctl.getBars().length, 1, 'hidden ancestor footer must be skipped while visible footer mounts');
+
+      assert.equal(typeof roCallback, 'function');
+      roCallback([{ contentRect: { width: 420 } }]);
+      assert.equal(fbRafQueue.length, 1);
+      fbRafQueue.shift()();
+      assert.equal(footerRectCalls, 0, 'ResizeObserver contentRect entry must apply tier without getBoundingClientRect');
+      assert.equal(visibleFooter.getAttribute('data-t'), '1 2 3');
+    } finally {
+      ctl.destroy();
+    }
   }
 });

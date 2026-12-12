@@ -1,5 +1,5 @@
-// Stop watch/daemon processes and remove Obsidian Prism from every open Antigravity window.
-// Passing --purge-data additionally removes Prism user configs, rollup caches, and telemetry safely.
+// Stop watch/daemon processes and remove Slate (agy-slate) from every open Antigravity window.
+// Passing --purge-data additionally removes Slate user configs, rollup caches, and telemetry safely.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -21,6 +21,7 @@ const REDLINE_DIR_SEGMENTS = new Set([
   'antigravity-spark',
 ]);
 const PURGE_EXACT_FILES = [
+  'agy-slate-config.backup.json',
   'obsidian-prism-config.backup.json',
   USAGE_ROLLUP_CACHE_FILENAME,
 ];
@@ -125,7 +126,10 @@ function resolveSafeTelemetryDir(hostConfigDir, geminiRoot, envTelemetryDir) {
     );
     if (!matchedRoot) return null;
     const segs = candidate.split(/[\\/]+/).filter(Boolean);
-    const owned = segs.some((s) => s.toLowerCase() === 'telemetry' || s.toLowerCase() === 'obsidian-prism');
+    const owned = segs.some((s) => {
+      const low = s.toLowerCase();
+      return low === 'telemetry' || low === 'agy-slate' || low === 'obsidian-prism';
+    });
     if (!owned || hasSymlinkInChain(candidate, matchedRoot)) return null;
     return candidate;
   }
@@ -150,7 +154,10 @@ function resolveSafeAddonsDir(hostConfigDir, geminiRoot, envAddonsDir) {
     );
     if (!matchedRoot) return null;
     const segs = candidate.split(/[\\/]+/).filter(Boolean);
-    const owned = segs.some((s) => s.toLowerCase() === 'addons' || s.toLowerCase() === 'obsidian-prism');
+    const owned = segs.some((s) => {
+      const low = s.toLowerCase();
+      return low === 'addons' || low === 'agy-slate' || low === 'obsidian-prism';
+    });
     if (!owned || hasSymlinkInChain(candidate, matchedRoot)) return null;
     return candidate;
   }
@@ -352,7 +359,7 @@ async function main(argv = process.argv.slice(2), opts = {}) {
 
   if (cli.purgeData) {
     const purged = purgeUserPluginData(opts);
-    console.log(`[✓] Purged user plugin configs & caches (${purged.length} item(s))`);
+    console.log(`[✓] Purged Slate (agy-slate) user configs & caches (${purged.length} item(s))`);
   }
 }
 

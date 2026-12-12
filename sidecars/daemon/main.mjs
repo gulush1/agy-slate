@@ -1,4 +1,4 @@
-// Obsidian Prism Native Sidecar Daemon (sidecars/daemon/main.mjs)
+// Slate (agy-slate) Native Sidecar Daemon (sidecars/daemon/main.mjs)
 // - Auto-discovers DevToolsActivePort across Windows/macOS/Linux + fast Target.setDiscoverTargets push
 // - Registers Page.addScriptToEvaluateOnNewDocument + Runtime.evaluate (survives Ctrl+Shift+R reloads with zero app.asar touch)
 // - Serves lazy MetricsStore + DesktopUsage snapshots over __agPrismMetricsCall & __agPrismUsageCall (120s idle release, 0 idle CPU)
@@ -28,11 +28,16 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const defaultCdp = require(path.join(DEFAULT_ROOT_DIR, 'cdp.js'));
-const { MEMORY_BINDING: BRIDGE_MEMORY_BINDING, handleMemoryBridgeCall } = require(
-  path.join(DEFAULT_ROOT_DIR, 'lib', 'memory-bridge.cjs')
-);
+const {
+  MEMORY_BINDING: BRIDGE_MEMORY_BINDING,
+  handleMemoryBridgeCall,
+  isMemoryPluginInstalled,
+} = require(path.join(DEFAULT_ROOT_DIR, 'lib', 'memory-bridge.cjs'));
 const { handleOverviewNativeCall } = require(
   path.join(DEFAULT_ROOT_DIR, 'lib', 'overview-bridge.cjs')
+);
+const { createAutoUpdater } = require(
+  path.join(DEFAULT_ROOT_DIR, 'lib', 'auto-updater.cjs')
 );
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
@@ -478,7 +483,7 @@ function isSensitiveInlineDiffPath(filePath) {
   for (const b of basesToCheck) {
     if (b.startsWith('.env')) return true;
     if (b.endsWith('_history')) return true;
-    if (b.startsWith('obsidian-prism-') && (b.endsWith('.json') || b.endsWith('.json.tmp'))) {
+    if ((b.startsWith('obsidian-prism-') || b.startsWith('agy-slate-')) && (b.endsWith('.json') || b.endsWith('.json.tmp'))) {
       return true;
     }
     if (INLINE_DIFF_SENSITIVE_BASENAMES.has(b)) return true;
@@ -1677,9 +1682,15 @@ export function isPluginEnabledInHostConfig(customConfigPath = null) {
       return cached.enabled;
     }
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, ''));
+    const plugins = raw && typeof raw.plugins === 'object' && raw.plugins !== null ? raw.plugins : null;
     let enabled = true;
-    if (raw?.plugins?.['obsidian-prism']?.enabled === false) enabled = false;
-    else if (raw?.plugins?.['antigravity-prism']?.enabled === false && !raw?.plugins?.['obsidian-prism']) enabled = false;
+    if (plugins && plugins['agy-slate'] !== undefined) {
+      if (plugins['agy-slate']?.enabled === false) enabled = false;
+    } else if (plugins && plugins['obsidian-prism'] !== undefined) {
+      if (plugins['obsidian-prism']?.enabled === false) enabled = false;
+    } else if (plugins?.['antigravity-prism']?.enabled === false) {
+      enabled = false;
+    }
     _setBoundedFileCache(_hostCfgEnabledCache, key, { sig, enabled });
     return enabled;
   } catch {
@@ -1738,7 +1749,7 @@ export function isObsidianPrismDaemonCommandLine(commandLine) {
   const cmd = String(commandLine || '').replace(/\\/g, '/').trim().toLowerCase();
   if (!cmd) return false;
   if (/--type=/.test(cmd)) return false;
-  const hasPrismBrand = /(?:obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
+  const hasPrismBrand = /(?:agy-slate|obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
   const hasDaemonScript = /(?:sidecars\/daemon\/main\.mjs|\/daemon\/main\.mjs|\/watch\.js)\b/.test(cmd);
   if (hasPrismBrand && hasDaemonScript) return true;
   const hasRelativeMain = /(?:^|[\s"'=])main\.mjs(?:$|[\s"'])/.test(cmd);
@@ -1819,6 +1830,7 @@ export class PrismDaemon {
     this.inlineDiffCodeHash = '';
     this._inlineDiffHashSource = '';
     this.settingsExpr = '';
+    this.settingsHash = '';
     this.mdReaderExpr = '';
     this.mdReaderHash = '';
     this.chatExecVizExpr = '';
@@ -1876,6 +1888,11 @@ export class PrismDaemon {
     this._lastActiveCdpPort = null;
     this._prevAttachedCount = 0;
     this._disconnectedAllSessions = false;
+    this._autoUpdater = createAutoUpdater({
+      rootDir: this.rootDir,
+      getAutoUpdateEnabled: () => this._isAutoUpdateEnabled(),
+      log: (m) => this.log(m),
+    });
   }
 
   log(msg) {
@@ -2060,6 +2077,7 @@ export class PrismDaemon {
 
     this._buildInlineDiffExprForConfig(cfg, cacheOpts);
     this.settingsExpr = '';
+    this.settingsHash = '';
     const hadMdReader = Boolean(this.mdReaderExpr);
     this.mdReaderExpr = '';
     this.mdReaderHash = '';
@@ -2304,6 +2322,7 @@ export class PrismDaemon {
       this._scheduleBundleCacheFlush();
     }
     this.settingsExpr = typeof expr === 'string' ? expr : '';
+    this.settingsHash = this.settingsExpr ? this._resolveExprHash(this.settingsExpr) : '';
     return this.settingsExpr;
   }
 
@@ -2587,7 +2606,17 @@ export class PrismDaemon {
   _isMemoryPanelEnabled(cfgOverride = null) {
     try {
       const cfg = cfgOverride || this.cdp?.readConfig?.();
-      return cfg?.memoryPanel !== 'off' && cfg?.memoryPanel !== false;
+      if (cfg?.memoryPanel === 'off' || cfg?.memoryPanel === false) return false;
+      return typeof isMemoryPluginInstalled === 'function' ? isMemoryPluginInstalled() : false;
+    } catch {
+      return false;
+    }
+  }
+
+  _isAutoUpdateEnabled(cfgOverride = null) {
+    try {
+      const cfg = cfgOverride || this.cdp?.readConfig?.();
+      return cfg?.autoUpdate !== 'off' && cfg?.autoUpdate !== false;
     } catch {
       return true;
     }
@@ -5538,6 +5567,19 @@ export class PrismDaemon {
       try {
         if (parsed.action === 'overview-native') {
           result = await handleOverviewNativeCall(parsed);
+        } else if (parsed.action === 'updater') {
+          const op = parsed.op;
+          if (entry.hostDomVerified !== true) {
+            result = { ok: false, error: 'unverified_host' };
+          } else if (op === 'status') {
+            result = this._autoUpdater.getStatus();
+          } else if (op === 'check') {
+            result = await this._autoUpdater.checkNow({ force: true });
+          } else if (op === 'apply') {
+            result = await this._autoUpdater.applyNow();
+          } else {
+            result = { ok: false, error: 'invalid_op' };
+          }
         } else {
           const reqScopeKey = typeof parsed.scopeKey === 'string' && parsed.scopeKey.trim() ? parsed.scopeKey.trim() : '';
           result = await this.fetchUsageRollupBatch(parsed.items, {
@@ -5972,7 +6014,7 @@ export class PrismDaemon {
         this.log(`[↷] Ignored non-host target: ${this._formatSafeTargetLogLabel(entry)}`);
         return null;
       }
-      this.log(`[✓] Attached & injected Obsidian Prism v${this.cdp.PLUGIN_VERSION}: ${this._formatSafeTargetLogLabel(entry)} (${res?.status || 'ok'})`);
+      this.log(`[✓] Attached & injected Slate (agy-slate) v${this.cdp.PLUGIN_VERSION}: ${this._formatSafeTargetLogLabel(entry)} (${res?.status || 'ok'})`);
       return entry;
     } catch (err) {
       try {
@@ -6161,6 +6203,8 @@ export class PrismDaemon {
                 document.getElementById('ag-prism-home-studio-css')
               )
           ),
+          hasSettingsUi: Boolean(document.querySelector('[role="dialog"]') || document.getElementById('ag-cs-settings-sec')),
+          settingsCodeHash: String((window.__agPrismSettingsPanel || globalThis.__agPrismSettingsPanel)?.__prismCodeHash || ''),
           needsSettingsChannel: Boolean(
             (document.querySelector('[role="dialog"]') || document.getElementById('ag-cs-settings-sec')) &&
               (!window.__agPrismSettingsPanel ||
@@ -6419,7 +6463,19 @@ export class PrismDaemon {
             runCleanup: needsHomeStudioCleanup,
           });
         }
-        if (probe.needsSettingsChannel) {
+        const settingsExprForHash =
+          probe.needsSettingsChannel || probe.hasSettingsUi || probe.settingsCodeHash
+            ? this._ensureSettingsExpr()
+            : '';
+        const needsSettingsHeal = Boolean(
+          probe.needsSettingsChannel ||
+            (settingsExprForHash &&
+              this._hasStructuredExprHash() &&
+              this.settingsHash &&
+              (probe.hasSettingsUi || probe.settingsCodeHash) &&
+              probe.settingsCodeHash !== this.settingsHash)
+        );
+        if (needsSettingsHeal) {
           await this._deliverSettingsChannelToEntry(entry);
         }
         if ((chatExecVizEnabled && needsChatExecVizHeal) || (!chatExecVizEnabled && needsChatExecVizCleanup)) {
@@ -6434,7 +6490,7 @@ export class PrismDaemon {
             runCleanup: needsMemoryPanelCleanup,
           });
         }
-        this.log(`[↻] Hot-healed window to Obsidian Prism v${this.cdp.PLUGIN_VERSION}: ${this._formatSafeTargetLogLabel(entry)}`);
+        this.log(`[↻] Hot-healed window to Slate (agy-slate) v${this.cdp.PLUGIN_VERSION}: ${this._formatSafeTargetLogLabel(entry)}`);
       } else {
         if (needsOmniHeal) {
           healed = true;
@@ -6524,7 +6580,19 @@ export class PrismDaemon {
             runCleanup: needsHomeStudioCleanup,
           });
         }
-        if (probe.needsSettingsChannel) {
+        const settingsExprHeal =
+          probe.needsSettingsChannel || probe.hasSettingsUi || probe.settingsCodeHash
+            ? this._ensureSettingsExpr()
+            : '';
+        const needsSettingsHealOuter = Boolean(
+          probe.needsSettingsChannel ||
+            (settingsExprHeal &&
+              this._hasStructuredExprHash() &&
+              this.settingsHash &&
+              (probe.hasSettingsUi || probe.settingsCodeHash) &&
+              probe.settingsCodeHash !== this.settingsHash)
+        );
+        if (needsSettingsHealOuter) {
           healed = true;
           await this._deliverSettingsChannelToEntry(entry);
         }
@@ -6549,7 +6617,6 @@ export class PrismDaemon {
               `(() => {
                 const cfg = window.__agPrism?.getState?.()?.cfg || {};
                 window.__agPrismTelemetry?.sync?.(cfg);
-                window.__agPrism?.sync?.();
                 return true;
               })()`,
               false,
@@ -6661,12 +6728,37 @@ export class PrismDaemon {
               }
             }
             if (typeof info.url === 'string' && info.url && info.url !== existing.url) {
-              existing.url = info.url;
-              existing.detectedScopeKey = '';
-              existing._usageScopeVerified = false;
+              const prevUrl = String(existing.url || '');
+              const nextUrl = info.url;
+              let sameOrigin = false;
+              let sameProject = false;
+              try {
+                const uPrev = new URL(prevUrl);
+                const uNext = new URL(nextUrl);
+                const prevOrigin = uPrev.origin;
+                const nextOrigin = uNext.origin;
+                const prevProj = uPrev.searchParams.get('project') || '';
+                const nextProj = uNext.searchParams.get('project') || '';
+                sameOrigin = Boolean(prevOrigin && prevOrigin === nextOrigin && /^https?:$/i.test(uNext.protocol));
+                sameProject = sameOrigin && prevProj === nextProj;
+              } catch {}
+              existing.url = nextUrl;
+              if (!sameProject) {
+                existing.detectedScopeKey = '';
+                existing._usageScopeVerified = false;
+              }
               existing.verifyDirty = true;
-              existing.healthyStreak = 0;
-              this.scheduleImmediateTick(45);
+              if (
+                sameOrigin &&
+                this.codeHash &&
+                existing.lastVerifiedCodeHash === this.codeHash &&
+                (existing.healthyStreak || 0) > 0
+              ) {
+                this.scheduleImmediateTick(900);
+              } else {
+                existing.healthyStreak = 0;
+                this.scheduleImmediateTick(45);
+              }
             }
             return;
           }
@@ -7421,6 +7513,9 @@ export class PrismDaemon {
     const initialPort = discoverActivePort(this.overridePort, this.portFile);
     this.log(`[boot] PrismDaemon started (pid=${process.pid}, activePort=${initialPort || 'none'}, root=${this.rootDir})`);
     this.rebuildBundle();
+    if (!this.silent) {
+      this._autoUpdater?.start?.();
+    }
 
     if (watchFiles) {
       let pendingCodeChange = false;
@@ -7495,6 +7590,7 @@ export class PrismDaemon {
   }
 
   async stop(cleanPageDom = false) {
+    this._autoUpdater?.stop?.();
     this._flushUsageDiskCache();
     this.running = false;
     if (this._standbyTimer) {
@@ -7682,7 +7778,7 @@ if (isMainEntry(process.argv[1], __filename)) {
         process.exit(0);
       })
       .catch(async (err) => {
-        console.error('[obsidian-prism daemon] error:', err.message);
+        console.error('[agy-slate daemon] error:', err.message);
         await daemon.stop(false);
         process.exitCode = 1;
       });

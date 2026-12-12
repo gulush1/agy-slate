@@ -2,7 +2,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory;
   else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-  const VERSION = '1.0.8-beta.2';
+  const VERSION = '1.1.0';
   const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
   const K_IC = 'isConnected', K_PE = 'parentElement', K_TC = 'textContent', K_CL = 'classList';
   const isFn = (v) => typeof v === 'function', isAry = Array.isArray, isObj = (v) => !!(v && typeof v === 'object');
@@ -66,8 +66,8 @@
       }
     }
   };
-  const LITE_SWARM_FMT = { ru: 'Осн. {0}% · Рой {1}%' };
-  const LITE_MORE_FMT = { ru: 'Показать ещё {0}' };
+  const LITE_SWARM_FMT = { ru: 'Осн. {0}% · Рой {1}%', zh: '主会话 {0}% · 蜂群 {1}%' };
+  const LITE_MORE_FMT = { ru: 'Показать ещё {0}', zh: '显示更多 {0}' };
   const ensureLiteLocalesShim = (slicePayload) => {
     mergeRuntimeUiSlice(slicePayload);
     const cur = getLocalesMod();
@@ -149,6 +149,7 @@
     if (!low) return '';
     if (low === 'auto') return 'auto';
     if (low === 'ru' || low.startsWith('ru-')) return 'ru';
+    if (low === 'zh' || low.startsWith('zh-')) return 'zh';
     if (low === 'en' || low.startsWith('en-')) return 'en';
     return '';
   };
@@ -175,7 +176,7 @@
         ? String(out.mascot)
         : 'crab';
     for (const k of ['sidebarCompact', 'codeLigatures']) out[k] = out[k] === true || out[k] === 'on';
-    for (const k of ['smoothCaret', 'contextMenu']) out[k] = out[k] === undefined ? true : out[k] !== false && out[k] !== 'off';
+    for (const k of ['smoothCaret', 'contextMenu', 'autoUpdate']) out[k] = out[k] === undefined ? true : out[k] !== false && out[k] !== 'off';
     out.accentTone = pickOf(out.accentTone, 'follow|cobalt|iris|amber|mono', 'follow');
     out.cornerStyle = pickOf(out.cornerStyle, 'sharp|balanced|soft', 'balanced');
     out.scrollBottomMotion = out.scrollBottomMotion === 'instant' ? 'instant' : 'smooth';
@@ -185,7 +186,7 @@
     for (const k of ['omniModule', 'effortMemory', 'execVizModule']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
     out.linkTarget = out.linkTarget === 'external' ? 'external' : 'builtin';
     out.language = out.lang = normLangPref(out.language) || normLangPref(out.lang) || 'auto';
-    for (const k of ['autoUpdate', 'updateChannel', 'autoArchiveOnExit', 'thoughtView']) delete out[k];
+    for (const k of ['updateChannel', 'autoArchiveOnExit', 'thoughtView']) delete out[k];
     return out;
   };
 
@@ -206,7 +207,7 @@
     for (const k of ['sidebarCompact', 'codeLigatures']) {
       if (k in patch && typeof patch[k] === 'string') patch[k] = patch[k] === 'on' || patch[k] === 'true';
     }
-    for (const k of ['smoothCaret', 'contextMenu']) {
+    for (const k of ['smoothCaret', 'contextMenu', 'autoUpdate']) {
       if (k in patch && typeof patch[k] === 'string') patch[k] = patch[k] !== 'off' && patch[k] !== 'false';
     }
     for (const k of ONOFF_STR_KEYS) {
@@ -345,7 +346,7 @@
       if (norm && norm !== 'auto') return norm;
     }
     const low = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
-    return low === 'ru' || low.startsWith('ru-') ? 'ru' : 'en';
+    return low === 'ru' || low.startsWith('ru-') ? 'ru' : low === 'zh' || low.startsWith('zh-') ? 'zh' : 'en';
   };
 
   const uiText = (lang = getLang()) => {
@@ -2075,7 +2076,7 @@
       const origRafRO = found.options.useAnimationFrameWithResizeObserver;
       found.setOptions = function (opts) {
         if (isObj(opts)) {
-          const boosted = Math.min(64, Math.max(Number(opts.overscan) || 0, 48));
+          const boosted = Math.min(16, Math.max(Number(opts.overscan) || 0, 12));
           opts = { ...opts, overscan: boosted, useAnimationFrameWithResizeObserver: true };
         }
         return origSetOptions.call(this, opts);
@@ -4615,14 +4616,14 @@
   mainObserver = observer;
 
   const STEPPED_ANIM_PACER = {
-    'ag-cs-row-text-shimmer': { duration: 1500, easing: 'steps(45)', syncPhase: true },
-    'ag-shimmer-mask': { duration: 1700, easing: 'steps(51)', syncPhase: true },
-    'ag-shimmer-track': { duration: 1700, easing: 'steps(51)', syncPhase: true },
-    'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true },
-    'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true },
-    'ag-cs-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
-    'ag-viz-dot-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true },
-    'ag-viz-bar-live': { duration: 1500, easing: 'steps(15)', syncPhase: true },
+    'ag-cs-row-text-shimmer': { duration: 1500, easing: 'steps(45)', syncPhase: true, css: 1 },
+    'ag-shimmer-mask': { duration: 1700, easing: 'steps(51)', syncPhase: true, css: 1 },
+    'ag-shimmer-track': { duration: 1700, easing: 'steps(51)', syncPhase: true, css: 1 },
+    'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true, css: 1 },
+    'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true, css: 1 },
+    'ag-cs-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true, css: 1 },
+    'ag-viz-dot-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true, css: 1 },
+    'ag-viz-bar-live': { duration: 1500, easing: 'steps(15)', syncPhase: true, css: 1 },
     spin: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
     pulse: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
     'pulse-strong': { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
@@ -4649,7 +4650,7 @@
       return;
     }
     const spec = STEPPED_ANIM_PACER[name];
-    if (!spec) return;
+    if (!spec || spec.css) return;
     try {
       const cur = isFn(anim.effect.getTiming) ? anim.effect.getTiming() : null;
       if (spec.infiniteOnly && cur && cur.iterations !== Infinity && cur.iterations !== 'Infinity') return;
@@ -4709,8 +4710,10 @@
     markPrismTask('animPace', t0);
   };
   const onDocAnimStart = (ev) => {
-    if (destroyed || !ev || !ev.animationName || !STEPPED_ANIM_PACER[ev.animationName]) return;
+    const spec = ev?.animationName && STEPPED_ANIM_PACER[ev.animationName];
+    if (destroyed || !spec || spec.css) return;
     const tgt = ev.target;
+    if (!ev.pseudoElement && (clHas(tgt, 'animate-spin') || clHas(tgt, 'animate-pulse'))) return;
     if (!isFn(tgt?.getAnimations)) return;
     pendingAnimEls.add(tgt);
     if (!animStartRaf) {
@@ -5085,7 +5088,7 @@
   };
 
   const prismRuntimeApi = {
-    brand: 'Obsidian Prism',
+    brand: 'Slate',
     version: VERSION,
     legacyApiVersion: LEGACY_API_VERSION,
     codeHash: CODE_HASH,
@@ -5139,7 +5142,7 @@
     syncAbsorbed: () => syncAbsorbedModules(true),
     getState() {
       return {
-        brand: 'Obsidian Prism',
+        brand: 'Slate',
         version: VERSION,
         cfg: normalizeConfigShape(cfg),
         motionLevel: getMotionLevel(),

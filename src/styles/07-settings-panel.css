@@ -814,10 +814,62 @@ html[data-ag-cs-style] #ag-cs-settings-sec {
   }
 }
 
-html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+html[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] {
   & #ag-cs-settings-sec {
     & .ag-cs-settings-fold-head {
       border-radius: 12px;
+    }
+
+    & :is(.ag-cs-settings-card, .divide-y, .ag-cs-cfg-footer, .ag-cs-about-box, .ag-cs-thought-cfg-box) {
+      border-radius: 12px !important;
+    }
+
+    & .divide-y > div {
+      transition: none;
+    }
+
+    & .ag-cs-subtabs,
+    & [role="group"]:not([data-ui-kind="switch"]) {
+      border-radius: 8px !important;
+    }
+
+    & .ag-cs-subtab-btn {
+      border-radius: 6px !important;
+      font-weight: 450 !important;
+    }
+
+    & [role="group"]:not([data-ui-kind="switch"]) > button {
+      border-radius: 6px !important;
+      font-weight: 400 !important;
+    }
+  }
+
+  &:not([data-ag-cs-motion="off"]) #ag-cs-settings-sec {
+    & .ag-cs-settings-fold-head,
+    & .ag-cs-subtab-btn,
+    & [role="group"]:not([data-ui-kind="switch"]) > button,
+    & :is(.ag-cs-preset-btn, .ag-cs-cfg-btn, .ag-cs-thought-btn, .ag-cs-repo-sync-btn, button[data-ag-cs-repo-sync]),
+    & .ag-cs-about-box a[href] {
+      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
+
+      &:not(:disabled):active {
+        transition-duration: 0ms !important;
+      }
+    }
+
+    & [role="group"][data-ui-kind="switch"] {
+      transition: background-color 55ms cubic-bezier(.2, 0, 0, 1), box-shadow 55ms cubic-bezier(.2, 0, 0, 1) !important;
+
+      & .ag-cs-switch-thumb {
+        transition: transform 95ms cubic-bezier(.23, 1, .32, 1), background-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
+      }
+    }
+  }
+}
+
+html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"]) {
+  & #ag-cs-settings-sec {
+    & .ag-cs-settings-fold-head {
       border: 1px solid rgba(255, 255, 255, .09);
       background-color: #1F1F1F;
       background-image: none;
@@ -837,7 +889,6 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     }
 
     & :is(.ag-cs-settings-card, .divide-y, .ag-cs-cfg-footer, .ag-cs-about-box, .ag-cs-thought-cfg-box) {
-      border-radius: 12px !important;
       background-color: #1F1F1F !important;
       background-image: none !important;
       border: 1px solid rgba(255, 255, 255, .09) !important;
@@ -845,12 +896,8 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     }
 
     & .divide-y {
-      & > div {
-        transition: none;
-
-        &:hover {
-          background-color: rgba(255, 255, 255, .03) !important;
-        }
+      & > div:hover {
+        background-color: rgba(255, 255, 255, .03) !important;
       }
 
       & > .py-2 + .py-2::before,
@@ -861,54 +908,30 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
       }
     }
 
-    & .ag-cs-subtabs {
-      background-color: rgba(255, 255, 255, .05) !important;
-      background-image: none !important;
-      border: 1px solid rgba(255, 255, 255, .08) !important;
-      border-radius: 8px !important;
-      box-shadow: none !important;
-    }
-
-    & .ag-cs-subtab-btn {
-      border-radius: 6px !important;
-      color: rgba(255, 255, 255, .64) !important;
-      font-weight: 450 !important;
-
-      &:hover {
-        background-color: rgba(255, 255, 255, .075) !important;
-        color: #EDEDED !important;
-      }
-
-      &[aria-selected="true"] {
-        background-color: rgba(255, 255, 255, .14) !important;
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
-        color: #EDEDED !important;
-      }
-    }
-
+    & .ag-cs-subtabs,
     & [role="group"]:not([data-ui-kind="switch"]) {
       background-color: rgba(255, 255, 255, .05) !important;
       background-image: none !important;
       border: 1px solid rgba(255, 255, 255, .08) !important;
-      border-radius: 8px !important;
       box-shadow: none !important;
+    }
 
-      & > button {
-        border-radius: 6px !important;
-        color: rgba(255, 255, 255, .64) !important;
-        font-weight: 400 !important;
+    & .ag-cs-subtab-btn,
+    & [role="group"]:not([data-ui-kind="switch"]) > button {
+      color: rgba(255, 255, 255, .64) !important;
+    }
 
-        &:hover:not([data-pressed]) {
-          background-color: rgba(255, 255, 255, .075) !important;
-          color: #EDEDED !important;
-        }
-      }
+    & .ag-cs-subtab-btn:hover,
+    & [role="group"]:not([data-ui-kind="switch"]) > button:hover:not([data-pressed]) {
+      background-color: rgba(255, 255, 255, .075) !important;
+      color: #EDEDED !important;
+    }
 
-      & > button[data-pressed] {
-        background-color: rgba(255, 255, 255, .14) !important;
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
-        color: #EDEDED !important;
-      }
+    & .ag-cs-subtab-btn[aria-selected="true"],
+    & [role="group"]:not([data-ui-kind="switch"]) > button[data-pressed] {
+      background-color: rgba(255, 255, 255, .14) !important;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
+      color: #EDEDED !important;
     }
 
     & [role="group"][data-ui-kind="switch"] {
@@ -993,28 +1016,6 @@ html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light
     & :is(.ag-cs-license-pre, .ag-cs-about-box pre) {
       background-color: #151515;
       border: 1px solid rgba(255, 255, 255, .08);
-    }
-  }
-
-  &:not([data-ag-cs-motion="off"]) #ag-cs-settings-sec {
-    & .ag-cs-settings-fold-head,
-    & .ag-cs-subtab-btn,
-    & [role="group"]:not([data-ui-kind="switch"]) > button,
-    & :is(.ag-cs-preset-btn, .ag-cs-cfg-btn, .ag-cs-thought-btn, .ag-cs-repo-sync-btn, button[data-ag-cs-repo-sync]),
-    & .ag-cs-about-box a[href] {
-      transition: background-color 50ms cubic-bezier(.2, 0, 0, 1), border-color 50ms cubic-bezier(.2, 0, 0, 1), color 50ms cubic-bezier(.2, 0, 0, 1) !important;
-
-      &:not(:disabled):active {
-        transition-duration: 0ms !important;
-      }
-    }
-
-    & [role="group"][data-ui-kind="switch"] {
-      transition: background-color 55ms cubic-bezier(.2, 0, 0, 1), box-shadow 55ms cubic-bezier(.2, 0, 0, 1) !important;
-
-      & .ag-cs-switch-thumb {
-        transition: transform 95ms cubic-bezier(.23, 1, .32, 1), background-color 55ms cubic-bezier(.2, 0, 0, 1) !important;
-      }
     }
   }
 }

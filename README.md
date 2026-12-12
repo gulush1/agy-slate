@@ -1,132 +1,117 @@
-<div align="center">
+# Slate (`agy-slate`)
 
-<img src="assets/logo.svg" width="88" height="88" alt="Obsidian Prism Logo" />
+Matte optical UI, 512K live context monitor & flat Swarm workbench for Google Antigravity (`2.39–2.40+`).
 
-# Obsidian Prism
+[![CI](https://github.com/gulush1/agy-slate/actions/workflows/ci.yml/badge.svg)](https://github.com/gulush1/agy-slate/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/gulush1/agy-slate)](https://github.com/gulush1/agy-slate/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-2563eb.svg)](./LICENSE)
+[![Antigravity 2.39–2.40+](https://img.shields.io/badge/Antigravity-2.39--2.40%2B-1F1F1F)](#quick-install)
+[![Node >=22](https://img.shields.io/badge/Node-%3E%3D22-303030)](#quick-install)
 
-**Modular Optical UI, Workbench Enhancements & Telemetry Suite for Antigravity**
+**English** · [简体中文](./README.zh-CN.md)
 
-Four adaptive palettes · 512K context vial & quota telemetry · Reasoning effort slider · Inline Git diff · Omni file viewer · Studio analytics · Pixel companions
-
-<p>
-  <img src="https://img.shields.io/badge/Version-1.0.8--beta.2-0f172a?style=flat-square" alt="Version 1.0.8-beta.2" />
-  <img src="https://img.shields.io/badge/Node-%3E%3D22.0.0-1e293b?style=flat-square" alt="Node >= 22" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
-  <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
-</p>
-
-</div>
-
-> **Non-Affiliation Disclaimer**
->
-> **Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.** References to "Antigravity" and "Google" are strictly for compatibility identification.
+> **Non-Affiliation:** `Slate (agy-slate)` is an independent open-source project and is not affiliated with or endorsed by Google LLC.
 
 ---
 
-## Highlights
+## Preview
 
-- **Four Adaptive Palettes**: Dark (`obsidian`, `warm`) and Daylight (`crystal`, `alabaster`) themes with automatic host/OS theme sync, 5 accent tones (`follow`, `cobalt`, `iris`, `amber`, `mono`), 3 corner profiles, and 4 monospace font presets.
-- **512K Context Vial & Dual-Window Quota Telemetry**: Live context breakdown, cache hit ratios, main vs. subagent token split, and 5-hour / weekly quota depletion forecasts with automatic external-plugin yield.
-- **Reasoning Effort Slider**: Integrated model-selector effort slider with persistent per-model effort memory and Orchestrator crystal indicator.
-- **Omni Streaming File Viewer & Inline Diff**: Loopback-only (`127.0.0.1`) HTTP `206 Range` gateway for large media, PDF, CSV/TSV/JSONL, HTML sandboxes, and fonts, paired with zero-DOM-mutation `CSS.highlights` link activation and inline Git diff previews.
-- **Workbench & Stream Choreography**: 5-stage `CSS.highlights` stream ink fade-in, smooth caret tracking, sticky code headers, manual long-code folding, conversation rail outline (`Alt+↑` / `Alt+↓`), and `/btw` context-menu actions.
-- **On-Demand Micro-Kernel & Zero-Dependency Bundler**: `cdp.js` compiles CSS and JS with zero external dependencies, content-addressed `.bundle-cache.json`, and `< 10 ms` live config refresh across 6 isolated CDP channels (English & Russian UI localization).
+![Slate Overview, 512K Context & Flat Swarm](docs/assets/slate-overview.png)
+
+![Slate Settings & SHA-256 Auto-Updates](docs/assets/slate-settings.png)
+
+![Daylight Crystal Light Mode](docs/assets/slate-light.png)
 
 ---
 
-## Quick Start
+## Key Features
 
-### Install as Native Antigravity Plugin (Recommended)
+- **Matte Dark & Light Palettes (`Claude Matte`, `Obsidian`, `Warm`, `Crystal`, `Alabaster`)** — Unified `#1F1F1F` / `#303030` dark surfaces with crisp light counterparts, zero stray outlines, synchronized `120ms` hover micro-interactions, and GPU alpha-mask shimmer with zero hover-shadow artifacts.
+- **Overview Workbench + 512K Live Context & Flat Swarm** — Aligned Lucide section icons, vertical tree guides, and a direct daemon bridge for live token breakdown (`Messages` / `Tool output` / `System & rules` / `Free space`) with dynamic `75%` amber and `88%` red thresholds (works even when sidecar iframes are closed).
+- **Reasoning Effort Slider, Inline Diff & Omni File Viewer** — Per-model effort switching inside the model menu, in-chat inline Git diff previews, rich Markdown reader with syntax highlighting and image carousels, and right-click `/compact`, `/learn`, and `/btw` side-question actions.
+- **Zero-Restart GitHub Auto-Updates** — Built-in background daemon checks `gulush1/agy-slate` GitHub Releases, verifies `SHA256SUMS.txt` before applying, preserves user config, and hot-reloads the live Antigravity window without restarting Electron (toggleable + one-click check/install in Settings).
+- **Multilingual UI (`English`, `Русский`, `简体中文`)** — Automatically detects your OS/host locale on startup or lets you switch manually anytime under **Settings → Appearance**.
+- **Performance-First Architecture** — 30Hz paced animations, strict Ch1 bundle budget, zero `:has()` selectors, paused animations on window blur, and a built-in freeze flight recorder (`npm run freezes`).
+- **Optional Memory Plugin Integration (`Memory` Sidebar + Modal)** — *Not bundled; auto-activates only when the separate local Antigravity `memory` plugin (`~/.gemini/config/plugins/memory`) is installed, and stays cleanly hidden otherwise.* Browse scopes, view rendered `Summary` alongside editable `MEMORY.md`, inspect topics, search across memory and past threads, and view walkthrough-style execution cards for `memory_save` / `memory_forget`.
+
+---
+
+## Quick Install
+
+Requires **Node.js >= 22** and **Google Antigravity** (`2.39–2.40+`).
 
 ```bash
-git clone https://github.com/RMvdesi/obsidian-prism.git
-cd obsidian-prism
-
-# Build style.css, sync to ~/.gemini/config/plugins/obsidian-prism, prune stale files, and start daemon
+git clone https://github.com/gulush1/agy-slate.git
+cd agy-slate
 npm run install:plugin
-
-# Verify installation and sidecar daemon status
-node tools/install-plugin.cjs --status
 ```
 
-Once installed, open **Settings → Appearance → Obsidian Prism** inside Antigravity to customize palettes, typography, companions, and modules.
+`npm run install:plugin` compiles CSS, deploys the runtime to `~/.gemini/config/plugins/obsidian-prism`, starts the background sidecar daemon, and automatically patches Antigravity shortcuts with `--remote-debugging-port=0` so the CDP bridge can attach cleanly without modifying host application files.
 
-> **Note for `Antigravity v2.33.0+`:** Antigravity requires `--remote-debugging-port=0` to expose its local `127.0.0.1` DevTools port. `install:plugin` and the sidecar daemon automatically maintain shortcut flags and offer a one-time graceful relaunch prompt if Antigravity starts bare after an in-app update.
+- **Verify status:** `node tools/install-plugin.cjs --status`
+- **Configure:** Open **Settings → Appearance** inside Antigravity (supports **English**, **Русский**, and **简体中文** UI — auto-detected from OS/host locale or switchable manually — alongside theme presets, modules, and update controls).
+- **Uninstall:** `npm run remove` stops the daemon and restores the native Antigravity DOM (`npm run remove -- --purge-data` also removes saved config, caches, and telemetry).
 
 ---
 
 ## CLI Commands
 
-| Command | Description |
+| Command | Purpose |
 | :--- | :--- |
-| `npm run build:css` | Lint and compile modular `src/styles/*.css` sources into compact LF-only `style.css` |
-| `npm run install:plugin` | Build CSS, deploy plugin to `~/.gemini/config/plugins/obsidian-prism` (pruning stale files), and start the sidecar daemon |
-| `npm test` | Run the Node.js (`node --test`) regression, bundler, and security test suite |
-| `npm run inject` | One-shot CDP injection into currently open Antigravity windows (dev/preview only) |
-| `npm run watch` | Standalone dev file-watcher (`inject.js --watch`) with live CSS/JS/config hot-reload |
-| `npm run daemon` | Run the background sidecar daemon (`sidecars/daemon/main.mjs`) in foreground |
-| `npm run remove` | Stop daemon/watcher processes and cleanly restore native Antigravity DOM (`--purge-data` also clears caches/telemetry) |
-| `npm run clean:legacy` | Clean legacy historical `app.asar` markers without touching host logic |
+| `npm run install:plugin` | Build CSS, sync plugin runtime, patch shortcut CDP flags, and start daemon |
+| `npm run remove` | Stop daemon/watchers and restore native Antigravity DOM (`--purge-data` wipes local state) |
+| `npm run build:css` | Lint and compile `src/styles/*.css` into compact LF-only `style.css` and deferred CSS bundles |
+| `npm test` | Run the `node --test` unit, bundler, CSS integrity, and smoke suite |
+| `npm run freezes` | Inspect frame drops, CLS, and long-animation-frame logs captured by the freeze flight recorder |
+| `npm run inject` | One-shot CDP attach into open Antigravity windows (dev/preview) |
+| `npm run watch` | Dev watcher with live CSS/JS/config hot-reload |
+| `npm run daemon` | Run the sidecar daemon (`sidecars/daemon/main.mjs`) in foreground |
+| `npm run clean:legacy` | Clean legacy historical `app.asar` markers without modifying host logic |
 
 ---
 
-## Architecture & 6-Channel Delivery Map
+## Auto-Updates & Releasing
 
-### Single Source of Truth (`lib/manifest.cjs`)
+### Automatic Release Updates
 
-All runtime part ordering, deferred modules, synced root files/directories, preserved user-data entries, and live channel names are defined once in [`lib/manifest.cjs`](./lib/manifest.cjs) and consumed by `cdp.js` and `tools/install-plugin.cjs`.
+The background daemon periodically checks [`gulush1/agy-slate` Releases](https://github.com/gulush1/agy-slate/releases) on startup and every 6 hours over an allowlisted HTTPS + redirect-checked path:
 
-### Live CDP Channels (6 Total)
+1. Verifies the release archive digest against `SHA256SUMS.txt` (fail-closed) and guards extraction against symlinks/path traversal.
+2. Preserves user `config.json`, repo metadata, and telemetry data.
+3. Re-syncs the plugin and hot-reloads the live Antigravity window over CDP with zero Electron restart.
 
-| Channel | Builder in `cdp.js` | Trigger / Lifecycle | Payload Scope |
-| :--- | :--- | :--- | :--- |
-| **Ch1 `main`** | `buildInjectExpression` / `buildConfigRefreshExpression` | Eager on host window attach + `< 10 ms` config refresh | `style.css` + 12 core runtime parts (`ui-runtime.js` micro-kernel, telemetry vial bridge, effort slider, workbench enhancer, stream choreography, smooth caret, `/btw` menu) |
-| **Ch2 `omni`** | `buildOmniClientExpression` | When `omniModule !== 'off'` | `vendor/omni-viewer/omni-client.js` + loopback `OmniServer` RPC bridge (`__agPrismOmniCall`) |
-| **Ch6 `inlineDiff`** | `buildInlineDiffInjectExpression` | On host window attach | `vendor/inline-diff/inline-diff-client.js` + Git diff RPC bridge (`__agPrismInlineDiffCall`) |
-| **Ch9 `settings`** | `buildSettingsChannelExpression` | On-demand when Settings opens (`request-settings-panel`) | `i18n-locales.js` (full EN/RU table) + `assets/brand-mark-svg.js` + `settings-panel.js` (`0 B` in Ch1) |
-| **Ch10 `mascot`** | `buildMascotChannelExpression` | When `mascot !== 'off'` | `dual-mascot-rig.js` pixel companion rig (`0 B` when `mascot: "off"`) |
-| **Ch12 `homeStudio`** | `buildHomeStudioChannelExpression` | When `homeLayout === 'studio'` / `request-home-studio-panel` | `home-studio-panel.js` Studio overview & model analytics dashboard |
+You can toggle automatic updates or trigger manual **Check** / **Update** actions anytime under **Settings → Appearance → Config → Updates**.
 
-### Repository Layout
+### Cutting a Release
 
-```text
-obsidian-prism/
-├── plugin.json                     # Antigravity native plugin manifest
-├── package.json                    # Scripts (build:css, install:plugin, test, inject, remove)
-├── config.example.json             # Validated live settings template
-├── lib/
-│   └── manifest.cjs                # Single source of truth (Ch1 parts, deferred modules, sync manifest)
-├── src/styles/                     # Modular CSS sources compiled by tools/build-css.cjs -> style.css
-├── style.css                       # Compiled & CSSOM-linted stylesheet
-├── cdp.js                          # Zero-dependency LZSS/JS bundler, .bundle-cache.json & 6 channel builders
-├── inject.js / remove.js           # One-shot / dev-watch injector & clean DOM/daemon teardown CLI
-├── ui-runtime.js                   # Ch1 frontend micro-kernel & CSSOM flattener
-├── usage-core.js / i18n-core.js    # Quota math & EN/RU locale normalizer
-├── i18n-locales.js                 # EN/RU UI string table (runtime slice in Ch1, full table in Ch9)
-├── animated-icons.js               # Micro-animated UI icons
-├── model-glyph-crystal.js          # Model badges & Orchestrator crystal bar
-├── smooth-caret.js                 # Read/write-separated smooth editor caret
-├── context-menu-btw.js             # Conversation context menu & /btw shortcuts
-├── stream-choreography.js          # CSS.highlights 5-stage stream fade-in
-├── host-workbench-enhancer.js      # Sidecar theme bridge, code folding & rail outline
-├── pulse-vial-bridge.js            # 512K context vial & quota popover bridge
-├── settings-panel.js               # Ch9 Appearance settings accordion & JSON backup/restore
-├── dual-mascot-rig.js              # Ch10 pixel companions (Crab, Cat, Whale)
-├── home-studio-panel.js            # Ch12 Studio analytics dashboard
-├── assets/                         # Brand vector mark (logo.svg, brand-mark-svg.js)
-├── sidecars/daemon/                # Persistent CDP sidecar daemon (main.mjs, sidecar.json)
-├── tools/                          # build-css.cjs, install-plugin.cjs, patch-asar.cjs
-├── vendor/                         # Adapted upstream modules (effort-slider, inline-diff, omni-viewer, pulse-dashboard)
-└── test/                           # Automated Node.js test suite (*.test.mjs)
+Release CI builds CSS, runs the full test suite, verifies the tag matches `package.json` (`version`), packages the runtime zip, generates `SHA256SUMS.txt`, and publishes the GitHub Release:
+
+```bash
+# Bump version in package.json and plugin.json first, then:
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 ---
 
-## License & Upstream Credits
+## Русский
 
-**Obsidian Prism** (`Copyright (C) 2026 RMvdesi`) is licensed under **[GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE)** with required attribution notices under GPL-3.0 Section 7 in **[`NOTICE`](./NOTICE)**.
+**Slate (`agy-slate`)** — облегчённый матовый UI, живой 512K-монитор контекста, плоский Swarm-виджет, автообновления без перезапуска и мультиязычный интерфейс (`English`, `Русский`, `简体中文` — автоопределение по локали ОС/хоста или переключение в настройках) для **Google Antigravity** (`2.39–2.40+`, требуется Node.js `>= 22`).
 
-Adapted MIT-licensed upstream components (full notices in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)):
-1. **[0DNANCY/agy-claude-style](https://github.com/0DNANCY/agy-claude-style)** — `MIT License`, `Copyright (c) 2026 0DNANCY`
-2. **[ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard)** (`v0.9.1`) — `MIT License`, `Copyright (c) 2026 AG Pulse contributors`
-3. **[LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)** — `MIT License`, `Copyright (c) 2026 LLYSH-HANNARI`
+### Быстрая установка
+
+```bash
+git clone https://github.com/gulush1/agy-slate.git
+cd agy-slate
+npm run install:plugin
+```
+
+- Скрипт `install:plugin` сам добавляет `--remote-debugging-port=0` к ярлыкам Antigravity и запускает фоновый демон.
+- **Опциональная интеграция Memory:** вкладка и модальное окно **Memory** появляются автоматически только при наличии отдельного локального плагина `memory` (`~/.gemini/config/plugins/memory`) и полностью скрыты, если он не установлен.
+- Автообновления с проверкой `SHA256SUMS.txt` и мгновенным hot-reload включаются, отключаются и запускаются вручную в **Настройки → Внешний вид → Конфиг → Обновления**.
+- Удаление и возврат исходного интерфейса: `npm run remove` (с `--purge-data` для полной очистки настроек и телеметрии).
+
+---
+
+## License
+
+Licensed under **[GPL-3.0-only](./LICENSE)**. Full legal notices and third-party attributions are preserved in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).

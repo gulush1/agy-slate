@@ -360,12 +360,17 @@ test('bridge, omni-viewer, light-theme, token weight, and claude toggle regressi
   const claudeTokensBlock = extractCssBlock(tokensCss, /&\[data-ag-cs-palette="claude"\]\s*\{/);
   assert.match(claudeTokensBlock, /--_kh:\s*#[0-9a-fA-F]+;/, '00-tokens.css claude block must define --_kh');
 
-  // 5) Claude overlay lock exclusion and composer/sidebar restyle toggle gates
+  // 5) Overlay lock exclusion and composer/sidebar restyle toggle gates.
+  // Geometry lives in palette-agnostic blocks (same (0,3,1) specificity as claude-dark) so every palette shares one layout.
+  const GEOMETRY_MARKER = 'html[data-ag-cs-style][data-ag-cs-style][data-ag-cs-style] {';
+  const assertPaletteAgnostic = (block, label, checkHex = true) => {
+    assert.equal(block.includes('data-ag-cs-palette'), false, `${label} geometry block must be palette-agnostic`);
+    if (checkHex) assert.equal(/:\s*#[0-9a-f]{3,8}\b/i.test(block), false, `${label} geometry block must not hardcode hex colors`);
+    assert.equal(/rgba\(255,\s*255,\s*255/.test(block), false, `${label} geometry block must not leak dark-mode white tints`);
+  };
   const overlaysCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '06-overview-overlays.css'), 'utf8');
-  const claudeOverlays = extractCssBlock(
-    overlaysCss,
-    'html[data-ag-cs-style][data-ag-cs-palette="claude"]:not([data-ag-cs-theme="light"])'
-  );
+  const claudeOverlays = extractCssBlock(overlaysCss, GEOMETRY_MARKER);
+  assertPaletteAgnostic(claudeOverlays, '06-overview-overlays.css');
   assert.match(
     claudeOverlays,
     /&:not\(\[data-ag-cs-motion="off"\]\)\s*:is\(\.agy-overlay[^\n{]*:not\(\[data-ag-cs-model-overlay="1"\]\)/,
@@ -386,6 +391,9 @@ test('bridge, omni-viewer, light-theme, token weight, and claude toggle regressi
   assert.ok(claudeComposerGated.includes('.surface-composer-card'));
   assert.ok(claudeComposerGated.includes('[data-testid="send-button"]::after'));
   assert.ok(claudeComposer.includes('.agy-scroll-bottom') && !claudeComposerGated.includes('.agy-scroll-bottom'));
+  const composerGeometry = extractCssBlock(composerCss, GEOMETRY_MARKER);
+  assertPaletteAgnostic(composerGeometry, '03-composer-effort.css');
+  assert.ok(extractCssBlock(composerGeometry, '&[data-ag-cs-composer="on"]').includes('border-radius: 14px'));
 
   const sidebarCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '05-sidebar-nav.css'), 'utf8');
   const claudeSidebar = extractCssBlock(
@@ -402,7 +410,17 @@ test('bridge, omni-viewer, light-theme, token weight, and claude toggle regressi
   assert.ok(claudeSidebarGated.includes('[data-testid="conversation-row-sidebar"]'));
   assert.ok(claudeSidebarGated.includes('[data-testid="section-header"]'));
   assert.ok(claudeSidebarGated.includes('button[data-testid="project-header"]'));
-  assert.ok(claudeSidebarGated.includes('svg[fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic)'));
+  // 05 merges Claude geometry straight into the palette-agnostic base sidebar block.
+  const sidebarGeometry = extractCssBlock(sidebarCss, 'html[data-ag-cs-style] {');
+  assertPaletteAgnostic(sidebarGeometry, '05-sidebar-nav.css', false);
+  const sidebarGeometryGated = extractCssBlock(sidebarGeometry, '&[data-ag-cs-sidebar="on"]');
+  assert.match(sidebarGeometryGated, /\[data-testid="conversation-row-sidebar"\], \.agy-sidebar-row\) \{\s*contain: layout style paint;\s*--ag-sb-row-pr: 10px;/);
+  assert.ok(sidebarGeometryGated.includes('svg[fill="none"]:not([data-ag-no-stroke]):not(.ag-solar-ic)'));
+  assert.ok(sidebarGeometryGated.includes('button[data-testid="project-header"]'));
+  for (const name of ['04-messages-markdown.css', '07-settings-panel.css']) {
+    const css = fs.readFileSync(path.join(SRC_STYLES_DIR, name), 'utf8');
+    assertPaletteAgnostic(extractCssBlock(css, GEOMETRY_MARKER), name);
+  }
 });
 
 test('src/styles modules and ui-runtime eliminate universal sibling bombs, broad :hover descendants, and pace 300Hz animations', () => {
