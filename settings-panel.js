@@ -139,13 +139,13 @@
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
   }
 
-  function buildSanitizedConfigExport(currentSettings = {}, _unused = null, version = '1.1.0') {
+  function buildSanitizedConfigExport(currentSettings = {}, _unused = null, version = '1.1.1') {
     const settings = {};
     for (const [k, spec] of O.entries(PRISM_SETTINGS_SCHEMA)) {
       const c = sanitizeKeyVal(k, currentSettings[k]);
       settings[k] = c.valid ? c.value : spec.default;
     }
-    return { schema: 'obsidian-prism-config-v1', version: String(version || '1.1.0'), exportedAt: new Date().toISOString(), settings };
+    return { schema: 'obsidian-prism-config-v1', version: String(version || '1.1.1'), exportedAt: new Date().toISOString(), settings };
   }
 
   function validateImportedConfigJson(rawInput) {
@@ -276,7 +276,7 @@
 
   function mountOrSyncSettingsSection(ctx) {
     const {
-      version = '1.1.0', getLang, uiText, i18nCore, formatSettingsSummary,
+      version = '1.1.1', getLang, uiText, i18nCore, formatSettingsSummary,
       resolveSettingRowActiveValue, isSettingButtonMatch, saveSetting, saveSettingsBatch,
       handledGroupClicks, runGuardedMut,
     } = ctx || {};

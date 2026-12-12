@@ -650,10 +650,10 @@ function normalizeMacosAntigravityAppPath(rawPath) {
   return normalized.toLowerCase().endsWith(".app") ? normalized : fallback;
 }
 
-function generateMacosLauncherInfoPlist(version = "1.1.0") {
-  const safeShort = escapeXmlText(version || "1.1.0");
-  const numericMatch = String(version || "1.1.0").match(/^\d+(?:\.\d+){0,2}/);
-  const safeBundleVer = escapeXmlText(numericMatch ? numericMatch[0] : "1.1.0");
+function generateMacosLauncherInfoPlist(version = "1.1.1") {
+  const safeShort = escapeXmlText(version || "1.1.1");
+  const numericMatch = String(version || "1.1.1").match(/^\d+(?:\.\d+){0,2}/);
+  const safeBundleVer = escapeXmlText(numericMatch ? numericMatch[0] : "1.1.1");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -958,9 +958,9 @@ function createMacosLosslessLauncher(opts = {}) {
   if (!version) {
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(opts.sourceDir || ROOT_DIR, "package.json"), "utf8"));
-      version = pkg?.version || "1.1.0";
+      version = pkg?.version || "1.1.1";
     } catch {
-      version = "1.1.0";
+      version = "1.1.1";
     }
   }
   const targetApp = normalizeMacosAntigravityAppPath(opts.targetApp || "/Applications/Antigravity.app");
@@ -1207,9 +1207,9 @@ function resolveLinuxLauncherTargetExe(opts = {}) {
   return "antigravity";
 }
 
-function generateLinuxLauncherDesktop({ targetExe = "antigravity", iconPath = "obsidian-prism", version = "1.1.0" } = {}) {
+function generateLinuxLauncherDesktop({ targetExe = "antigravity", iconPath = "obsidian-prism", version = "1.1.1" } = {}) {
   const safeIcon = String(iconPath || "obsidian-prism").replace(/[\r\n]+/g, "").trim() || "obsidian-prism";
-  const safeVersion = String(version || "1.1.0").replace(/[\r\n]+/g, "").trim() || "1.1.0";
+  const safeVersion = String(version || "1.1.1").replace(/[\r\n]+/g, "").trim() || "1.1.1";
   const execToken = formatDesktopExecArg(targetExe);
   return [
     "[Desktop Entry]",
@@ -1266,9 +1266,9 @@ function createLinuxLosslessLauncher(opts = {}) {
   if (!version) {
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(opts.sourceDir || ROOT_DIR, "package.json"), "utf8"));
-      version = pkg?.version || "1.1.0";
+      version = pkg?.version || "1.1.1";
     } catch {
-      version = "1.1.0";
+      version = "1.1.1";
     }
   }
 
