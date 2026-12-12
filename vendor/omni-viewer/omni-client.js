@@ -3075,19 +3075,19 @@
           if (cachedComposerEl && cachedComposerEl.isConnected === false) cachedComposerEl = null;
           if (cachedOverviewEl && cachedOverviewEl.isConnected === false) cachedOverviewEl = null;
           if (cachedAuxSplitEl && cachedAuxSplitEl.isConnected === false) cachedAuxSplitEl = null;
-          if ((!cachedSidebarEl || !cachedComposerEl || !cachedOverviewEl || (mountedAuxSwitches.size > 0 && !cachedAuxSplitEl)) && D?.querySelector) {
+          if ((!cachedSidebarEl || !cachedComposerEl || (mountedAuxSwitches.size > 0 && !cachedAuxSplitEl)) && D?.querySelector) {
             const now = Date.now();
             if (now - lastDomSkipCacheAt >= 250) {
               lastDomSkipCacheAt = now;
               if (!cachedSidebarEl) cachedSidebarEl = D.querySelector('[data-testid="conversation-list-sidebar"]') || null;
               if (!cachedComposerEl) cachedComposerEl = D.querySelector('[data-testid="agent-input-box"]') || null;
-              if (!cachedOverviewEl) cachedOverviewEl = D.querySelector('[data-testid="overview-panel"]') || null;
               if (mountedAuxSwitches.size > 0 && !cachedAuxSplitEl) cachedAuxSplitEl = D.querySelector('[data-testid="aux-pane-split"]') || null;
             }
           }
         };
         const isCachedSkippedTarget = (el) => {
           if (!el) return false;
+          if (el.isContentEditable) return true;
           if (isOwnPrismSkipNode(el)) return true;
           if (cachedSidebarEl && cachedSidebarEl.isConnected !== false && cachedSidebarEl.contains?.(el)) return true;
           if (cachedComposerEl && cachedComposerEl.isConnected !== false && cachedComposerEl.contains?.(el)) return true;
@@ -3104,16 +3104,25 @@
         };
         domObserver = new W.MutationObserver((mutations) => {
           if (destroyed || !enabled || D.hidden) return;
-          refreshDomSkipCaches();
+          let cachesRefreshed = false;
+          const ensureCaches = () => {
+            if (!cachesRefreshed) {
+              cachesRefreshed = true;
+              refreshDomSkipCaches();
+            }
+          };
           for (let i = 0; i < mutations.length; i++) {
             const m = mutations[i];
             const mtEl = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
             if (mtEl && isCachedSkippedTarget(mtEl)) continue;
             if (isIgnoredMutationTarget(m.target)) continue;
-            if (mtEl) {
-              const sbHit = findClosest(mtEl, '[data-testid="conversation-list-sidebar"]');
-              if (sbHit) {
-                cachedSidebarEl = sbHit;
+            ensureCaches();
+            if (mtEl && isCachedSkippedTarget(mtEl)) continue;
+            if (mtEl && (!cachedSidebarEl || !cachedOverviewEl)) {
+              const skipAnc = findClosest(mtEl, '[data-testid="conversation-list-sidebar"],[data-testid="overview-panel"]');
+              if (skipAnc) {
+                if (skipAnc.getAttribute('data-testid') === 'conversation-list-sidebar') cachedSidebarEl = skipAnc;
+                else cachedOverviewEl = skipAnc;
                 continue;
               }
             }

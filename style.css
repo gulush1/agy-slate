@@ -64,7 +64,7 @@ html[data-ag-cs-style]{&:not([data-ag-cs-home="off"]) .agy-home{position:relativ
 & .agy-home>:is(div,section,main){position:relative;z-index:1}
 &:not([data-ag-cs-palette="host"]) [data-ag-cs-conv-seat="1"]:not([data-has-browser-hole="true"]){background-color:var(--background,#0B0B0E)!important}
 & [data-ag-cs-conv-seat="1"]{position:relative!important;isolation:isolate!important}
-& [data-testid="conversation-view"]{position:relative!important;z-index:1!important;background:transparent!important}
+& [data-testid="conversation-view"]{position:relative!important;z-index:1!important;background:transparent!important;transition:none!important}
 & [data-testid="conversation-view"][data-ag-ov-pad="1"]{padding-right:var(--ag-ov-pad,0px)!important;box-sizing:border-box!important}
 & [data-testid="conversation-view"] [data-testid="overlay-scrollbar"]{display:none!important;pointer-events:none!important}
 & [data-testid="conversation-view"] [data-testid="autoscroll-viewport"]::-webkit-scrollbar{display:none!important;width:0!important}
@@ -73,7 +73,7 @@ html[data-ag-cs-style]{&:not([data-ag-cs-home="off"]) .agy-home{position:relativ
 & [data-testid="conversation-view"] div.pointer-events-none[class*="bottom-0"]:empty,& [data-testid="conversation-view"]>div.pointer-events-none:empty{background:transparent!important;opacity:0!important}
 & [data-testid="conversation-view"]::before{content:"";position:absolute;top:0;left:0;right:6px;height:22px;z-index:2;pointer-events:none;background:linear-gradient(var(--background,#0B0B0E) 0%,transparent)}
 & [data-testid="conversation-view"] [data-testid="autoscroll-viewport"]{-webkit-mask-image:none!important;mask-image:none!important}
-& [data-testid="conversation-view"][data-ag-chat-veil="1"] [data-testid="autoscroll-viewport"]{opacity:0!important;pointer-events:none!important}
+& [data-testid="conversation-view"][data-ag-chat-veil="1"] [data-testid="autoscroll-viewport"]{opacity:0!important;visibility:hidden!important;pointer-events:none!important}
 & [data-testid="conversation-view"][data-ag-ov-pad="1"] #ag-prism-chat-veil{right:var(--ag-ov-pad,0px)}
 & .ag-prism-veil-inner{width:min(calc(100% - 48px),var(--max-conversation-width,60rem));margin:0 auto;display:flex;flex-direction:column;gap:28px;opacity:0;transition:opacity 55ms ease-out}
 & .ag-prism-veil-turn{display:flex;flex-direction:column;gap:18px}

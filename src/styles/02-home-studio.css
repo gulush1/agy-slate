@@ -29,6 +29,7 @@ html[data-ag-cs-style] {
     position: relative !important;
     z-index: 1 !important;
     background: transparent !important;
+    transition: none !important;
   }
 
   & [data-testid="conversation-view"][data-ag-ov-pad="1"] {
@@ -86,6 +87,7 @@ html[data-ag-cs-style] {
 
   & [data-testid="conversation-view"][data-ag-chat-veil="1"] [data-testid="autoscroll-viewport"] {
     opacity: 0 !important;
+    visibility: hidden !important;
     pointer-events: none !important;
   }
 

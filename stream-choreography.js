@@ -441,6 +441,7 @@
         return;
       }
       if (exp === 'false') {
+        if (ha(btn, 'data-ag-cs-auto-unfolded')) return;
         if (queuedSet.has(btn)) return;
         const st = btn.__agWfSt;
         if (st && st.n >= 3 && Date.now() - st.t <= 2000) return;
@@ -451,12 +452,12 @@
     const flushPendingUnfoldClicks = (pendingClicks) => {
       if (!pendingClicks.length) return null;
       const hasRaf = typeof requestAnimationFrame === 'function';
-      const syncCap = hasRaf ? 1 : pendingClicks.length;
+      const syncCap = hasRaf ? 3 : pendingClicks.length;
       const t0 = nowOf();
       let clicked = 0;
       const unfoldedNodes = [];
       const seenScopes = new Set();
-      while (clicked < syncCap && pendingClicks.length > 0 && (!hasRaf || nowOf() - t0 < 4)) {
+      while (clicked < syncCap && pendingClicks.length > 0 && (!hasRaf || nowOf() - t0 < 12)) {
         const cb = pendingClicks.pop();
         if (tryClickUnfoldBtn(cb, unfoldedNodes, seenScopes)) {
           clicked++;

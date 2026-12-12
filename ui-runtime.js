@@ -23,10 +23,10 @@
       prevSplit?.getAttribute?.('data-ag-cs-sidebar-collapsed') === '1'
     );
   } catch {}
-  if (Array.isArray(GT.__agCsCleanups)) {
+  if (isAry(GT.__agCsCleanups)) {
     while (GT.__agCsCleanups.length) {
       const fn = GT.__agCsCleanups.pop();
-      try { typeof fn === 'function' && fn(); } catch {}
+      try { isFn(fn) && fn(); } catch {}
     }
   }
   if (W.__agClaudeStyle === W.__agPrism) delete W.__agClaudeStyle;
@@ -46,19 +46,20 @@
 
   const runtimeSliceStore = { active: 'en', byLang: O.create(null) };
   const mergeRuntimeUiSlice = (payload) => {
-    if (!payload || typeof payload !== 'object') return;
-    if (typeof payload.active === 'string' && payload.active) runtimeSliceStore.active = payload.active;
-    if (Array.isArray(payload.keys) && payload.vals && typeof payload.vals === 'object') {
-      for (const [lang, arr] of O.entries(payload.vals)) {
-        if (!Array.isArray(arr)) continue;
-        const dst = { ...(runtimeSliceStore.byLang[lang] || {}) };
-        for (let i = 0; i < payload.keys.length; i++) if (typeof arr[i] === 'string' && arr[i]) dst[payload.keys[i]] = arr[i];
-        runtimeSliceStore.byLang[lang] = dst;
+    if (isObj(payload)) {
+      if (typeof payload.active === 'string' && payload.active) runtimeSliceStore.active = payload.active;
+      if (isAry(payload.keys) && isObj(payload.vals)) {
+        for (const [lang, arr] of O.entries(payload.vals)) {
+          if (!isAry(arr)) continue;
+          const dst = { ...(runtimeSliceStore.byLang[lang] || {}) };
+          for (let i = 0; i < payload.keys.length; i++) if (typeof arr[i] === 'string' && arr[i]) dst[payload.keys[i]] = arr[i];
+          runtimeSliceStore.byLang[lang] = dst;
+        }
       }
-    }
-    if (payload.byLang && typeof payload.byLang === 'object') {
-      for (const [k, v] of O.entries(payload.byLang)) {
-        if (v && typeof v === 'object') runtimeSliceStore.byLang[k] = { ...(runtimeSliceStore.byLang[k] || {}), ...v };
+      if (isObj(payload.byLang)) {
+        for (const [k, v] of O.entries(payload.byLang)) {
+          if (isObj(v)) runtimeSliceStore.byLang[k] = { ...(runtimeSliceStore.byLang[k] || {}), ...v };
+        }
       }
     }
   };
@@ -72,7 +73,7 @@
         for (const [lang, dict] of O.entries(runtimeSliceStore.byLang)) {
           const li = cur.LANG_INDEX[lang];
           if (typeof li !== 'number' || !dict) continue;
-          for (const [k, v] of O.entries(dict)) if (Array.isArray(cur.UI_TABLE[k])) cur.UI_TABLE[k][li] = v;
+          for (const [k, v] of O.entries(dict)) if (isAry(cur.UI_TABLE[k])) cur.UI_TABLE[k][li] = v;
         }
       }
       return;
@@ -110,7 +111,8 @@
   const MODEL_PANEL_SEL = '[data-testid="model-selector-panel"]';
   const BLUR_ATTR = 'data-ag-cs-win-blur';
   const K_IC = 'isConnected', K_PE = 'parentElement', K_TC = 'textContent', K_CL = 'classList';
-  const isFn = (v) => typeof v === 'function';
+  const isFn = (v) => typeof v === 'function', isAry = Array.isArray, isObj = (v) => !!(v && typeof v === 'object');
+  const freezeNowMs = () => (typeof performance === 'object' && isFn(performance?.now) ? performance.now() : Date.now());
   const de = () => D.documentElement;
   const byId = (id) => D.getElementById?.(id) || null;
   const ga = (e, k) => e?.getAttribute?.(k);
@@ -132,7 +134,7 @@
     if (!raw || typeof raw !== 'string') return null;
     try {
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+      return isObj(parsed) && !isAry(parsed) ? parsed : null;
     } catch {
       return null;
     }
@@ -228,7 +230,7 @@
       if (prevBaseObj) {
         for (const [k, v] of O.entries(cleanBase)) if (SJ(prevBaseObj[k]) !== SJ(v)) { O.assign(mergedSaved, expandSettingAliases({ [k]: v })); savedMutated = true; }
       }
-      if (explicitOverride && typeof explicitOverride === 'object') {
+      if (isObj(explicitOverride)) {
         const cleanOverride = stripRuntimeMetaKeys(explicitOverride);
         if (O.keys(cleanOverride).length) { O.assign(mergedSaved, expandSettingAliases(cleanOverride)); savedMutated = true; }
       }
@@ -326,7 +328,7 @@
   };
 
   const saveSetting = (key, value) => persistAndApplyConfigPatch({ [key]: value }, key);
-  const saveSettingsBatch = (patchObj) => { if (patchObj && typeof patchObj === 'object') persistAndApplyConfigPatch(patchObj, null); };
+  const saveSettingsBatch = (patchObj) => { if (isObj(patchObj)) persistAndApplyConfigPatch(patchObj, null); };
 
   const pickConcreteLang = (v) => (typeof v === 'string' && v.trim() && v.trim().toLowerCase() !== 'auto' ? v.trim() : '');
 
@@ -336,7 +338,7 @@
       pickConcreteLang(cfg.lang) ||
       pickConcreteLang(currentBaseConfig?.language) ||
       pickConcreteLang(currentBaseConfig?.lang) ||
-      pickConcreteLang(de()?.getAttribute?.('lang')) ||
+      pickConcreteLang(ga(de(), 'lang')) ||
       'en';
     if (isFn(i18nCore?.normalizeLanguage)) {
       const norm = i18nCore.normalizeLanguage(raw, 'en');
@@ -376,8 +378,7 @@
   const isCodeLigaturesEnabled = () => cfg.codeLigatures === true || cfg.codeLigatures === 'on';
   const isContextMenuEnabled = () => cfg.contextMenu !== false && cfg.contextMenu !== 'off';
   const getAmbientIntensitySetting = () => pickOf(String(cfg.ambientIntensity ?? '0'), '0|35|70|100', '0');
-  const getAmbientFloat = () => Number(getAmbientIntensitySetting()) / 100;
-  const getAmbientCssValue = () => String(getAmbientFloat());
+  const getAmbientCssValue = () => String(Number(getAmbientIntensitySetting()) / 100);
   const getOmniMode = () => onOffMode('omniModule');
   const getLinkTarget = () => (cfg.linkTarget === 'external' ? 'external' : 'builtin');
 
@@ -392,7 +393,7 @@
       _rmFn = matchMedia;
       _rmMql = matchMedia('(prefers-reduced-motion: reduce)');
     }
-    return Boolean(_rmMql?.matches);
+    return !!(_rmMql?.matches);
   };
 
   const isMotionStandardOrUltra = () => {
@@ -432,6 +433,8 @@
   };
 
   const setAttrIfChanged = (el, name, val) => { if (el && ga(el, name) !== val) sa(el, name, val); };
+  const togA = (el, a, on, v = '1') => { if (!el) return; if (on) setAttrIfChanged(el, a, v); else if (ha(el, a)) ra(el, a); };
+  const getSettingBindingFn = () => W[currentBaseConfig?.binding || cfg?.binding || '__agPrismSetting'];
 
   // ── Antigravity React Fiber & Store Bridge ─────────────────────────────
   let cachedSvc = null, cachedStore = null, storeUnsub = null, storeDebounce = null;
@@ -454,7 +457,7 @@
         if (!cachedStore && isFn(p?.store?.getState)) cachedStore = p.store;
         for (let d = f.dependencies?.firstContext; d; d = d.next) {
           const v = d.memoizedValue;
-          if (!v || typeof v !== 'object') continue;
+          if (!isObj(v)) continue;
           if (!cachedSvc && isFn(v.getCascadeTrajectory)) cachedSvc = v;
           if (!cachedStore && isFn(v.store?.getState)) cachedStore = v.store;
         }
@@ -538,7 +541,7 @@
     const inputBox = cl(card, '[data-testid="agent-input-box"]');
     const cv = cl(card, '[data-testid="conversation-view"]');
     const cascadeId = cv ? resolveCascadeId(inputBox) : '';
-    let isRunning = Boolean(qs(card, '[data-testid="input-cancel-button"]'));
+    let isRunning = !!(qs(card, '[data-testid="input-cancel-button"]'));
     let isThinking = false;
     let hasError = false;
     if (cascadeId) {
@@ -580,7 +583,7 @@
       try { msRig?.syncPowerState?.(); } catch {}
       if (msAnc) { ra(msAnc, A_CA); msAnc = null; }
       if (ha(html, 'data-ag-cs-has-crab')) {
-        if (typeof ST === 'function' && !destroyed) {
+        if (isFn(ST) && !destroyed) {
           if (!crabRemoveAttrTimer) crabRemoveAttrTimer = ST(() => { crabRemoveAttrTimer = 0; if (!destroyed && !msAnc) runGuardedMut(() => ra(html, 'data-ag-cs-has-crab')); }, 220);
         } else ra(html, 'data-ag-cs-has-crab');
       }
@@ -601,8 +604,7 @@
     if (html) setAttrIfChanged(html, 'data-ag-cs-has-crab', '1');
 
     const nextYield = yieldMode === 'peek' || yieldMode === 'leap' ? yieldMode : 'none';
-    if (nextYield === 'peek') setAttrIfChanged(msRoot, 'data-ag-mascot-peek', '1');
-    else if (ha(msRoot, 'data-ag-mascot-peek')) ra(msRoot, 'data-ag-mascot-peek');
+    togA(msRoot, 'data-ag-mascot-peek', nextYield === 'peek');
 
     const isOrch = !!(modelInfo?.isOrchestrator);
     const curTier = String(modelInfo?.tier || '').toLowerCase();
@@ -683,11 +685,11 @@
     }
   };
 
-  const hasHomeStudioCss = () => Boolean(byId('ag-prism-home-studio-css'));
+  const hasHomeStudioCss = () => !!(byId('ag-prism-home-studio-css'));
 
   const isHomeStudioChannelReady = () => {
     const mod = getHomeStudioMod();
-    return Boolean(mod && isFn(mod.createHomeStudioPanelController) && hasHomeStudioCss());
+    return !!(mod && isFn(mod.createHomeStudioPanelController) && hasHomeStudioCss());
   };
 
   const requestHomeStudioChannelIfNeeded = () => {
@@ -695,11 +697,10 @@
     const now = Date.now();
     if (now - lastHomeStudioChannelReqAt < 1000) return;
     if (!qs(D, '.agy-home')) return;
-    const bindingName = currentBaseConfig?.binding || cfg?.binding || '__agPrismSetting';
-    const fn = W[bindingName];
+    const fn = getSettingBindingFn();
     if (!isFn(fn)) return;
     lastHomeStudioChannelReqAt = now;
-    try { fn(JSON.stringify({ action: 'request-home-studio-panel' })); } catch {}
+    try { fn(SJ({ action: 'request-home-studio-panel' })); } catch {}
   };
 
   const resolveHomeStudioCtl = () => {
@@ -754,7 +755,7 @@
   };
   function isConvRunning(_skipSyncVis = false, scopeEl = null) {
     const scope = scopeEl && isFn(scopeEl.querySelectorAll) ? scopeEl : D;
-    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const now = freezeNowMs();
     if (cachedRunScope === scope && cachedRunAt >= 0 && Math.abs(now - cachedRunAt) < 200) return cachedRunVal;
     if (
       cachedRunScope === scope &&
@@ -783,7 +784,7 @@
     }
     cachedRunEl = hit;
     cachedRunScope = scope;
-    cachedRunVal = Boolean(hit);
+    cachedRunVal = !!(hit);
     cachedRunAt = now;
     return cachedRunVal;
   }
@@ -880,16 +881,15 @@
   const MOTION_OFF_STYLE_ID = 'ag-prism-motion-off-css';
 
   function flattenMainStyleSheet() {
-    const el = document.getElementById?.('ag-prism-css');
+    const el = byId(STYLE_ID);
     if (!el) return;
-    const key = el.getAttribute?.('data-ag-cs-src-hash') || el.getAttribute?.('data-ag-cs-css-hash') || CODE_HASH || '1';
+    const key = ga(el, 'data-ag-cs-src-hash') || ga(el, 'data-ag-cs-css-hash') || CODE_HASH || '1';
     if (!el.__agRawCss || el.__agRawHash !== key) {
-      el.__agRawCss = el.textContent || '';
+      el.__agRawCss = el[K_TC] || '';
       el.__agRawHash = key;
     }
-    const winObj = typeof W !== 'undefined' ? W : typeof window !== 'undefined' ? window : null;
-    const cObj = typeof cfg === 'object' && cfg ? cfg : null;
-    const activeAttrs = typeof isDarkTheme === 'function' && cObj ? {
+    const cObj = isObj(cfg) ? cfg : null;
+    const activeAttrs = cObj ? {
       theme: isDarkTheme() ? 'dark' : 'light',
       palette: getEffectivePalette(),
       'light-preset': getLightPreset(),
@@ -906,20 +906,20 @@
       'sidebar-compact': cObj.sidebarCompact === true ? 'on' : 'off',
       telemetry: getTelemetryMode(),
       ligatures: cObj.codeLigatures === true ? '1' : '0',
-      cjk: typeof i18nCore !== 'undefined' && typeof i18nCore?.isCjkLanguage === 'function' && typeof getLang === 'function' && i18nCore.isCjkLanguage(getLang()) ? '1' : '0',
+      cjk: isFn(i18nCore?.isCjkLanguage) && i18nCore.isCjkLanguage(getLang()) ? '1' : '0',
     } : {};
-    const redMotion = Boolean(winObj?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-    const forcedColors = Boolean(winObj?.matchMedia?.('(forced-colors: active)')?.matches);
-    const profKey = key + '|' + Object.values(activeAttrs).join('|') + '|' + (+redMotion) + (+forcedColors);
-    if (el.getAttribute?.('data-ag-cs-flat') === profKey) return;
+    const redMotion = !!(W?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    const forcedColors = !!(W?.matchMedia?.('(forced-colors: active)')?.matches);
+    const profKey = key + '|' + O.values(activeAttrs).join('|') + '|' + (+redMotion) + (+forcedColors);
+    if (ga(el, 'data-ag-cs-flat') === profKey) return;
     if (!el.__agRawCss.includes('&')) {
       runGuardedMut(() => {
-        if (el.textContent !== el.__agRawCss) el.textContent = el.__agRawCss;
-        el.setAttribute?.('data-ag-cs-flat', profKey);
+        if (el[K_TC] !== el.__agRawCss) el[K_TC] = el.__agRawCss;
+        sa(el, 'data-ag-cs-flat', profKey);
       });
       return;
     }
-    if (el.textContent !== el.__agRawCss) runGuardedMut(() => { el.textContent = el.__agRawCss; });
+    if (el[K_TC] !== el.__agRawCss) runGuardedMut(() => { el[K_TC] = el.__agRawCss; });
     const rules = el.sheet?.cssRules;
     if (!rules?.length) return;
     const splitC = (s) => {
@@ -1002,28 +1002,8 @@
         const k = m[1], v = m[2];
         if ((k in activeAttrs) && activeAttrs[k] !== v) return false;
       }
-      for (const inner of rNot.items) {
-        const parts = splitC(inner);
-        for (const p of parts) {
-          if (matchAttrToken(p.trim()) === true) return false;
-        }
-      }
-      for (const inner of rIs.items) {
-        const parts = splitC(inner);
-        let anyAlive = false;
-        for (const p of parts) {
-          if (checkBranchAlive(p, curTag)) { anyAlive = true; break; }
-        }
-        if (!anyAlive) return false;
-      }
-      for (const inner of rWhere.items) {
-        const parts = splitC(inner);
-        let anyAlive = false;
-        for (const p of parts) {
-          if (checkBranchAlive(p, curTag)) { anyAlive = true; break; }
-        }
-        if (!anyAlive) return false;
-      }
+      for (const inner of rNot.items) if (splitC(inner).some((p) => matchAttrToken(p.trim()) === true)) return false;
+      for (const inner of [...rIs.items, ...rWhere.items]) if (!splitC(inner).some((p) => checkBranchAlive(p, curTag))) return false;
       return true;
     };
     const checkBranchAlive = (sel, hostTag = '') => {
@@ -1154,7 +1134,7 @@
     };
     try {
       const flat = walk(rules, '').join('\n');
-      if (flat) runGuardedMut(() => { el.textContent = flat; el.setAttribute?.('data-ag-cs-flat', profKey); });
+      if (flat) runGuardedMut(() => { el[K_TC] = flat; sa(el, 'data-ag-cs-flat', profKey); });
     } catch {}
   }
 
@@ -1228,7 +1208,7 @@
     cachedSidebarPaneEl = qs(D, '[data-testid="sidebar-split"] > div.flex');
     return cachedSidebarPaneEl;
   };
-  let sidebarCollapsedState = Boolean(
+  let sidebarCollapsedState = !!(
     prevSbCollapsedOnReload ||
     ga(resolveSidebarPaneEl(), SB_COLLAPSED_ATTR) === '1' ||
     ga(de(), SB_COLLAPSED_ATTR) === '1' ||
@@ -1238,23 +1218,20 @@
   const invalidateSbRectCache = () => { cachedSbRectEl = null; cachedSbRectVal = null; };
   const syncSidebarCollapsedAttr = (collapsed) => {
     invalidateSbRectCache();
-    sidebarCollapsedState = Boolean(collapsed);
+    sidebarCollapsedState = !!(collapsed);
     const html = de();
     if (html && ha(html, SB_COLLAPSED_ATTR)) ra(html, SB_COLLAPSED_ATTR);
     const sbPane = resolveSidebarPaneEl();
     const sbSplit =
-      sbPane?.parentElement && tidOf(sbPane.parentElement) === 'sidebar-split'
-        ? sbPane.parentElement
+      sbPane?.[K_PE] && tidOf(sbPane[K_PE]) === 'sidebar-split'
+        ? sbPane[K_PE]
         : qs(D, '[data-testid="sidebar-split"]');
     if (sbSplit && ha(sbSplit, SB_COLLAPSED_ATTR)) ra(sbSplit, SB_COLLAPSED_ATTR);
-    if (sbPane) {
-      if (sidebarCollapsedState) setAttrIfChanged(sbPane, SB_COLLAPSED_ATTR, '1');
-      else if (ha(sbPane, SB_COLLAPSED_ATTR)) ra(sbPane, SB_COLLAPSED_ATTR);
-    }
+    togA(sbPane, SB_COLLAPSED_ATTR, sidebarCollapsedState);
   };
 
   function applyRootAttrs(forceAbsorbed = false) {
-    const html = D.documentElement;
+    const html = de();
     if (!html) return;
     if (lifecycleStarted && !destroyed && !bodyDragGuardInstalled) installBodyDragStyleGuard();
     const palette = getEffectivePalette();
@@ -1288,8 +1265,7 @@
       } else {
         syncSidebarCollapsedAttr(sidebarCollapsedState);
       }
-      if (isFn(i18nCore?.isCjkLanguage) && i18nCore.isCjkLanguage(lang)) setAttrIfChanged(html, 'data-ag-cs-cjk', '1');
-      else if (ha(html, 'data-ag-cs-cjk')) ra(html, 'data-ag-cs-cjk');
+      togA(html, 'data-ag-cs-cjk', isFn(i18nCore?.isCjkLanguage) && i18nCore.isCjkLanguage(lang));
 
       syncMotionOffStyle(motionLv === 'off');
       flattenMainStyleSheet();
@@ -1392,22 +1368,22 @@
       const ov = cl(panel, '.agy-overlay');
       if (ov) {
         setAttrIfChanged(ov, 'data-ag-cs-model-overlay', '1');
-        const pos = ov.parentElement;
-        if (pos && pos.getAttribute('role') === 'presentation') {
+        const pos = ov[K_PE];
+        if (pos && ga(pos, 'role') === 'presentation') {
           const isResizingNow = isResizingActive;
           const needSlider = getEffortSliderMode() !== 'off';
-          const sliderReady = !needSlider || Boolean(qs(panel, '.ces-ag-section'));
-          const hasLock = pos.hasAttribute('data-ag-cs-model-pos');
+          const sliderReady = !needSlider || !!(qs(panel, '.ces-ag-section'));
+          const hasLock = ha(pos, 'data-ag-cs-model-pos');
           if (!isResizingNow && sliderReady) {
-            const posRect = posMetric && typeof posMetric === 'object' ? posMetric.posRect : rc(pos);
-            const trigRect = posMetric && typeof posMetric === 'object'
+            const posRect = isObj(posMetric) ? posMetric.posRect : rc(pos);
+            const trigRect = isObj(posMetric)
               ? posMetric.trigRect
               : rc(qs(D, '[data-testid="model-selector-trigger"][aria-expanded="true"], [data-testid="model-selector-trigger"][data-popup-open]') || qs(D, '[data-testid="model-selector-trigger"]'));
             const topNow = posMetric && typeof posMetric === 'number' ? posMetric : (posRect?.top || 0);
             const vh = W.innerHeight || de()?.clientHeight || 0;
             const isTopSide = ga(pos, 'data-side') === 'top';
             const targetBottom = vh > 0 ? (isTopSide && trigRect && trigRect.top > 120 ? Math.min(vh - 8, trigRect.top - 6) : vh - 8) : 0;
-            const overflowsBottom = Boolean(posRect && targetBottom > 0 && posRect.bottom > targetBottom + 2);
+            const overflowsBottom = !!(posRect && targetBottom > 0 && posRect.bottom > targetBottom + 2);
             const baseTf = pos.style.getPropertyValue('--ag-model-lock-tf') || pos.style.transform || '';
             if (overflowsBottom && baseTf) {
               const m = /translate(?:3d)?\(\s*([^,\s)]+)\s*,\s*([-+]?\d*\.?\d+)px(?:\s*,\s*([^)]+))?\s*\)/i.exec(baseTf);
@@ -1416,11 +1392,11 @@
                 const nextY = Math.max(8, Math.round((curY - (posRect.bottom - targetBottom)) * 10) / 10);
                 const nextTf = m[3] !== undefined ? `translate3d(${m[1]}, ${nextY}px, ${m[3]})` : `translate(${m[1]}, ${nextY}px)`;
                 pos.style.setProperty('--ag-model-lock-tf', nextTf);
-                pos.setAttribute('data-ag-cs-model-pos', '1');
+                sa(pos, 'data-ag-cs-model-pos', '1');
               }
             } else if (!hasLock && baseTf && !/translate(?:3d)?\(\s*0(?:px)?\s*,\s*0(?:px)?(?:\s*,\s*0(?:px)?)?\s*\)/.test(baseTf) && topNow > 10) {
               pos.style.setProperty('--ag-model-lock-tf', baseTf);
-              pos.setAttribute('data-ag-cs-model-pos', '1');
+              sa(pos, 'data-ag-cs-model-pos', '1');
             }
           } else if (!hasLock && !isResizingNow && !sliderReady && !modelLockRetryTm && !destroyed) {
             modelLockRetryTm = ST(() => {
@@ -1436,22 +1412,13 @@
         if (!child) continue;
         const role = ga(child, 'role');
         const tag = tagU(child);
-        if (role === 'separator') {
-          const next = child.nextElementSibling;
-          if (next && tagU(next) === 'DIV' && next.children?.length === 1 && ga(next.firstElementChild, 'data-testid') === 'model-selector-view-usage') {
-            setAttrIfChanged(child, 'data-ag-ms-hide', '1');
-          } else if (ha(child, 'data-ag-ms-hide')) {
-            ra(child, 'data-ag-ms-hide');
-          }
-        } else if (i > 0 && tag === 'DIV' && !clHas(child, 'ces-ag-section') && ga(child, 'data-testid') !== 'orchestrator-effort-bar') {
-          if (!qs(child, '[data-testid="model-selector-plan-footer"]') && !qs(child, 'a')) {
-            setAttrIfChanged(child, 'data-ag-ms-hide', '1');
-          } else if (ha(child, 'data-ag-ms-hide')) {
-            ra(child, 'data-ag-ms-hide');
-          }
-        } else if (ha(child, 'data-ag-ms-hide')) {
-          ra(child, 'data-ag-ms-hide');
-        }
+        const next = role === 'separator' ? child.nextElementSibling : null;
+        const hide = role === 'separator'
+          ? !!(next && tagU(next) === 'DIV' && next.children?.length === 1 && ga(next.firstElementChild, 'data-testid') === 'model-selector-view-usage')
+          : (i > 0 && tag === 'DIV' && !clHas(child, 'ces-ag-section') && ga(child, 'data-testid') !== 'orchestrator-effort-bar')
+          ? !qs(child, '[data-testid="model-selector-plan-footer"]') && !qs(child, 'a')
+          : false;
+        togA(child, 'data-ag-ms-hide', hide);
       }
     } else {
       qa(D, '[data-ag-cs-model-overlay]').forEach((el) => ra(el, 'data-ag-cs-model-overlay'));
@@ -1469,13 +1436,21 @@
     }
   };
 
+  const S_CV = '[data-testid="conversation-view"]', S_CC = '.surface-composer-card';
   const measureCardClr = (card, ib, act, isPri = true, m = null, pTk = null) => {
     if (!ib) return null;
     const inSub = !!(cl(ib, S_SUB)), ea = !!(act && !inSub), og = !inSub && !!isPri;
-    const mo = !!(ea && qs(ib, '[role="listbox"], [role="option"], [data-testid="slash-command-menu"]'));
+    const sh = cl(card, '#antigravity\\.agentSidePanelInputBox') || card[K_PE], ops = [], slot = clHas(ib[K_PE], 'contents') ? ib[K_PE] : ib, wrap = slot[K_PE], scope = og ? (cl(ib, S_CV) || D) : wrap;
+    const clr = (el, a = A_Q, on = false, g = '46px') => ops.push([el, a, on, g]);
+    if (!ea) {
+      if (sh && sh !== ib) qa(sh, `[${A_Q}]`).forEach((s) => clr(s));
+      for (const s of qa(ib, `[${A_Q}]`)) if (!sh || sh === ib || !sh.contains?.(s)) clr(s);
+      if (scope) for (const s of qa(scope, `[${A_TK}]`)) if ((inSub || !cl(s, S_SUB)) && (og || !pTk?.has(s))) clr(s, A_TK);
+      return { ib, mo: false, ops, og, tko: false, queuedAnchor: null };
+    }
+    const mo = !!qs(ib, '[role="listbox"], [role="option"], [data-testid="slash-command-menu"]');
     let _lay, low = false, visTk = false, queuedAnchor = null;
-    const getLay = () => (_lay ??= (card?.offsetHeight || rc(card)?.height || 0) > 0), sh = cl(card, '#antigravity\\.agentSidePanelInputBox') || card[K_PE], ops = [];
-    const pq = (el, ok) => { const on = ea && ok && !low; ops.push([el, A_Q, on, '46px']); if (on) low = true; };
+    const getLay = () => (_lay ??= (card?.offsetHeight || rc(card)?.height || 0) > 0), pq = (el, ok) => { const on = ok && !low; clr(el, A_Q, on); if (on) low = true; };
     if (sh && sh !== ib) for (const ch of sh.children || []) {
       if (ch === card) break;
       const p = tidOf(ch) === T_RP ? ch : qs(ch, S_RP);
@@ -1485,15 +1460,10 @@
     while (stop?.[K_PE] && stop[K_PE] !== ib) stop = stop[K_PE];
     const ibC = AF(ib.children || []);
     for (let i = ibC.indexOf(stop) - 1; i >= 0; i--) {
-      const ch = ibC[i], qCard = ea && !low && !queuedAnchor ? findVisQueuedCard(ch, getLay(), m) : null;
-      if (qCard) {
-        queuedAnchor = qCard;
-        ops.push([ch, A_Q, false, '46px']);
-        continue;
-      }
+      const ch = ibC[i], qCard = !low && !queuedAnchor ? findVisQueuedCard(ch, getLay(), m) : null;
+      if (qCard) { queuedAnchor = qCard; clr(ch); continue; }
       pq(ch, hasVisQ(ch, getLay(), 0, m));
     }
-    const slot = clHas(ib[K_PE], 'contents') ? ib[K_PE] : ib, wrap = slot[K_PE], scope = og ? (cl(ib, '[data-testid="conversation-view"]') || D) : wrap;
     if (scope) {
       const seen = new Set(), all = qa(scope, TK_SEL);
       for (let i = all.length - 1; i >= 0; i--) {
@@ -1513,26 +1483,25 @@
         }
         if (!hid) visTk = true;
         if (seen.has(tgt)) continue;
-        const on = ea && !hid && !low;
+        const on = !hid && !low;
         if (og && on) pTk?.add(tgt);
-        if (og || !pTk?.has(tgt)) ops.push([tgt, A_TK, on, tgt === c && tidOf(c) === T_TK ? '52px' : '46px']);
+        if (og || !pTk?.has(tgt)) clr(tgt, A_TK, on, tgt === c && tidOf(c) === T_TK ? '52px' : '46px');
         if (on) low = true;
         seen.add(tgt);
       }
-      for (const s of qa(scope, '[' + A_TK + ']')) if (!seen.has(s) && (inSub || !cl(s, S_SUB)) && (og || !pTk?.has(s))) ops.push([s, A_TK, false, '46px']);
+      for (const s of qa(scope, `[${A_TK}]`)) if (!seen.has(s) && (inSub || !cl(s, S_SUB)) && (og || !pTk?.has(s))) clr(s, A_TK);
     }
-    return { ib, mo, ops, og, tko: og && ea && visTk, queuedAnchor };
+    return { ib, mo, ops, og, tko: og && visTk, queuedAnchor };
   };
 
   const syncCrabClearance = (card, ib, act, isPri = true, pl = null) => {
     const p = pl || measureCardClr(card, ib, act, isPri);
     if (!p) return;
-    if (p.mo) setAttrIfChanged(p.ib, 'data-ag-cs-menu-open', '1'); else if (ha(p.ib, 'data-ag-cs-menu-open')) ra(p.ib, 'data-ag-cs-menu-open');
+    togA(p.ib, 'data-ag-cs-menu-open', p.mo);
     for (const [el, a, on, g] of p.ops) setClr(el, a, on, g);
-    if (p.og) { const h = de(); if (p.tko) setAttrIfChanged(h, A_TKO, '1'); else if (ha(h, A_TKO)) ra(h, A_TKO); }
+    if (p.og) togA(de(), A_TKO, p.tko);
   };
 
-  const S_CV = '[data-testid="conversation-view"]', S_CC = '.surface-composer-card';
   let activePaneCard = null, activeConvView = null, lastNotifiedPaneCard = null, lastNotifiedConvView = null;
   const lastModelByCard = new WeakMap();
   const isLiveMainCard = (c) => !!(c && c[K_IC] !== false && !cl(c, S_SUB) && !c.hidden && c.style?.display !== 'none');
@@ -1607,18 +1576,9 @@
   const seedTrackedPopups = (root = D) => {
     if (!root) return;
     if (isPopupMenuEl(root)) trackedPopupEls.add(root);
-    if (typeof root.querySelectorAll === 'function') {
+    if (isFn(root.querySelectorAll)) {
       for (const pm of qa(root, POPUP_MENU_SEL)) trackedPopupEls.add(pm);
     }
-  };
-  const hasBodyPortalRoot = () => {
-    const kids = D.body?.children;
-    if (!kids) return false;
-    for (let i = 0; i < kids.length; i++) {
-      const k = kids[i];
-      if (ha(k, 'data-base-ui-portal') || ha(k, 'data-radix-portal') || ha(k, 'data-floating-ui-portal')) return true;
-    }
-    return false;
   };
   const hasOpenComposerPopup = () => {
     if (trackedPopupEls.size > 0) {
@@ -1682,17 +1642,14 @@
     const cPlan = measured?.cPlan || measureCrabClearanceAll(), { cards, primaryCard, primaryConv } = cPlan, ui = uiText(getLang()), mascotOn = isMascotEnabled(), hs = streamChoreoCtl.heroState;
     if (!measured) syncModelMenuRootAttrs(qs(D, MODEL_PANEL_SEL));
     if (!primaryCard || cl(primaryCard, S_SUB)) { const h = de(); if (ha(h, A_TKO)) ra(h, A_TKO); }
-    const inHomeCtx = measured && 'inHome' in measured ? Boolean(measured.inHome) : Boolean(qs(D, '.agy-home')), basePathCtx = (inHomeCtx ? 'H:' : 'C:') + (W.location?.pathname || ''), paneModelMap = new Map();
+    const inHomeCtx = measured && 'inHome' in measured ? !!(measured.inHome) : !!(qs(D, '.agy-home')), basePathCtx = (inHomeCtx ? 'H:' : 'C:') + (W.location?.pathname || ''), paneModelMap = new Map();
     let primaryModelInfo = null;
     for (const card of cards) {
-      const inputBox = cl(card, S_IB), zLayer = cl(inputBox, '.z-10'), isPrimary = card === primaryCard, inSubCard = Boolean(cl(card, S_SUB));
+      const inputBox = cl(card, S_IB), zLayer = cl(inputBox, '.z-10'), isPrimary = card === primaryCard, inSubCard = !!(cl(card, S_SUB));
       if (zLayer) setAttrIfChanged(zLayer, 'data-ag-cs-input-layer', '1');
       syncCrabClearance(card, inputBox, mascotOn && isPrimary, isPrimary, cPlan.byCard.get(card) || null);
       const p = qs(card, 'div.relative.w-full p.pointer-events-none');
-      if (p) {
-        if (cfg.composerRestyle !== false && cfg.placeholderStyle === 'studio') setAttrIfChanged(p, 'data-ag-cs-placeholder', ui.studioPlaceholder || 'Describe a task or ask a question');
-        else if (ha(p, 'data-ag-cs-placeholder')) ra(p, 'data-ag-cs-placeholder');
-      }
+      togA(p, 'data-ag-cs-placeholder', cfg.composerRestyle !== false && cfg.placeholderStyle === 'studio', ui.studioPlaceholder || 'Describe a task or ask a question');
       const modelBtn = qs(card, '[data-testid="model-selector-trigger"]'), mInfo = modelGlyphCtl.syncModelGlyphOnButton?.(modelBtn) || null;
       if (mInfo && !inSubCard) {
         if (isPrimary) primaryModelInfo = mInfo;
@@ -1729,7 +1686,7 @@
     const composerPopupOpen = !priPlan?.mo && mascotOn && primaryCard
       ? (measured && 'composerPopupOpen' in measured ? measured.composerPopupOpen : hasOpenComposerPopup())
       : false;
-    const mascotShouldPeek = Boolean(
+    const mascotShouldPeek = !!(
       priPlan?.mo ||
       composerPopupOpen ||
       (measured && 'modelPanelNow' in measured ? measured.modelPanelNow : qs(D, MODEL_PANEL_SEL))
@@ -1772,7 +1729,7 @@
 
   const resolveSettingRowActiveValue = (key) => normalizeConfigShape(cfg)[key];
 
-  const isSettingButtonMatch = (_key, btnValJson, curVal) => JSON.stringify(curVal) === btnValJson;
+  const isSettingButtonMatch = (_key, btnValJson, curVal) => SJ(curVal) === btnValJson;
 
   let lastSettingsChannelReqAt = 0;
 
@@ -1781,28 +1738,26 @@
     const now = Date.now();
     if (now - lastSettingsChannelReqAt < 1000) return;
     if (!qs(D, '[role="dialog"]') && !byId(SETTINGS_SEC_ID)) return;
-    const bindingName = currentBaseConfig?.binding || cfg?.binding || '__agPrismSetting';
-    const fn = W[bindingName];
+    const fn = getSettingBindingFn();
     if (!isFn(fn)) return;
     lastSettingsChannelReqAt = now;
-    try {
-      fn(JSON.stringify({ action: 'request-settings-panel' }));
-    } catch {}
+    try { fn(SJ({ action: 'request-settings-panel' })); } catch {}
   }
 
   function ensureSettingsSection() {
     const secEl = byId(SETTINGS_SEC_ID);
-    const settingsOpen = Boolean((secEl && secEl[K_IC] !== false) || qs(D, '[role="dialog"]'));
+    const settingsOpen = !!((secEl && secEl[K_IC] !== false) || qs(D, '[role="dialog"]'));
     syncDeferredSheetState('ag-prism-settings-v101-css', settingsOpen);
     const settingsPanelMod = getSettingsPanelMod();
     const locMod = getLocalesMod();
-    const hasFullLocales = Boolean(
+    const hasFullLocales = !!(
       locMod && !locMod.__isLiteShim && (locMod.__isFullLocales || locMod.UI_TABLE || isFn(locMod.resolveUiStrings))
     );
-    const hasFullSettingsCss = Boolean(qs(D, '#ag-prism-settings-v101-css:not([data-ag-fallback])'));
-    if (!settingsPanelMod || typeof settingsPanelMod.mountOrSyncSettingsSection !== 'function' || !hasFullLocales || !hasFullSettingsCss) {
+    const hasFullSettingsCss = !!(qs(D, '#ag-prism-settings-v101-css:not([data-ag-fallback])'));
+    const okMod = isFn(settingsPanelMod?.mountOrSyncSettingsSection) && hasFullLocales;
+    if (!okMod || !hasFullSettingsCss) {
       if (settingsOpen) requestSettingsChannelIfDialogOpen();
-      if (!settingsPanelMod || typeof settingsPanelMod.mountOrSyncSettingsSection !== 'function' || !hasFullLocales) return;
+      if (!okMod) return;
     }
     if (settingsOpen) syncDeferredSheetState('ag-prism-settings-v101-css', true);
     settingsPanelMod.mountOrSyncSettingsSection({
@@ -1820,7 +1775,7 @@
       runGuardedMut,
     });
     const secAfter = byId(SETTINGS_SEC_ID);
-    syncDeferredSheetState('ag-prism-settings-v101-css', Boolean((secAfter && secAfter[K_IC] !== false) || settingsOpen));
+    syncDeferredSheetState('ag-prism-settings-v101-css', !!((secAfter && secAfter[K_IC] !== false) || settingsOpen));
   }
 
   // ── Pulse Context Bar Bridge ───────────────────────────────────────────
@@ -1926,12 +1881,11 @@
 
   const syncBgCmdWrapParent = (p) => {
     if (!p || p[K_IC] === false || tagU(p) !== 'DIV') return;
-    if (AF(p.children || []).some((c) => tidOf(c) === 'background-task-command')) setAttrIfChanged(p, 'data-ag-cs-bg-cmd-wrap', '1');
-    else if (ha(p, 'data-ag-cs-bg-cmd-wrap')) ra(p, 'data-ag-cs-bg-cmd-wrap');
+    togA(p, 'data-ag-cs-bg-cmd-wrap', AF(p.children || []).some((c) => tidOf(c) === 'background-task-command'));
   };
 
   const stampBgCmdWrap = (scopeOrList) => {
-    const isArr = Array.isArray(scopeOrList);
+    const isArr = isAry(scopeOrList);
     for (const el of isArr ? scopeOrList : [scopeOrList || D]) {
       if (!el || el[K_IC] === false) continue;
       if (tidOf(el) === 'background-task-command') { syncBgCmdWrapParent(el[K_PE]); continue; }
@@ -1973,12 +1927,12 @@
   };
   const MEM_WORKER_RE = /^\s*\[memory-worker\]/i;
   const isMemoryWorkerSummary = (s) =>
-    Boolean(
+    !!(
       s &&
         (MEM_WORKER_RE.test(String(s.summary || s.title || s.annotations?.customTitle || '')) ||
-          (Array.isArray(s.annotations?.tags) && s.annotations.tags.includes('memory-worker')) ||
-          (Array.isArray(s.trajectoryMetadata?.tags) && s.trajectoryMetadata.tags.includes('memory-worker')) ||
-          (Array.isArray(s.tags) && s.tags.includes('memory-worker')))
+          (isAry(s.annotations?.tags) && s.annotations.tags.includes('memory-worker')) ||
+          (isAry(s.trajectoryMetadata?.tags) && s.trajectoryMetadata.tags.includes('memory-worker')) ||
+          (isAry(s.tags) && s.tags.includes('memory-worker')))
     );
   const syncMemoryWorkerRowHidden = (row, sumsHint = null, slotHint = null) => {
     if (!row) return false;
@@ -2004,15 +1958,12 @@
   const stampSidebarRowQuick = (row) => {
     if (!row) return;
     if (syncMemoryWorkerRowHidden(row) || cfg.sidebarRestyle === false) return;
-    const run = Boolean(streamChoreoCtl.stampSidebarRowRunningImmediate?.(row));
-    const attn = !run && Boolean(qs(row, '[data-testid="attention-dot"], .agy-row-status > span.relative'));
-    const unread = !run && !attn && Boolean(qs(row, '[data-testid="status-unread-dot"]'));
-    if (run) setAttrIfChanged(row, 'data-ag-cs-row-running', '1');
-    else if (ha(row, 'data-ag-cs-row-running')) ra(row, 'data-ag-cs-row-running');
-    if (unread) setAttrIfChanged(row, 'data-ag-cs-row-unread', '1');
-    else if (ha(row, 'data-ag-cs-row-unread')) ra(row, 'data-ag-cs-row-unread');
-    if (attn) setAttrIfChanged(row, 'data-ag-cs-row-attn', '1');
-    else if (ha(row, 'data-ag-cs-row-attn')) ra(row, 'data-ag-cs-row-attn');
+    const run = !!(streamChoreoCtl.stampSidebarRowRunningImmediate?.(row));
+    const attn = !run && !!(qs(row, '[data-testid="attention-dot"], .agy-row-status > span.relative'));
+    const unread = !run && !attn && !!(qs(row, '[data-testid="status-unread-dot"]'));
+    togA(row, 'data-ag-cs-row-running', run);
+    togA(row, 'data-ag-cs-row-unread', unread);
+    togA(row, 'data-ag-cs-row-attn', attn);
   };
   const detachDgWrapMo = () => {
     if (dgWrapMo) { try { dgWrapMo.disconnect(); } catch {} dgWrapMo = null; }
@@ -2050,13 +2001,13 @@
     for (const rootEl of [sb, wrap]) {
       for (let f = findFiber(rootEl), d = 0; f && d <= 10; f = f.return, d++) {
         const items = f.memoizedProps?.items || f.pendingProps?.items;
-        if (Array.isArray(items)) return items;
+        if (isAry(items)) return items;
       }
     }
     return null;
   };
   const isDomPinnedSlot = (c) =>
-    Boolean(c && (ga(c, 'data-sidebar-section-id') === 'pinned' || qs(c, '[data-sidebar-section-id="pinned"]') || cl(c, '[data-sidebar-section-id="pinned"]')));
+    !!(c && (ga(c, 'data-sidebar-section-id') === 'pinned' || qs(c, '[data-sidebar-section-id="pinned"]') || cl(c, '[data-sidebar-section-id="pinned"]')));
   const readSlotIdx = (c, fallback) => {
     const raw = ga(c, 'data-index');
     if (raw !== null && raw !== '') {
@@ -2092,7 +2043,7 @@
     try {
       if (isFn(origSetOptions)) inst.setOptions = origSetOptions;
       delete inst.__agPrismVirtPatched;
-      if (inst.options && typeof inst.options === 'object' && isFn(inst.setOptions)) {
+      if (isObj(inst.options) && isFn(inst.setOptions)) {
         inst.setOptions({ ...inst.options, overscan: origOverscan, useAnimationFrameWithResizeObserver: origRafRO });
         inst._willUpdate?.();
         inst.options?.onChange?.(inst, false);
@@ -2107,9 +2058,9 @@
       for (let st = f.memoizedState, s = 0; st && s < 40; st = st.next, s++) {
         const v = typeof st === 'object' && 'memoizedState' in st ? st.memoizedState : st;
         if (!v || typeof v !== 'object') continue;
-        const a0 = Array.isArray(v) ? v[0] : null;
+        const a0 = isAry(v) ? v[0] : null;
         for (const c of [v, a0, v.current, v.value, a0?.current]) {
-          if (c && typeof c === 'object' && (c.scrollElement === sb || c.itemSizeCache instanceof Map) && c.options && typeof c.setOptions === 'function') {
+          if (isObj(c) && (c.scrollElement === sb || c.itemSizeCache instanceof Map) && c.options && isFn(c.setOptions)) {
             found = c;
             break;
           }
@@ -2123,7 +2074,7 @@
       const origOverscan = found.options.overscan;
       const origRafRO = found.options.useAnimationFrameWithResizeObserver;
       found.setOptions = function (opts) {
-        if (opts && typeof opts === 'object') {
+        if (isObj(opts)) {
           const boosted = Math.min(64, Math.max(Number(opts.overscan) || 0, 48));
           opts = { ...opts, overscan: boosted, useAnimationFrameWithResizeObserver: true };
         }
@@ -2183,7 +2134,7 @@
   };
   let sbOverlayRaf = 0;
   const cancelSidebarOverlayScrollbarSync = () => {
-    if (sbOverlayRaf && typeof W.cancelAnimationFrame === 'function') {
+    if (sbOverlayRaf && isFn(W.cancelAnimationFrame)) {
       try { W.cancelAnimationFrame(sbOverlayRaf); } catch {}
     }
     sbOverlayRaf = 0;
@@ -2195,14 +2146,13 @@
     runGuardedMut(() => {
       for (let i = 0; i < plan.ops.length; i++) {
         const [bar, match] = plan.ops[i];
-        if (match) setAttrIfChanged(bar, 'data-ag-sb-scrollbar', '1');
-        else if (ha(bar, 'data-ag-sb-scrollbar')) ra(bar, 'data-ag-sb-scrollbar');
+        togA(bar, 'data-ag-sb-scrollbar', match);
       }
     });
   };
   const queueSidebarOverlayScrollbarSync = () => {
     if (destroyed || cfg.sidebarRestyle === false || sbOverlayRaf) return;
-    if (typeof W.requestAnimationFrame === 'function') {
+    if (isFn(W.requestAnimationFrame)) {
       sbOverlayRaf = W.requestAnimationFrame(() => {
         sbOverlayRaf = 0;
         if (!destroyed && cfg.sidebarRestyle !== false) syncSidebarOverlayScrollbar();
@@ -2249,7 +2199,7 @@
     if (wrap !== dgWrapEl) {
       detachDgWrapMo();
       dgWrapEl = wrap;
-      if (typeof W.MutationObserver === 'function') {
+      if (isFn(W.MutationObserver)) {
         try {
           dgWrapMo = new W.MutationObserver((recs) => {
             if (destroyed || cfg.sidebarRestyle === false) return;
@@ -2271,7 +2221,7 @@
               dgWrapEl &&
               dgWrapEl.isConnected
             ) {
-              const wrapPinned = Boolean(cl(dgWrapEl, '[data-sidebar-section-id="pinned"]'));
+              const wrapPinned = !!(cl(dgWrapEl, '[data-sidebar-section-id="pinned"]'));
               let fastMuts = null;
               const checkSlot = (c) => {
                 if (!isElementLike(c) || c.parentElement !== dgWrapEl) return;
@@ -2283,7 +2233,7 @@
                 const pinned = isSticky || wrapPinned || ga(c, 'data-sidebar-section-id') === 'pinned';
                 const entry = !pinned ? dgCachedBuckets.get(slotIdx) : null;
                 const wantGrp = entry ? entry.label : null;
-                const wantFirst = Boolean(entry && entry.first);
+                const wantFirst = !!(entry && entry.first);
                 const wantProj = !pinned && dgCachedIndent.has(slotIdx);
                 const wantEnd = wantProj && dgCachedProjEnd.has(slotIdx);
                 if (
@@ -2354,15 +2304,15 @@
           const item = fiberItems[i];
           const cid = String(item?.cascadeId || item?.conversationId || item?.id || '');
           const rawType = String(item?.type ?? item?.kind ?? '').toLowerCase();
-          const isPinnedSec = Boolean(item?.groupId === 'pinned' || item?.sectionId === 'pinned' || item?.section === 'pinned');
+          const isPinnedSec = !!(item?.groupId === 'pinned' || item?.sectionId === 'pinned' || item?.section === 'pinned');
           if (item?.isIndented === true && !isPinnedSec) {
             nextIndent.add(i);
             const nxt = fiberItems[i + 1];
             if (!nxt || nxt.isIndented !== true || nxt.groupId !== item.groupId) nextProjEnd.add(i);
           }
           const isRow = rawType
-            ? Boolean(cid && (rawType === 'conversation' || rawType === 'row' || rawType === 'chat' || !['header', 'section', 'project', 'spacer', 'divider', 'show-more', 'see-all'].some((k) => rawType.includes(k))))
-            : Boolean(item?.cascadeId || item?.conversationId || (cid && cid in sums));
+            ? !!(cid && (rawType === 'conversation' || rawType === 'row' || rawType === 'chat' || !['header', 'section', 'project', 'spacer', 'divider', 'show-more', 'see-all'].some((k) => rawType.includes(k))))
+            : !!(item?.cascadeId || item?.conversationId || (cid && cid in sums));
           if (!isRow) {
             curBucket = '';
             inPinnedHeader = isPinnedSec || item?.id === 'pinned';
@@ -2430,7 +2380,7 @@
     }
 
     let muts = null;
-    const wrapInPinned = Boolean(cl(wrap, '[data-sidebar-section-id="pinned"]'));
+    const wrapInPinned = !!(cl(wrap, '[data-sidebar-section-id="pinned"]'));
     for (let i = 0; i < kids.length; i++) {
       const c = kids[i];
       if (!isElementLike(c)) continue;
@@ -2442,7 +2392,7 @@
       const slotIdx = readSlotIdx(c, i);
       const entry = !isSticky && !isPinned ? bucketByIdx.get(slotIdx) : null;
       const wantGrp = entry ? entry.label : null;
-      const wantFirst = Boolean(entry && entry.first);
+      const wantFirst = !!(entry && entry.first);
       const wantProj = !isSticky && !isPinned && indentByIdx.has(slotIdx);
       const wantEnd = wantProj && projEndByIdx.has(slotIdx);
       if (
@@ -2658,7 +2608,7 @@
       if (bodyDragGuardTarget === st) return;
       restoreBodyDragStyleGuard();
     }
-    if (typeof O.defineProperty !== 'function' || typeof O.isExtensible !== 'function' || !O.isExtensible(st)) return;
+    if (!isFn(O.defineProperty) || !isFn(O.isExtensible) || !O.isExtensible(st)) return;
     const cDesc = findStylePropDesc(st, 'cursor');
     const uDesc = findStylePropDesc(st, 'userSelect');
     const initCursor = String(st.cursor || '');
@@ -2667,8 +2617,8 @@
     origUsDesc = uDesc;
     virtualCursor = initCursor;
     virtualUs = initUs;
-    realCursorSet = Boolean(initCursor);
-    realUsSet = Boolean(initUs);
+    realCursorSet = !!(initCursor);
+    realUsSet = !!(initUs);
     bodyDragGuardTarget = st;
     try {
       O.defineProperty(st, 'cursor', {
@@ -2790,21 +2740,20 @@
     const seq = ++veilSeq;
     let veilShown = false;
     veilHostCv = cv;
-    const childCnt = (el) => (!el ? 0 : el.childElementCount !== undefined ? el.childElementCount : (el.children ? el.children.length : 0));
-    const firstEl = (el) => (!el ? null : el.firstElementChild !== undefined ? el.firstElementChild : (el.children && el.children[0]) || null);
-    const lastEl = (el) => (!el ? null : el.lastElementChild !== undefined ? el.lastElementChild : (el.children && el.children[el.children.length - 1]) || null);
+    const childCnt = (el) => el?.childElementCount ?? el?.children?.length ?? 0;
+    const firstEl = (el) => (el ? (el.firstElementChild ?? el.children?.[0] ?? null) : null);
+    const lastEl = (el) => (el ? (el.lastElementChild ?? el.children?.[el.children.length - 1] ?? null) : null);
     const snapVp = (vp) => {
       const f0 = firstEl(vp), l0 = lastEl(vp), c0 = childCnt(vp);
       const f1 = firstEl(f0), l1 = lastEl(f0), c1 = childCnt(f0);
       const c2 = childCnt(l1 || f1);
       return { c: c0 + c1 + c2, f0, l0, f1, l1 };
     };
-    const nowMs = () => (typeof performance === 'object' && isFn(performance.now) ? performance.now() : Date.now());
     const av = qs(cv, '[data-testid="autoscroll-viewport"]');
     const prevSnap = snapVp(av);
     const prevCid = ga(cv, 'data-cascade-id') || '';
     let lastCount = prevSnap.c, lastLeaf = prevSnap.l1 || prevSnap.l0, lastFirst = prevSnap.f1 || prevSnap.f0, lastOvPad = ga(cv, 'data-ag-ov-pad') || '';
-    const startAt = nowMs();
+    const startAt = freezeNowMs();
     let lastChangeAt = startAt, lastStepAt = startAt, sawChange = false;
 
     const mountOnCv = (targetCv, staleCv = null) => {
@@ -2878,81 +2827,47 @@
     };
 
     const step = () => {
+      const t0 = freezeNowMs();
       veilRaf = 0;
       if (destroyed || D.hidden || seq !== veilSeq) { hideChatSwitchVeil(); return; }
-      const now = nowMs();
-      if (now - lastStepAt < 14) {
-        queueNext(step, Math.max(4, Math.ceil(16 - (now - lastStepAt))));
-        return;
-      }
-      lastStepAt = now;
-      if (!cv || cv[K_IC] === false) {
-        const nextCv = qs(D, '[data-testid="conversation-view"]');
-        if (!nextCv) { hideChatSwitchVeil(); return; }
-        const prevCv = cv;
-        cv = nextCv;
-        sawChange = true;
-        if (veilShown) mountOnCv(cv, prevCv);
-        else veilHostCv = cv;
-      }
-      const elapsed = now - startAt;
-      if (veilShown) {
-        const veilEl = byId(CHAT_VEIL_ID);
-        if (!veilEl || veilEl[K_IC] === false) mountOnCv(cv);
-      }
-      const curAv = qs(cv, '[data-testid="autoscroll-viewport"]');
-      const curSnap = snapVp(curAv);
-      const curCount = curSnap.c;
-      const curLeaf = curSnap.l1 || curSnap.l0;
-      const curFirst = curSnap.f1 || curSnap.f0;
-      const curCid = ga(cv, 'data-cascade-id') || '';
-      const curOvPad = ga(cv, 'data-ag-ov-pad') || '';
-      if (
-        !sawChange &&
-        (curCid !== prevCid ||
-          curSnap.f0 !== prevSnap.f0 ||
-          curSnap.f1 !== prevSnap.f1 ||
-          curSnap.l1 !== prevSnap.l1 ||
-          curCount !== prevSnap.c)
-      ) {
-        sawChange = true;
-      }
-      if (!sawChange && elapsed >= 260) { hideChatSwitchVeil(); return; }
-      const hasClosedWf = countClosedWorkedFor(cv) > 0;
-      if (hasClosedWf) {
-        try { streamChoreoCtl.syncWorkedForAutoUnfold?.(); } catch {}
-        lastChangeAt = now;
-      }
-      if (curCount !== lastCount || curLeaf !== lastLeaf || curFirst !== lastFirst || curOvPad !== lastOvPad) {
-        lastCount = curCount;
-        lastLeaf = curLeaf;
-        lastFirst = curFirst;
-        lastOvPad = curOvPad;
-        lastChangeAt = now;
-      }
-      const quietMs = now - lastChangeAt;
-      if (sawChange && !hasClosedWf) {
-        const hasLoader = !!(
-          (curAv && qs(curAv, '[data-testid="agent-loading"], [data-testid="status-loading-spinner"]')) ||
-          (cv && qs(cv, '[data-testid="agent-loading"], [data-testid="status-loading-spinner"]'))
-        );
-        const hasPending = hasClosedWf || hasLoader;
-        if (curCount > 0) {
-          if (!hasPending && elapsed >= 45 && quietMs >= 36) {
-            hideChatSwitchVeil();
-            return;
-          }
-          if (elapsed >= 140 && quietMs >= 65) {
-            hideChatSwitchVeil();
-            return;
-          }
-        } else if (!hasLoader && quietMs >= 45) {
-          hideChatSwitchVeil();
-          return;
+      const now = t0;
+      if (now - lastStepAt < 14) { queueNext(step, Math.max(4, Math.ceil(16 - (now - lastStepAt)))); return; }
+      try {
+        lastStepAt = now;
+        if (!cv || cv[K_IC] === false) {
+          const nextCv = qs(D, S_CV);
+          if (!nextCv) { hideChatSwitchVeil(); return; }
+          const prevCv = cv;
+          cv = nextCv;
+          sawChange = true;
+          if (veilShown) mountOnCv(cv, prevCv);
+          else veilHostCv = cv;
         }
-      }
-      if (elapsed >= 620) { hideChatSwitchVeil(); return; }
-      queueNext(step, 16);
+        const elapsed = now - startAt;
+        if (veilShown) {
+          const veilEl = byId(CHAT_VEIL_ID);
+          if (!veilEl || veilEl[K_IC] === false) mountOnCv(cv);
+        }
+        const curAv = qs(cv, '[data-testid="autoscroll-viewport"]');
+        const curSnap = snapVp(curAv), curCount = curSnap.c, curLeaf = curSnap.l1 || curSnap.l0, curFirst = curSnap.f1 || curSnap.f0, curCid = ga(cv, 'data-cascade-id') || '', curOvPad = ga(cv, 'data-ag-ov-pad') || '';
+        if (!sawChange && (curCid !== prevCid || curSnap.f0 !== prevSnap.f0 || curSnap.f1 !== prevSnap.f1 || curSnap.l1 !== prevSnap.l1 || curCount !== prevSnap.c)) sawChange = true;
+        if (!sawChange && elapsed >= 260) { hideChatSwitchVeil(); return; }
+        const hasClosedWf = countClosedWorkedFor(cv) > 0;
+        if (hasClosedWf) { try { streamChoreoCtl.syncWorkedForAutoUnfold?.(); } catch {} lastChangeAt = now; }
+        if (curCount !== lastCount || curLeaf !== lastLeaf || curFirst !== lastFirst || curOvPad !== lastOvPad) {
+          lastCount = curCount; lastLeaf = curLeaf; lastFirst = curFirst; lastOvPad = curOvPad; lastChangeAt = now;
+        }
+        const quietMs = now - lastChangeAt;
+        if (sawChange && !hasClosedWf) {
+          const hasLoader = [curAv, cv].some((x) => x && qs(x, '[data-testid="agent-loading"], [data-testid="status-loading-spinner"]'));
+          if (curCount > 0) {
+            if (!hasLoader && elapsed >= 45 && quietMs >= 36) { hideChatSwitchVeil(); return; }
+            if (elapsed >= 140 && quietMs >= 65) { hideChatSwitchVeil(); return; }
+          } else if (!hasLoader && quietMs >= 45) { hideChatSwitchVeil(); return; }
+        }
+        if (elapsed >= 620) { hideChatSwitchVeil(); return; }
+        queueNext(step, 16);
+      } finally { markPrismTask('veilStep', t0); }
     };
 
     veilMaxTm = ST(hideChatSwitchVeil, 620);
@@ -3238,7 +3153,7 @@
       for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
         const sh = sheets[sIdx];
         if (!sh || sh.disabled || patchedHostSheets.has(sh)) continue;
-        const href = sh.ownerNode?.getAttribute?.('href') || sh.href || '';
+        const href = ga(sh.ownerNode, 'href') || sh.href || '';
         const isTw = href.includes('compiled_tailwind');
         const isJetbox = !isTw && href.includes('jetbox.css');
         if (!isTw && !isJetbox) continue;
@@ -3295,7 +3210,7 @@
       if (!ld || ld === 'auto') { m.loading = 'lazy'; sa(m, 'loading', 'lazy'); }
       sa(m, TI_A, '1');
     };
-    for (const el of Array.isArray(roots) ? roots : [roots || D]) {
+    for (const el of isAry(roots) ? roots : [roots || D]) {
       if (!el || el.isConnected === false) continue;
       const tg = tagU(el);
       if (tg === 'LINK') continue;
@@ -3309,7 +3224,7 @@
   };
   const restoreHostTurbo = () => {
     restoreHostTailwindHas();
-    D.getElementById?.(AH_ID)?.remove?.();
+    byId(AH_ID)?.remove?.();
     for (const s of qa(D, `style[${TS_A}]`)) {
       s.disabled = false;
       try { if (s.sheet) s.sheet.disabled = false; } catch {}
@@ -3378,12 +3293,12 @@
     if (noGrow && (st?.flexBasis === '0' || st?.flexBasis === '0px' || st?.flexBasis === '0%' || AX_FB0.test(raw))) return false;
     return !AX_H.test(raw);
   };
-  const axCh = (s) => [s.firstElementChild !== undefined ? s.firstElementChild : s.children?.[0] || null, s.lastElementChild !== undefined ? s.lastElementChild : s.children?.[s.children.length - 1] || null];
+  const axCh = (s) => [s.firstElementChild ?? s.children?.[0] ?? null, s.lastElementChild ?? s.children?.[s.children.length - 1] ?? null];
   const axU = (s) => {
     if (!s || s[K_IC] === false) return false;
     const prev = ha(s, AX_A), [f, l] = axCh(s), tr = ga(s, 'data-split-transition');
     const next = !!(tr !== 'maximizing' && tr !== 'restoring' && tr !== 'closing' && f && l && f !== l && axV(f) && axV(l));
-    if (next) setAttrIfChanged(s, AX_A, '1'); else if (prev) ra(s, AX_A);
+    togA(s, AX_A, next);
     return next !== prev;
   };
   const syncAuxSplit = () => {
@@ -3490,27 +3405,23 @@
     const nested = first.firstElementChild;
     return nested && COLL_BODY_MAP[tidOf(nested)] ? nested : null;
   };
+  const stampCollTrigger = (h) => {
+    const kind = COLL_BODY_MAP[tidOf(h)], sib = findCollBodyForTrigger(h, kind);
+    if (sib && kind) {
+      setAttrIfChanged(sib, 'data-ag-coll-body', kind);
+      if (kind === 'thought') togA(sib, 'data-ag-coll-open', ga(h, 'aria-expanded') === 'true');
+    }
+  };
   const stampCollapsibleBodies = (roots) => {
-    const stampOne = (h) => {
-      const kind = COLL_BODY_MAP[tidOf(h)];
-      const sib = findCollBodyForTrigger(h, kind);
-      if (sib && kind) {
-        setAttrIfChanged(sib, 'data-ag-coll-body', kind);
-        if (kind === 'thought') {
-          if (ga(h, 'aria-expanded') === 'true') setAttrIfChanged(sib, 'data-ag-coll-open', '1');
-          else if (ha(sib, 'data-ag-coll-open')) ra(sib, 'data-ag-coll-open');
-        }
-      }
-    };
     if (roots === D || !roots) {
-      qa(D, COLL_BODY_SEL).forEach(stampOne);
+      qa(D, COLL_BODY_SEL).forEach(stampCollTrigger);
       return;
     }
-    const iter = roots instanceof Set || Array.isArray(roots) ? roots : [roots];
+    const iter = roots instanceof Set || isAry(roots) ? roots : [roots];
     for (const el of iter) {
       if (!el || el[K_IC] === false) continue;
-      if (COLL_BODY_MAP[tidOf(el)]) stampOne(el);
-      else if (typeof el.querySelectorAll === 'function') qa(el, COLL_BODY_SEL).forEach(stampOne);
+      if (COLL_BODY_MAP[tidOf(el)]) stampCollTrigger(el);
+      else if (isFn(el.querySelectorAll)) qa(el, COLL_BODY_SEL).forEach(stampCollTrigger);
     }
   };
 
@@ -3522,7 +3433,7 @@
     const tg = tagU(el);
     const hasChildEl =
       el.firstElementChild !== undefined ? !!(el.firstElementChild) : !!(el.children && el.children.length > 0);
-    const q = (s) => hasChildEl && Boolean(qs(el, s));
+    const q = (s) => hasChildEl && !!(qs(el, s));
 
     if (!tid && !role && !el.id && !cls.includes('agy-') && !cls.includes('surface-') && FAST_PRUNE_LEAF_TAGS.has(tg) && !hasChildEl) {
       return;
@@ -3647,7 +3558,7 @@
       } else if ((tg === 'STYLE' && ga(el, DEDUP_STYLE_ATTR) !== '1') || tg === 'IMG') {
         dirtyTurboRoots.add(el);
       } else if (hasChildEl) {
-        if (inConvStream && typeof el.getElementsByTagName === 'function') {
+        if (inConvStream && isFn(el.getElementsByTagName)) {
           if (el.getElementsByTagName('img').length > 0 || AF(el.getElementsByTagName('style')).some((s) => ga(s, DEDUP_STYLE_ATTR) !== '1')) {
             dirtyTurboRoots.add(el);
           }
@@ -3688,10 +3599,7 @@
       dirtyFlags.l = true;
       if (isAdded) dirtyCollapsibleTargets.add(el);
     } else if (hasChildEl) {
-      const collHit = qs(
-        el,
-        '[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], [data-testid="progress-updates-collapsible"], [data-testid="subagent-group-collapsible"], [data-testid="changed-files-card-header"], [data-testid="sidecar-iframe"], [data-testid="sidecar-iframe-slot"], [data-testid="artifact-view"], pre'
-      );
+      const collHit = qs(el, `${COLL_BODY_SEL},[data-testid="sidecar-iframe"],[data-testid="sidecar-iframe-slot"],[data-testid="artifact-view"],pre`);
       if (collHit) {
         dirtyFlags.l = true;
         if (isAdded) dirtyCollapsibleTargets.add(el);
@@ -3714,7 +3622,7 @@
     const inHome = !!(qs(D, '.agy-home')), inHero = inHome && !!(qs(D, '.agy-home [data-testid="home-greeting"]'));
     const formalConv = !inHome ? (isLiveMainConv(activeConvView) ? activeConvView : streamChoreoCtl.findFormalConvView?.() || null) : null;
     const curCascadeId = formalConv ? ga(formalConv, 'data-cascade-id') || resolveCascadeId(null) || '' : '';
-    const prevDetached = Boolean(lastFormalConvEl && lastFormalConvEl[K_IC] === false);
+    const prevDetached = !!(lastFormalConvEl && lastFormalConvEl[K_IC] === false);
     const isConvSwap = !!(
       formalConv &&
       ((lastFormalConvEl && formalConv !== lastFormalConvEl && prevDetached) ||
@@ -3731,7 +3639,7 @@
     if (modelPanelNow) {
       const ov = cl(modelPanelNow, '.agy-overlay');
       const pos = ov?.parentElement;
-      if (pos && pos.getAttribute('role') === 'presentation') {
+      if (pos && ga(pos, 'role') === 'presentation') {
         const trigEl = qs(D, '[data-testid="model-selector-trigger"][aria-expanded="true"], [data-testid="model-selector-trigger"][data-popup-open]') || qs(D, '[data-testid="model-selector-trigger"]');
         modelPosMetric = { posRect: rc(pos), trigRect: rc(trigEl) };
       }
@@ -3743,20 +3651,23 @@
     const needSbSync = !!(isFullSync || flags.f || flags.s || flags.r);
     const sbElMeasured = needSbSync ? qs(D, '[data-testid="conversation-list-sidebar"]') : null;
     const sbOverlayPlan = needSbSync && cfg.sidebarRestyle !== false ? measureSidebarOverlayScrollbar(sbElMeasured) : null;
-    const ovCenterPlans = (isFullSync || flags.f || flags.r || flags.o) ? hostEnhancerCtl.measureOverviewChatCenter?.() || null : null;
+    const ovCenterPlans = (isFullSync || flags.f || flags.r || flags.o || flags.a) ? hostEnhancerCtl.measureOverviewChatCenter?.(!!(isFullSync || flags.o || flags.a)) || null : null;
     return { inHome, inHero, formalConv, curCascadeId, isConvSwap, isAsyncConvEntry, homeComposerSampled, sidebarSnap, visibleChangedHeaders, lensOverlays, caretList, modelPanelNow, modelPosMetric, modelOverlayChanged, cPlan, composerPopupOpen, sbElMeasured, sbOverlayPlan, ovCenterPlans };
   };
 
   let enhancerSyncTimer = 0;
   let enhancerSyncRaf = 0;
   let lastEnhancerSyncAt = 0;
-  const ENH_KEYS = 'frlcbtsgo'.split('');
-  const enhancerDirty = {};
-  const resetEnhancerDirty = () => { for (const k of ENH_KEYS) enhancerDirty[k] = false; };
+  const ENH_KEYS = 'frlcbtsgoa'.split('');
+  const enhancerDirty = {}, enhancerScope = new Set();
+  let enhancerScopeAll = false;
+  const resetEnhancerDirty = () => { for (const k of ENH_KEYS) enhancerDirty[k] = false; enhancerScope.clear(); enhancerScopeAll = false; };
   resetEnhancerDirty();
-  const mergeEnhancerDirty = (src) => {
-    if (!src) { enhancerDirty.f = true; return; }
+  const mergeEnhancerDirty = (src, scope) => {
+    if (!src) { enhancerDirty.f = enhancerScopeAll = true; return; }
     for (const k of ENH_KEYS) if (src[k]) enhancerDirty[k] = true;
+    if (src.f || src.r || src.t || (src.l && !scope?.size)) enhancerScopeAll = true;
+    else if (scope?.size && !enhancerScopeAll) for (const el of scope) if (el) enhancerScope.add(el);
   };
   const cancelHostEnhancerSync = () => {
     if (enhancerSyncTimer) { CT(enhancerSyncTimer); enhancerSyncTimer = 0; }
@@ -3767,7 +3678,7 @@
     if (destroyed) return;
     const t0 = freezeNowMs();
     lastEnhancerSyncAt = Date.now();
-    const mask = { ...enhancerDirty };
+    const mask = { ...enhancerDirty, scope: !enhancerScopeAll && enhancerScope.size ? new Set(enhancerScope) : null };
     resetEnhancerDirty();
     try { hostEnhancerCtl.sync?.(mask.f ? undefined : mask); } catch {}
     markPrismTask('hostEnhancer', t0);
@@ -3786,9 +3697,9 @@
       });
     } else if (!enhancerSyncTimer) enhancerSyncTimer = ST(flushHostEnhancerSync, 0);
   };
-  const scheduleHostEnhancerSync = (immediate, srcFlags) => {
+  const scheduleHostEnhancerSync = (immediate, srcFlags, scope = null) => {
     if (destroyed) return;
-    mergeEnhancerDirty(srcFlags);
+    mergeEnhancerDirty(srcFlags, scope);
     const elapsed = Date.now() - lastEnhancerSyncAt;
     if (immediate || !isConvRunning() || elapsed >= 200) {
       if (enhancerSyncTimer) { CT(enhancerSyncTimer); enhancerSyncTimer = 0; }
@@ -3884,7 +3795,7 @@
         syncAuxSplit();
       }
 
-      const wantHomeSheets = Boolean(measured.inHero && cfg.homeLayout === 'studio');
+      const wantHomeSheets = !!(measured.inHero && cfg.homeLayout === 'studio');
       syncDeferredSheetState('ag-prism-home-studio-css', wantHomeSheets);
       syncDeferredSheetState('ag-prism-studio-v101-css', wantHomeSheets);
       if (cfg.homeLayout === 'studio' && (measured.inHero || measured.inHome) && !isHomeStudioChannelReady()) {
@@ -3976,7 +3887,7 @@
             const unfolded = streamChoreoCtl.syncWorkedForAutoUnfold?.();
             if (unfolded) {
               runGuardedMut(() => {
-                stampCollapsibleBodies(Array.isArray(unfolded) ? unfolded : D);
+                stampCollapsibleBodies(isAry(unfolded) ? unfolded : D);
                 streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
               });
             }
@@ -3997,9 +3908,9 @@
       }
       lastSyncMutAt = freezeNowMs();
     });
-    if (!deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.b || flags.t || flags.s || flags.g || flags.o)) {
+    if (!deferHeavyConvWork && (flags.f || flags.r || flags.l || flags.b || flags.t || flags.s || flags.g || flags.o || flags.a)) {
       const enhFlags = routeJumped ? { ...flags, f: true } : flags;
-      scheduleHostEnhancerSync(!!(flags.f || routeJumped || flags.g || flags.o || (flags.t && !isConvRunning())), enhFlags);
+      scheduleHostEnhancerSync(!!(flags.f || routeJumped || flags.g || flags.o || flags.a || (flags.t && !isConvRunning())), enhFlags, routeJumped ? null : collapsibleScope);
     }
     if (!deferHeavyConvWork) {
       const unfolded = flags.f || routeJumped
@@ -4074,9 +3985,8 @@
     scheduleSync();
   }
 
-  const freezeNowMs = () => (typeof performance === 'object' && isFn(performance.now) ? performance.now() : Date.now());
-  let lastPrismTag = '', lastPrismEnd = 0, lastPrismMs = 0;
-  const markPrismTask = (tag, t0) => { const t1 = freezeNowMs(), d = t1 - t0; if (d >= 1.5 || t1 - lastPrismEnd > 48) { lastPrismTag = tag; lastPrismEnd = t1; lastPrismMs = d; } };
+  const prismTasks = [];
+  const markPrismTask = (tag, t0) => { const t1 = freezeNowMs(), d = t1 - t0; while (prismTasks.length && t1 - prismTasks[0][0] > 800) prismTasks.shift(); if (d >= 1.5) prismTasks.push([t1, tag, d]); };
   const freezeRing = [], freezeQueue = [], freezeObservers = [];
   const FREEZE_INPUT_EVS = new Set(['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'click', 'contextmenu', 'wheel', 'input', 'paste']);
   let freezeIdleId = null, freezeFlushTm = null, probeRaf = 0, probePrev = 0, probeUntil = 0, minFrameDt = 16.7, burstDrops = 0, lastFreezeAct = '', lastFreezeTgt = '';
@@ -4098,7 +4008,7 @@
   };
   const scheduleFreezeFlush = () => {
     if (destroyed || freezeIdleId !== null || freezeFlushTm !== null || !freezeQueue.length || !isFn(W.__agPrismReportFreeze)) return;
-    if (typeof W.requestIdleCallback === 'function') freezeIdleId = W.requestIdleCallback(() => { freezeIdleId = null; flushFreezeQueue(); }, { timeout: 2500 });
+    if (isFn(W.requestIdleCallback)) freezeIdleId = W.requestIdleCallback(() => { freezeIdleId = null; flushFreezeQueue(); }, { timeout: 2500 });
     else freezeFlushTm = ST(() => { freezeFlushTm = null; flushFreezeQueue(); }, 1500);
   };
   function flushFreezeQueue() {
@@ -4140,7 +4050,7 @@
   const armFreezeProbe = (act, tgtEl) => {
     if (isFreezePaused()) return;
     probeUntil = freezeNowMs() + 550; lastFreezeAct = act; lastFreezeTgt = describeFreezeTarget(tgtEl); burstDrops = 0;
-    if (!probeRaf && typeof W.requestAnimationFrame === 'function') { probePrev = 0; probeRaf = W.requestAnimationFrame(stepFreezeProbe); }
+    if (!probeRaf && isFn(W.requestAnimationFrame)) { probePrev = 0; probeRaf = W.requestAnimationFrame(stepFreezeProbe); }
   };
   let wheelGuardUntil = 0, wheelGuardX = -9999, wheelGuardY = -9999;
   const onWinWheelFreeze = (ev) => {
@@ -4185,7 +4095,10 @@
           ms: Math.round(s.duration || 0), fsl: Math.round(s.forcedStyleAndLayoutDuration || 0),
         }));
         const ev = { k: 'loaf', ts: Date.now(), dur: Math.round(e.duration), block: Math.round(e.blockingDuration || 0), styleMs: e.styleAndLayoutStart > 0 ? Math.max(0, Math.round(e.startTime + e.duration - e.styleAndLayoutStart)) : 0, uiWaitMs: e.firstUIEventTimestamp > 0 ? Math.max(0, Math.round(e.startTime - e.firstUIEventTimestamp)) : 0, scripts };
-        if (lastPrismEnd >= e.startTime && lastPrismMs >= 1.5) ev.prism = lastPrismTag + ':' + Math.round(lastPrismMs) + 'ms';
+        const pm = O.create(null);
+        for (const [et, tag, d] of prismTasks) if (et >= e.startTime && et <= e.startTime + e.duration + 32) pm[tag] = (pm[tag] || 0) + d;
+        const pe = O.entries(pm).sort((a, b) => b[1] - a[1]).slice(0, 3);
+        if (pe.length) ev.prism = pe.map(([k, v]) => `${k}:${Math.round(v)}ms`).join(',');
         pushFreezeEvent(ev);
       }
     });
@@ -4214,7 +4127,6 @@
   // ── Event Handlers ─────────────────────────────────────────────────────
   let blurTm = 0;
   let blurWakeTm = 0;
-  let paceBootRaf = 0;
   const clearWinBlur = () => {
     try {
       if (blurTm) { CT(blurTm); blurTm = 0; }
@@ -4235,7 +4147,7 @@
   };
   const wakeWinBlur = () => {
     try {
-      if (typeof D.hasFocus === 'function' && !D.hasFocus()) return;
+      if (isFn(D.hasFocus) && !D.hasFocus()) return;
       if (blurTm || ha(de(), BLUR_ATTR)) clearWinBlur();
     } catch {}
   };
@@ -4312,7 +4224,7 @@
     try {
       if (D.hidden) cancelFreezeProbe();
       if (destroyed || D.hidden) return;
-      if (typeof D.hasFocus !== 'function' || D.hasFocus()) clearWinBlur();
+      if (!isFn(D.hasFocus) || D.hasFocus()) clearWinBlur();
       if (pendingHiddenFullSync) {
         pendingHiddenFullSync = false;
         markAllDirty();
@@ -4331,7 +4243,7 @@
       tag === 'TEXTAREA' ||
       tag === 'SELECT' ||
       ga(el, 'contenteditable') === 'true' ||
-      Boolean(el.isContentEditable || cl(el, '[contenteditable="true"], input, textarea, select, [role="textbox"]'))
+      !!(el.isContentEditable || cl(el, '[contenteditable="true"], input, textarea, select, [role="textbox"]'))
     );
   };
 
@@ -4378,7 +4290,7 @@
         let hasLayoutRects;
         const isVisSlash = (el) => {
           if (!isPopupOpenNow(el)) return false;
-          if (hasLayoutRects === undefined) hasLayoutRects = Boolean(de()?.getClientRects?.().length);
+          if (hasLayoutRects === undefined) hasLayoutRects = !!(de()?.getClientRects?.().length);
           return !hasLayoutRects || !el.getClientRects || el.getClientRects().length > 0;
         };
         let slashOpen = false;
@@ -4560,42 +4472,30 @@
         const m = mutations[i];
 
         if (m.type === 'attributes') {
-          const tgt = m.target;
-          if (tgt === D.body || tgt === de()) {
-            if (/^data-has-(?:drawer-)?browser-hole$/.test(m.attributeName)) { dirtyFlags.r = anyRelevant = true; continue; }
-            dirtyFlags.t = anyRelevant = true;
-            continue;
-          }
-          if (/^data-has-(?:drawer-)?browser-hole$/.test(m.attributeName)) { dirtyFlags.r = anyRelevant = true; continue; }
+          const tgt = m.target, an = m.attributeName;
+          if (/^data-has-(?:drawer-)?browser-hole$/.test(an)) { dirtyFlags.r = anyRelevant = true; continue; }
+          if (tgt === D.body || tgt === de()) { dirtyFlags.t = anyRelevant = true; continue; }
           if (tidOf(tgt?.[K_PE]) === 'aux-pane-split') {
             let dualChanged = false;
             runGuardedMut(() => { dualChanged = axU(tgt[K_PE]); });
             if (dualChanged) dirtyFlags.a = anyRelevant = true;
-            else if (splitDragActive && m.attributeName === 'style') bumpResizingPulse();
+            else if (splitDragActive && an === 'style') bumpResizingPulse();
             continue;
           }
-          if (m.attributeName === A_QA) {
+          if (an === A_QA) {
             if (!isOwnPluginNode(tgt) && !isHoverCardNode(tgt)) dirtyFlags.c = anyRelevant = true;
             continue;
           }
           const tid = tidOf(tgt);
-          if (tid && tid.startsWith('settings-nav-item-') && m.attributeName === 'class') {
-            dirtyFlags.g = anyRelevant = true;
-            continue;
-          }
-          const isPopupAttr = m.attributeName === 'class' || m.attributeName === 'hidden' || m.attributeName === 'data-state' || m.attributeName === 'aria-hidden' || m.attributeName === 'aria-expanded';
-          if (isPopupAttr && !isOwnPluginNode(tgt) && !isHoverCardNode(tgt)) {
-            if (isPopupMenuEl(tgt)) {
-              trackedPopupEls.add(tgt);
-              dirtyFlags.c = anyRelevant = true;
-              continue;
-            }
+          if (tid && tid.startsWith('settings-nav-item-') && an === 'class') { dirtyFlags.g = anyRelevant = true; continue; }
+          if (isOwnPluginNode(tgt) || isHoverCardNode(tgt)) continue;
+          const isPopupAttr = an === 'class' || an === 'hidden' || an === 'data-state' || an === 'aria-hidden' || an === 'aria-expanded';
+          if (isPopupAttr) {
+            if (isPopupMenuEl(tgt)) { trackedPopupEls.add(tgt); dirtyFlags.c = anyRelevant = true; continue; }
             if (tgt.id === 'typeahead-menu' || ha(tgt, 'data-base-ui-portal') || ha(tgt, 'data-radix-portal') || ha(tgt, 'data-floating-ui-portal')) {
-              seedTrackedPopups(tgt);
-              dirtyFlags.c = anyRelevant = true;
-              continue;
+              seedTrackedPopups(tgt); dirtyFlags.c = anyRelevant = true; continue;
             }
-            const isSmallWrap = tgt.id !== 'root' && tgt.id !== 'app' && tid !== 'conversation-view' && !clHas(tgt, 'monaco-workbench');
+            const isSmallWrap = tgt.id !== 'root' && tgt.id !== 'app' && tid !== 'conversation-view' && !clHas(tgt, 'monaco-workbench') && !COLL_TIDS.has(tid) && !cl(tgt, '[data-testid="autoscroll-viewport"]');
             if (isSmallWrap) {
               let hitPopup = false;
               if (trackedPopupEls.size > 0) {
@@ -4604,50 +4504,24 @@
                   if (tgt.contains?.(pm)) { hitPopup = true; break; }
                 }
               }
-              if (!hitPopup && (m.attributeName === 'hidden' || m.attributeName === 'data-state' || m.attributeName === 'aria-hidden') && tgt.firstElementChild && qs(tgt, POPUP_MENU_SEL)) {
-                seedTrackedPopups(tgt);
-                hitPopup = true;
+              if (!hitPopup && (an === 'hidden' || an === 'data-state' || an === 'aria-hidden') && tgt.firstElementChild && qs(tgt, POPUP_MENU_SEL)) {
+                seedTrackedPopups(tgt); hitPopup = true;
               }
-              if (hitPopup) {
-                dirtyFlags.c = anyRelevant = true;
-                if (!ATTR_OBSERVED_TIDS.has(tid)) continue;
-              }
+              if (hitPopup) { dirtyFlags.c = anyRelevant = true; if (!ATTR_OBSERVED_TIDS.has(tid)) continue; }
             }
           }
-          const isClrWrap = (m.attributeName === 'class' || m.attributeName === 'hidden') && (ha(tgt, A_TK) || ha(tgt, A_Q) || seenClrWraps.has(tgt));
+          const isClrWrap = (an === 'class' || an === 'hidden') && (ha(tgt, A_TK) || ha(tgt, A_Q) || seenClrWraps.has(tgt));
           if (!ATTR_OBSERVED_TIDS.has(tid) && !isClrWrap) continue;
-          if (isOwnPluginNode(tgt) || isHoverCardNode(tgt)) continue;
-          if (isClrWrap && !ATTR_OBSERVED_TIDS.has(tid)) {
-            dirtyFlags.c = anyRelevant = true;
-            continue;
-          }
+          if (isClrWrap && !ATTR_OBSERVED_TIDS.has(tid)) { dirtyFlags.c = anyRelevant = true; continue; }
           if (tid === 'conversation-view') {
-            if (m.attributeName === 'data-cascade-id') dirtyFlags.r = dirtyFlags.c = anyRelevant = true;
+            if (an === 'data-cascade-id') dirtyFlags.r = dirtyFlags.c = anyRelevant = true;
           } else if (tid === 'conversation-row-sidebar') {
-            if (m.attributeName === 'data-selected' && ga(tgt, 'data-selected') === 'true') {
-              streamChoreoCtl.stampSidebarRowRunningImmediate?.(tgt);
-            }
+            if (an === 'data-selected' && ga(tgt, 'data-selected') === 'true') streamChoreoCtl.stampSidebarRowRunningImmediate?.(tgt);
             dirtyFlags.s = anyRelevant = true;
-          } else if (
-            tid === 'worked-for-collapsible' ||
-            tid === 'thinking-collapsible-trigger' ||
-            tid === 'tool-group-collapsible' ||
-            tid === 'progress-updates-collapsible' ||
-            tid === 'subagent-group-collapsible' ||
-            tid === 'changed-files-card-header'
-          ) {
-            if (m.attributeName === 'aria-expanded') {
-              const kind = COLL_BODY_MAP[tid];
-              const sib = findCollBodyForTrigger(tgt, kind);
-              if (sib && kind) {
-                runGuardedMut(() => {
-                  setAttrIfChanged(sib, 'data-ag-coll-body', kind);
-                  if (kind === 'thought') {
-                    if (ga(tgt, 'aria-expanded') === 'true') setAttrIfChanged(sib, 'data-ag-coll-open', '1');
-                    else if (ha(sib, 'data-ag-coll-open')) ra(sib, 'data-ag-coll-open');
-                  }
-                });
-              }
+          } else if (typeof COLL_BODY_MAP[tid] === 'string') {
+            if (an === 'aria-expanded') {
+              runGuardedMut(() => stampCollTrigger(tgt));
+              if (ga(tgt, 'aria-expanded') === 'false' && tid !== 'thinking-collapsible-trigger' && tid !== 'changed-files-card-header') continue;
             }
             dirtyFlags.l = anyRelevant = true;
             if (tid === 'thinking-collapsible-trigger') dirtyFlags.tk = true;
@@ -4759,10 +4633,10 @@
   };
   const pacedAnimOriginals = new WeakMap();
   const paceAnimationEffect = (anim) => {
-    if (destroyed || !anim || !anim.effect || typeof anim.effect.updateTiming !== 'function') return;
+    if (destroyed || !isFn(anim?.effect?.updateTiming)) return;
     const name = anim.animationName;
     if (!name) {
-      if (typeof anim.effect.getTiming !== 'function') return;
+      if (!isFn(anim.effect.getTiming)) return;
       try {
         const cur = anim.effect.getTiming();
         if (!cur || (cur.iterations !== Infinity && cur.iterations !== 'Infinity')) return;
@@ -4777,7 +4651,7 @@
     const spec = STEPPED_ANIM_PACER[name];
     if (!spec) return;
     try {
-      const cur = typeof anim.effect.getTiming === 'function' ? anim.effect.getTiming() : null;
+      const cur = isFn(anim.effect.getTiming) ? anim.effect.getTiming() : null;
       if (spec.infiniteOnly && cur && cur.iterations !== Infinity && cur.iterations !== 'Infinity') return;
       if (!pacedAnimOriginals.has(anim)) {
         pacedAnimOriginals.set(anim, {
@@ -4797,20 +4671,17 @@
     } catch {}
   };
   const paceExistingAnimations = () => {
-    if (destroyed || typeof D.getAnimations !== 'function') return;
-    try {
-      const anims = D.getAnimations({ subtree: true });
-      for (let i = 0; i < anims.length; i++) paceAnimationEffect(anims[i]);
-    } catch {}
+    if (destroyed || !isFn(D.getAnimations)) return;
+    const t0 = freezeNowMs();
+    try { for (const a of D.getAnimations({ subtree: true })) paceAnimationEffect(a); } catch {}
+    markPrismTask('animPace', t0);
   };
   const restoreSteppedAnimations = () => {
-    if (typeof D.getAnimations !== 'function') return;
+    if (!isFn(D.getAnimations)) return;
     try {
-      const anims = D.getAnimations({ subtree: true });
-      for (let i = 0; i < anims.length; i++) {
-        const anim = anims[i];
+      for (const anim of D.getAnimations({ subtree: true })) {
         const orig = pacedAnimOriginals.get(anim);
-        if (!orig || !anim.effect || typeof anim.effect.updateTiming !== 'function') continue;
+        if (!orig || !isFn(anim.effect?.updateTiming)) continue;
         const patch = { easing: orig.easing || 'linear' };
         if (orig.duration !== undefined) patch.duration = orig.duration;
         anim.effect.updateTiming(patch);
@@ -4840,10 +4711,10 @@
   const onDocAnimStart = (ev) => {
     if (destroyed || !ev || !ev.animationName || !STEPPED_ANIM_PACER[ev.animationName]) return;
     const tgt = ev.target;
-    if (!tgt || typeof tgt.getAnimations !== 'function') return;
+    if (!isFn(tgt?.getAnimations)) return;
     pendingAnimEls.add(tgt);
     if (!animStartRaf) {
-      if (typeof W.requestAnimationFrame === 'function') animStartRaf = W.requestAnimationFrame(flushAnimStartPace);
+      if (isFn(W.requestAnimationFrame)) animStartRaf = W.requestAnimationFrame(flushAnimStartPace);
       else flushAnimStartPace();
     }
   };
@@ -4895,7 +4766,6 @@
     for (const s of [dirtyCollapsibleTargets, dirtyBgCmds, dirtyTurboRoots, trackedPopupEls]) s.clear();
     if (modelLockRetryTm) { CT(modelLockRetryTm); modelLockRetryTm = 0; }
     if (blurWakeTm) { CT(blurWakeTm); blurWakeTm = 0; }
-    if (paceBootRaf) { safe(() => W.cancelAnimationFrame?.(paceBootRaf)); paceBootRaf = 0; }
     if (animStartRaf) { safe(() => W.cancelAnimationFrame?.(animStartRaf)); animStartRaf = 0; }
     invalidateSbRectCache();
     pendingAnimEls.clear();
@@ -4933,7 +4803,7 @@
     safe(storeUnsub); storeUnsub = null;
     lastUiConvSlice = lastUiTrajSlice = lastUiCascSlice = lastUiUserSlice = undefined;
     safe(() => observer.disconnect());
-    safe(() => { axO?.disconnect?.(); axE?.removeAttribute?.(AX_A); });
+    safe(() => { axO?.disconnect?.(); ra(axE, AX_A); });
     axO = axE = null;
     syncCaretListeners(false);
     for (const [ev, fn, opt] of DOC_LISTENERS) safe(() => D.removeEventListener(ev, fn, opt));
@@ -4942,13 +4812,13 @@
     safe(() => hostEnhancerCtl.destroy?.());
     safe(() => modelGlyphCtl.teardownCrystalMount?.());
     safe(() => modelGlyphCtl.destroy?.());
-    if (Array.isArray(GT.__agCsCleanups)) {
+    if (isAry(GT.__agCsCleanups)) {
       const idx = GT.__agCsCleanups.indexOf(teardownCore);
       if (idx >= 0) GT.__agCsCleanups.splice(idx, 1);
     }
   };
 
-  GT.__agCsCleanups = Array.isArray(GT.__agCsCleanups) ? GT.__agCsCleanups : [];
+  GT.__agCsCleanups = isAry(GT.__agCsCleanups) ? GT.__agCsCleanups : [];
   GT.__agCsCleanups.push(teardownCore);
 
   let activePollMs = 0;
@@ -4967,7 +4837,7 @@
     }
   }
   function restartPollTimer() {
-    const onHomeStudio = cfg.homeLayout === 'studio' && Boolean(homeStudioCtl.wasHero());
+    const onHomeStudio = cfg.homeLayout === 'studio' && !!(homeStudioCtl.wasHero());
     const floorMs = onHomeStudio ? 10000 : 30000;
     const nextMs = Math.max(floorMs, Number(cfg.pollIntervalMs || currentBaseConfig.pollIntervalMs) || floorMs);
     if (pollTimer !== null && activePollMs === nextMs) return;
@@ -4986,7 +4856,7 @@
 
   const matchesMdOrImgHint = (v) => {
     const s = String(v || '').trim();
-    return Boolean(s && (MD_EXT_RE.test(s) || IMG_EXT_RE.test(s)));
+    return !!(s && (MD_EXT_RE.test(s) || IMG_EXT_RE.test(s)));
   };
 
   const hasArtifactCardMediaHint = (artCard) => {
@@ -4996,8 +4866,7 @@
     if (hdr && matchesMdOrImgHint(hdr[K_TC])) return true;
     if (matchesMdOrImgHint(artCard[K_TC])) return true;
     try {
-      const fk = O.keys(artCard).find((k) => k.startsWith('__reactFiber'));
-      let f = fk ? artCard[fk] : null;
+      let f = findFiber(artCard);
       if (f) {
         const q = [f];
         for (let n = 0; n < 30 && q.length; n++) {
@@ -5017,11 +4886,6 @@
       }
     } catch {}
     return false;
-  };
-
-  const getSettingBindingFn = () => {
-    const bindingName = currentBaseConfig?.binding || cfg?.binding || '__agPrismSetting';
-    return W[bindingName];
   };
 
   const clearPendingMdFallback = () => {
@@ -5062,20 +4926,19 @@
     } catch {}
   };
 
-  const hasMdReaderCss = () => Boolean(byId('ag-prism-md-reader-css'));
+  const hasMdReaderCss = () => !!(byId('ag-prism-md-reader-css'));
 
   const onLazyMdClick = (ev) => {
     if (destroyed || (mdReaderCtl && hasMdReaderCss()) || !ev || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
     const tgt = ev.target?.closest ? ev.target : ev.target?.[K_PE] || null;
     if (!tgt?.closest || tgt.__agLbBypass) return;
-    if (tgt.closest('#ag-prism-img-lightbox, #ag-prism-md-modal, [data-ag-diff-chip="1"]')) return;
-    const pill = tgt.closest('button.inline-pill, a[href^="file://"]');
+    if (cl(tgt, '#ag-prism-img-lightbox, #ag-prism-md-modal, [data-ag-diff-chip="1"]')) return;
+    const pill = cl(tgt, 'button.inline-pill, a[href^="file://"]');
     if (pill && !pill.__agLbBypass) {
       const title = ga(pill, 'title') || ga(pill, 'href') || '';
       const name = (pill[K_TC] || '').trim();
       if (matchesMdOrImgHint(title) || matchesMdOrImgHint(name)) {
-        const bindFn = getSettingBindingFn();
-        if (!isFn(bindFn)) return;
+        if (!isFn(getSettingBindingFn())) return;
         ev.preventDefault();
         ev.stopPropagation();
         ev.stopImmediatePropagation?.();
@@ -5084,10 +4947,9 @@
         return;
       }
     }
-    const artCard = tgt.closest('[data-testid="artifact-card"]');
-    if (artCard && !artCard.__agLbBypass && !tgt.closest('button, a') && hasArtifactCardMediaHint(artCard)) {
-      const bindFn = getSettingBindingFn();
-      if (!isFn(bindFn)) return;
+    const artCard = cl(tgt, '[data-testid="artifact-card"]');
+    if (artCard && !artCard.__agLbBypass && !cl(tgt, 'button, a') && hasArtifactCardMediaHint(artCard)) {
+      if (!isFn(getSettingBindingFn())) return;
       ev.preventDefault();
       ev.stopPropagation();
       ev.stopImmediatePropagation?.();
@@ -5145,7 +5007,7 @@
     return true;
   };
 
-  const detachMdReader = () => {
+  const resetMdReader = (rebind = false) => {
     clearPendingMdFallback();
     unbindLazyMdClick();
     if (mdReaderCtl) {
@@ -5155,61 +5017,38 @@
     syncDeferredSheetState('ag-prism-md-reader-css', false);
     pendingMdClickTarget = null;
     pendingMdCalls = [];
-    if (!destroyed) bindLazyMdClick();
+    if (rebind && !destroyed) bindLazyMdClick();
+  };
+  const detachMdReader = () => resetMdReader(true);
+  const callMd = (m, args) => {
+    if (destroyed) return Promise.resolve();
+    syncDeferredSheetState('ag-prism-md-reader-css', true);
+    if (mdReaderCtl && hasMdReaderCss()) return mdReaderCtl[m]?.(...args);
+    pendingMdCalls.push([m, args]);
+    requestMdReaderChannel();
+    return Promise.resolve();
+  };
+  const closeMd = (m, args) => {
+    const res = mdReaderCtl?.[m]?.(...args);
+    syncDeferredSheetState('ag-prism-md-reader-css', isMdReaderDomOpen());
+    return res;
   };
 
   const imageLightboxCtl = {
     install() {
       if (destroyed || (mdReaderCtl && hasMdReaderCss())) return;
       if (!hydrateMdReader()) {
-        if (mdReaderCtl) {
-          try { mdReaderCtl.destroy?.(); } catch {}
-          mdReaderCtl = null;
-        }
+        if (mdReaderCtl) { try { mdReaderCtl.destroy?.(); } catch {} mdReaderCtl = null; }
         syncDeferredSheetState('ag-prism-md-reader-css', false);
         bindLazyMdClick();
       }
     },
-    destroy() {
-      clearPendingMdFallback();
-      unbindLazyMdClick();
-      if (mdReaderCtl) {
-        try { mdReaderCtl.destroy?.(); } catch {}
-        mdReaderCtl = null;
-      }
-      syncDeferredSheetState('ag-prism-md-reader-css', false);
-      pendingMdClickTarget = null;
-      pendingMdCalls = [];
-    },
-    openMarkdown(...args) {
-      if (destroyed) return Promise.resolve();
-      syncDeferredSheetState('ag-prism-md-reader-css', true);
-      if (mdReaderCtl && hasMdReaderCss()) return mdReaderCtl.openMarkdown?.(...args);
-      pendingMdCalls.push(['openMarkdown', args]);
-      requestMdReaderChannel();
-      return Promise.resolve();
-    },
-    openLightbox(...args) {
-      if (destroyed) return Promise.resolve();
-      syncDeferredSheetState('ag-prism-md-reader-css', true);
-      if (mdReaderCtl && hasMdReaderCss()) return mdReaderCtl.openLightbox?.(...args);
-      pendingMdCalls.push(['openLightbox', args]);
-      requestMdReaderChannel();
-      return Promise.resolve();
-    },
-    closeMarkdown(...args) {
-      const res = mdReaderCtl ? mdReaderCtl.closeMarkdown?.(...args) : undefined;
-      syncDeferredSheetState('ag-prism-md-reader-css', isMdReaderDomOpen());
-      return res;
-    },
-    closeLightbox(...args) {
-      const res = mdReaderCtl ? mdReaderCtl.closeLightbox?.(...args) : undefined;
-      syncDeferredSheetState('ag-prism-md-reader-css', isMdReaderDomOpen());
-      return res;
-    },
-    isOpen(kind) {
-      return mdReaderCtl ? Boolean(mdReaderCtl.isOpen?.(kind)) : false;
-    },
+    destroy: () => resetMdReader(false),
+    openMarkdown: (...args) => callMd('openMarkdown', args),
+    openLightbox: (...args) => callMd('openLightbox', args),
+    closeMarkdown: (...args) => closeMd('closeMarkdown', args),
+    closeLightbox: (...args) => closeMd('closeLightbox', args),
+    isOpen: (kind) => !!(mdReaderCtl?.isOpen?.(kind)),
   };
 
   let lifecycleStarted = false;
@@ -5238,12 +5077,6 @@
     restartPollTimer();
     if (isFn(D.hasFocus) && !D.hasFocus()) onWinBlur();
     paceExistingAnimations();
-    if (!paceBootRaf && typeof W.requestAnimationFrame === 'function') {
-      paceBootRaf = W.requestAnimationFrame(() => {
-        paceBootRaf = 0;
-        if (!destroyed) paceExistingAnimations();
-      });
-    }
 
     ensureHooks(true);
     markAllDirty();
@@ -5320,7 +5153,7 @@
         hasDualRig: !!msRig,
         hasSmoothCaret: !!qs(D, '.ag-cs-smooth-caret'),
         hasPulseBridge: !!pulseBridgeInst?.getDebugState?.()?.attached,
-        hasStreamObserver: Boolean(streamChoreoCtl.hasStreamObserver?.()),
+        hasStreamObserver: !!(streamChoreoCtl.hasStreamObserver?.()),
         modelInfo: latestPrimaryModelInfo ? { ...latestPrimaryModelInfo } : null,
         perf: { ...perfStats },
       };
@@ -5336,7 +5169,7 @@
     },
     unmountMascot: unmountCrab,
     destroy(opts = {}) {
-      const keepStandalone = Boolean(opts && opts.keepStandaloneChannels === true);
+      const keepStandalone = !!(opts && opts.keepStandaloneChannels === true);
       teardownCore();
       try { (W.__agSolarIcons || GT.__agSolarIcons)?.destroy?.(); } catch {}
       try { imageLightboxCtl.destroy(); } catch {}

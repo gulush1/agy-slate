@@ -501,3 +501,17 @@ test('src/styles modules and ui-runtime eliminate universal sibling bombs, broad
   assert.ok(uiRuntimeSrc.includes("':has(:is(:focus-visible))'"), 'patchHostTailwindHas must rewrite AG 2.39 :has(:is(:focus-visible)) rules');
   assert.ok(uiRuntimeSrc.includes('__agPrismFreezeFlight'), 'ui-runtime.js must expose passive __agPrismFreezeFlight recorder');
 });
+
+test('style.css blocks conversation-view transitions and hides veiled autoscroll-viewport', () => {
+  const diskCss = fs.readFileSync(STYLE_CSS_PATH, 'utf8');
+  assert.match(
+    diskCss,
+    /&\s+\[data-testid="conversation-view"\]\{[^}]*transition:none!important/,
+    'compiled style.css must set transition:none!important on [data-testid="conversation-view"]'
+  );
+  assert.match(
+    diskCss,
+    /\[data-testid="conversation-view"\]\[data-ag-chat-veil="1"\]\s+\[data-testid="autoscroll-viewport"\]\{[^}]*visibility:hidden!important/,
+    'compiled style.css must set visibility:hidden!important on veiled [data-testid="autoscroll-viewport"]'
+  );
+});

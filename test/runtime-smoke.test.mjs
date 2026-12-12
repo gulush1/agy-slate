@@ -1268,3 +1268,187 @@ test('STEPPED_ANIM_PACER omits ag-cs-caret-blink and host-workbench-enhancer syn
     ctrl.destroy();
   }
 });
+
+test('stream-choreography syncWorkedForAutoUnfold unfolds bottom 3 synchronously (syncCap = 3) and respects manual re-collapse', () => {
+  const choreoSrc = fs.readFileSync(path.join(ROOT_DIR, 'stream-choreography.js'), 'utf8');
+  const { doc, bodyEl } = createMiniDom();
+  const convView = doc.createElement('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  bodyEl.appendChild(convView);
+
+  const clickLog = [];
+  const makeTrigger = (id) => {
+    const btn = doc.createElement('button');
+    btn.setAttribute('data-testid', 'worked-for-collapsible');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.id = id;
+    btn.click = () => {
+      clickLog.push(id);
+      btn.setAttribute('aria-expanded', 'true');
+    };
+    convView.appendChild(btn);
+    return btn;
+  };
+  const btns = [makeTrigger('wf-1'), makeTrigger('wf-2'), makeTrigger('wf-3'), makeTrigger('wf-4')];
+
+  const origConvQsa = convView.querySelectorAll.bind(convView);
+  convView.querySelectorAll = (sel) => {
+    if (String(sel).includes('worked-for-collapsible')) {
+      return btns.filter((b) => !b.classList.contains('hidden'));
+    }
+    return origConvQsa(sel);
+  };
+
+  let rafCalls = 0;
+  let timerCalls = 0;
+  const sandbox = {
+    window: null,
+    globalThis: null,
+    document: doc,
+    performance: { now: () => 100 },
+    requestAnimationFrame: () => {
+      rafCalls += 1;
+      return rafCalls;
+    },
+    cancelAnimationFrame: () => {},
+    setTimeout: () => {
+      timerCalls += 1;
+      return timerCalls;
+    },
+    clearTimeout: () => {},
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(choreoSrc, sandbox);
+
+  const ctl = sandbox.__agPrismStreamChoreography.createStreamChoreographyController({
+    isDestroyed: () => false,
+    runGuardedMut: (fn) => fn(),
+  });
+  try {
+    ctl.syncWorkedForAutoUnfold();
+    assert.deepEqual(clickLog, ['wf-4', 'wf-3', 'wf-2'], 'must unfold all 3 bottom closed triggers synchronously');
+    assert.equal(rafCalls, 0, 'all 3 bottom triggers fit within syncCap = 3 without scheduling rAF overflow');
+    assert.equal(timerCalls, 0, 'all 3 bottom triggers fit within syncCap = 3 without scheduling timer overflow');
+    for (const b of btns.slice(1)) {
+      assert.equal(b.getAttribute('aria-expanded'), 'true');
+      assert.equal(b.getAttribute('data-ag-cs-auto-unfolded'), '1');
+    }
+    assert.equal(btns[0].getAttribute('aria-expanded'), 'false');
+    assert.equal(btns[0].getAttribute('data-ag-cs-auto-unfolded'), null);
+
+    // User manually collapses one previously auto-unfolded trigger while data-ag-cs-auto-unfolded="1" remains
+    btns[2].setAttribute('aria-expanded', 'false');
+    assert.equal(btns[2].getAttribute('data-ag-cs-auto-unfolded'), '1');
+
+    ctl.syncWorkedForAutoUnfold();
+    assert.deepEqual(clickLog, ['wf-4', 'wf-3', 'wf-2'], 'must not re-click a trigger collapsed by the user');
+    assert.equal(btns[2].getAttribute('aria-expanded'), 'false');
+  } finally {
+    ctl.destroy();
+  }
+});
+
+test('host-workbench-enhancer caches measureOverviewChatCenter geometry and gates __agPrismInlineDiff.sync on flags.scope', () => {
+  const { doc, bodyEl } = createMiniDom();
+  const host = doc.createElement('div');
+  host.setAttribute('data-testid', 'overview-panel-host');
+  const cv = doc.createElement('div');
+  cv.setAttribute('data-testid', 'conversation-view');
+  const gutter = doc.createElement('div');
+  gutter.setAttribute('data-testid', 'overview-panel-host-gutter');
+  gutter.offsetWidth = 260;
+
+  let hostRectCalls = 0;
+  let gutterRectCalls = 0;
+  let gutterWidth = 260;
+  host.getBoundingClientRect = () => {
+    hostRectCalls += 1;
+    return { left: 0, right: 1200, width: 1200, top: 0, bottom: 800, height: 800 };
+  };
+  gutter.getBoundingClientRect = () => {
+    gutterRectCalls += 1;
+    return { left: 1200 - gutterWidth, right: 1200, width: gutterWidth, top: 0, bottom: 800, height: 800 };
+  };
+  host.appendChild(cv);
+  host.appendChild(gutter);
+  bodyEl.appendChild(host);
+
+  const plainBox = doc.createElement('div');
+  const triggerBtn = doc.createElement('button');
+  plainBox.appendChild(triggerBtn);
+  bodyEl.appendChild(plainBox);
+
+  const preBox = doc.createElement('div');
+  const preEl = doc.createElement('pre');
+  preEl.textContent = 'const x = 1;';
+  preBox.appendChild(preEl);
+  bodyEl.appendChild(preBox);
+
+  const diffBox = doc.createElement('div');
+  const diffCount = doc.createElement('span');
+  diffCount.setAttribute('data-testid', 'diff-line-count');
+  const diffBtn = doc.createElement('button');
+  diffBox.appendChild(diffCount);
+  diffBox.appendChild(diffBtn);
+  bodyEl.appendChild(diffBox);
+
+  let inlineDiffSyncCalls = 0;
+  const mockWin = {
+    navigator: { language: 'en' },
+    __agPrismInlineDiff: {
+      sync: () => {
+        inlineDiffSyncCalls += 1;
+      },
+      unbindHooks: () => {},
+    },
+  };
+
+  const ctrl = hostWorkbenchEnhancer.createHostEnhancerController({
+    doc,
+    win: mockWin,
+    getLang: () => 'en',
+    getConfig: () => ({}),
+    runGuardedMut: (fn) => fn(),
+  });
+  try {
+    const firstPlans = ctrl.measureOverviewChatCenter(false);
+    assert.deepEqual(firstPlans, [{ cv, px: '260px' }]);
+    assert.equal(hostRectCalls, 1);
+    assert.equal(gutterRectCalls, 1);
+
+    const cachedPlans = ctrl.measureOverviewChatCenter(false);
+    assert.deepEqual(cachedPlans, [{ cv, px: '260px' }]);
+    assert.equal(hostRectCalls, 1, 'second measureOverviewChatCenter(false) must invoke 0 host layout reads');
+    assert.equal(gutterRectCalls, 1, 'second measureOverviewChatCenter(false) must invoke 0 gutter layout reads');
+
+    gutterWidth = 300;
+    gutter.offsetWidth = 300;
+    const forcedPlans = ctrl.measureOverviewChatCenter(true);
+    assert.deepEqual(forcedPlans, [{ cv, px: '300px' }]);
+    assert.equal(hostRectCalls, 2, 'measureOverviewChatCenter(true) must re-measure host rect');
+    assert.equal(gutterRectCalls, 2, 'measureOverviewChatCenter(true) must re-measure gutter rect');
+
+    ctrl.sync({ l: true, scope: new Set([triggerBtn]) });
+    assert.equal(
+      inlineDiffSyncCalls,
+      0,
+      'sync({ l: true, scope: new Set([triggerBtn]) }) must skip __agPrismInlineDiff.sync when parent lacks diff/code/table elements'
+    );
+
+    ctrl.sync({ l: true });
+    assert.equal(inlineDiffSyncCalls, 1, 'unscoped sync({ l: true }) must invoke __agPrismInlineDiff.sync');
+
+    ctrl.sync({ l: true, scope: new Set([preEl]) });
+    assert.equal(inlineDiffSyncCalls, 2, 'sync({ l: true, scope }) containing <pre> must invoke __agPrismInlineDiff.sync');
+
+    ctrl.sync({ l: true, scope: new Set([diffBtn]) });
+    assert.equal(
+      inlineDiffSyncCalls,
+      3,
+      'sync({ l: true, scope }) with sibling [data-testid="diff-line-count"] must invoke __agPrismInlineDiff.sync'
+    );
+  } finally {
+    ctrl.destroy();
+  }
+});

@@ -101,6 +101,15 @@
   const qa = (e, s) => e?.querySelectorAll?.(s) || [];
   const cl = (e, s) => e?.closest?.(s) || null;
   const tagU = (e) => String(e?.tagName || '').toUpperCase();
+  const scopeRoot = (x) => (x && tagU(x) === 'BUTTON' && x.parentElement ? x.parentElement : x);
+  const scopeHas = (sc, sel) => {
+    if (!sc) return true;
+    for (const x of sc instanceof Set || Array.isArray(sc) ? sc : [sc]) {
+      const r = scopeRoot(x);
+      if (r && r.isConnected !== false && (r.matches?.(sel) || qs(r, sel))) return true;
+    }
+    return false;
+  };
 
   const A_DLG = 'data-ag-cs-settings-dlg',
     A_NAV = 'data-ag-cs-settings-nav',
@@ -394,27 +403,29 @@
       const SVG_NS = 'http://www.w3.org/2000/svg';
       if (!doc || typeof doc.createElementNS !== 'function') {
         const sp = doc.createElement('span');
-        sp.setAttribute('aria-hidden', 'true');
+        sa(sp, 'aria-hidden', 'true');
         if (kind === 'menu') sp.textContent = '☰';
         return sp;
       }
       const svg = doc.createElementNS(SVG_NS, 'svg');
-      svg.setAttribute('width', String(size));
-      svg.setAttribute('height', String(size));
-      svg.setAttribute('viewBox', kind === 'menu' ? '0 0 12 12' : '0 0 24 24');
-      svg.setAttribute('fill', 'none');
-      svg.setAttribute('stroke', 'currentColor');
-      svg.setAttribute('stroke-width', kind === 'menu' ? '1.4' : '1.6');
-      svg.setAttribute('stroke-linecap', 'round');
-      if (kind !== 'menu') svg.setAttribute('stroke-linejoin', 'round');
-      svg.setAttribute('aria-hidden', 'true');
-      const addNode = (tag, attrs) => {
-        const n = doc.createElementNS(SVG_NS, tag);
-        for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-        svg.appendChild(n);
-      };
-      if (kind === 'menu') {
-        addNode('path', { d: 'M1.5 2.5H10.5M1.5 6H10.5M1.5 9.5H10.5' });
+      for (const [k, v] of Object.entries({
+        width: size,
+        height: size,
+        viewBox: kind === 'menu' ? '0 0 12 12' : '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': kind === 'menu' ? '1.4' : kind === 'chev' ? '2' : '1.6',
+        'stroke-linecap': 'round',
+        'aria-hidden': 'true',
+      })) {
+        sa(svg, k, v);
+      }
+      if (kind !== 'menu') sa(svg, 'stroke-linejoin', 'round');
+      if (kind === 'chev') sa(svg, 'class', 'ag-ov-embed-chev');
+      if (kind === 'menu' || kind === 'chev') {
+        const p = doc.createElementNS(SVG_NS, 'path');
+        sa(p, 'd', kind === 'menu' ? 'M1.5 2.5H10.5M1.5 6H10.5M1.5 9.5H10.5' : 'M9 6l6 6-6 6');
+        svg.appendChild(p);
       }
       return svg;
     }
@@ -609,12 +620,9 @@
     }
 
     function querySidecarIframes() {
-      if (!doc || typeof doc.querySelectorAll !== 'function') return [];
-      const set = new Set();
-      doc.querySelectorAll('iframe[data-testid="sidecar-iframe"]').forEach((f) => set.add(f));
-      doc.querySelectorAll('[data-testid="sidecar-iframe-slot"] iframe').forEach((f) => set.add(f));
-      doc.querySelectorAll('iframe.ag-ov-embed-frame').forEach((f) => set.add(f));
-      return Array.from(set);
+      return doc?.querySelectorAll
+        ? [...qa(doc, 'iframe[data-testid="sidecar-iframe"],[data-testid="sidecar-iframe-slot"] iframe,iframe.ag-ov-embed-frame')]
+        : [];
     }
 
     function isIframeHidden(f, rectHint = null) {
@@ -882,23 +890,33 @@
 
     function syncCodeBlocks(scope = null) {
       if (isDead() || !doc?.querySelectorAll) return;
-      const queryRoot = scope && scope !== doc && typeof scope.querySelectorAll === 'function' ? scope : doc;
-      const PRE_SEL = '[data-testid="planner-response-text"] pre, [data-testid="agent-response"] pre, [data-testid="artifact-view"] pre';
+      const RS = '[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="artifact-view"]';
+      const PS = RS.replace(/\]/g, '] pre');
+      const col = (r) => (tagU(r) === 'PRE' ? (cl(r, RS) ? [r] : []) : r.matches?.(RS) ? qa(r, 'pre') : qa(r, PS));
       let pres;
-      if (queryRoot !== doc) {
-        if (tagU(queryRoot) === 'PRE') {
-          pres = cl(queryRoot, '[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]')
-            ? [queryRoot]
-            : [];
-        } else if (queryRoot.matches?.('[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]')) {
-          pres = qa(queryRoot, 'pre');
-        } else {
-          pres = qa(queryRoot, PRE_SEL);
+      if (scope instanceof Set || Array.isArray(scope)) {
+        const seen = new Set();
+        for (const rawEl of scope) {
+          if (!rawEl || rawEl.isConnected === false) continue;
+          const r = scopeRoot(rawEl);
+          if (tagU(r) === 'PRE' || r.matches?.(RS) || r.querySelectorAll) for (const p of col(r)) seen.add(p);
         }
+        pres = [...seen];
       } else {
-        pres = qa(doc, PRE_SEL);
+        const sc = scope && scope !== doc ? scopeRoot(scope) : null;
+        pres =
+          sc && (tagU(sc) === 'PRE' || sc.matches?.(RS) || typeof sc.querySelectorAll === 'function')
+            ? col(sc)
+            : qa(doc, PS);
       }
       if (!pres.length) return;
+      const sealPre = (pre) => {
+        const n = getFastPreCodeLen(pre);
+        if (n >= 0) {
+          pre.__agCodeLen = n;
+          sealedCodePres.add(pre);
+        }
+      };
 
       const curLang = lastSyncedLang || String(getLang() || '');
       const AF = 'data-ag-cs-code-folded',
@@ -964,11 +982,7 @@
             ga(prevRec.header, AS) === '1' &&
             (prevRec.lineCount < MIN_CODE_FOLD_LINES || (prevRec.btn && prevRec.btn.isConnected !== false && prevRec.btn.parentElement));
           if (recValid && prevRec.sealed) {
-            const codeLen = getFastPreCodeLen(pre);
-            if (codeLen >= 0) {
-              pre.__agCodeLen = codeLen;
-              sealedCodePres.add(pre);
-            }
+            sealPre(pre);
             continue;
           }
 
@@ -992,11 +1006,7 @@
           if (recValid && prevRec.stamp === getPreBodyStamp(prevRec.body)) {
             if (canSeal) {
               prevRec.sealed = true;
-              const codeLen = getFastPreCodeLen(pre);
-              if (codeLen >= 0) {
-                pre.__agCodeLen = codeLen;
-                sealedCodePres.add(pre);
-              }
+              sealPre(pre);
             }
             continue;
           }
@@ -1025,13 +1035,7 @@
               stamp: getPreBodyStamp(body),
               sealed: canSeal,
             });
-            if (canSeal) {
-              const codeLen = getFastPreCodeLen(pre);
-              if (codeLen >= 0) {
-                pre.__agCodeLen = codeLen;
-                sealedCodePres.add(pre);
-              }
-            }
+            if (canSeal) sealPre(pre);
             continue;
           }
 
@@ -1067,13 +1071,7 @@
             stamp: getPreBodyStamp(body),
             sealed: canSeal,
           });
-          if (canSeal) {
-            const codeLen = getFastPreCodeLen(pre);
-            if (codeLen >= 0) {
-              pre.__agCodeLen = codeLen;
-              sealedCodePres.add(pre);
-            }
-          }
+          if (canSeal) sealPre(pre);
         }
       });
     }
@@ -1590,7 +1588,8 @@
       return false;
     }
 
-    let ovPadCache = new WeakMap();
+    let ovPadCache = new WeakMap(), ovGeomEpoch = 0;
+    const ovGeomCache = new WeakMap(), invalidateOvGeom = () => { ovGeomEpoch++; };
 
     function applyOvPadPlanList(plans) {
       for (const { cv, px } of plans) {
@@ -1611,7 +1610,7 @@
       }
     }
 
-    function measureOverviewChatCenter() {
+    function measureOverviewChatCenter(forceGeom = false) {
       if (isDead() || !doc?.querySelectorAll) return null;
       if (!qs(doc, '[data-testid="overview-panel-host-gutter"]') && !qs(doc, '[data-ag-ov-pad]')) return null;
       const hosts = qa(doc, '[data-testid="overview-panel-host"]');
@@ -1621,14 +1620,20 @@
         const cv = qs(host, S_CV);
         if (!cv) continue;
         const gutter = qs(host, '[data-testid="overview-panel-host-gutter"]');
+        const gOff = !gutter || Boolean(gutter.hidden) || ha(gutter, 'data-ending-style');
+        const hit = !gOff && !forceGeom ? ovGeomCache.get(host) : null;
         let pad = 0;
-        if (gutter && !gutter.hidden && !ha(gutter, 'data-ending-style') && (gutter.offsetWidth || 0) > 40) {
-          const hR = host.getBoundingClientRect?.();
-          const gR = gutter.getBoundingClientRect?.();
-          if (hR && gR && hR.width > 0 && gR.width > 40) {
-            const occ = Math.round(hR.right - gR.left);
-            if (occ >= 120 && hR.width - occ >= 640) pad = occ;
+        if (hit && hit.ep === ovGeomEpoch && hit.g === gutter && !hit.off) {
+          pad = hit.pad;
+        } else {
+          if (!gOff && (gutter.offsetWidth || 0) > 40) {
+            const hR = host.getBoundingClientRect?.(), gR = gutter.getBoundingClientRect?.();
+            if (hR && gR && hR.width > 0 && gR.width > 40) {
+              const occ = Math.round(hR.right - gR.left);
+              if (occ >= 120 && hR.width - occ >= 640) pad = occ;
+            }
           }
+          ovGeomCache.set(host, { ep: ovGeomEpoch, g: gutter, off: gOff, pad });
         }
         const curPad = ovPadCache.get(cv) ?? cv.style?.getPropertyValue?.('--ag-ov-pad') ?? '';
         const hasPadAttr = ha(cv, 'data-ag-ov-pad');
@@ -1647,8 +1652,8 @@
       mut(() => applyOvPadPlanList(plans));
     }
 
-    function syncOverviewChatCenter(prePlans = undefined) {
-      const plans = prePlans !== undefined ? prePlans : measureOverviewChatCenter();
+    function syncOverviewChatCenter(prePlans = undefined, forceGeom = false) {
+      const plans = prePlans !== undefined ? prePlans : measureOverviewChatCenter(forceGeom);
       if (plans && plans.length) applyOverviewChatCenter(plans);
     }
 
@@ -1815,11 +1820,7 @@
       const isRu = normEnhLang(getLang()) === 'ru';
       if (!data) {
         if (metaEl) metaEl.textContent = '…';
-        bodyEl.replaceChildren();
-        const emp = doc.createElement('div');
-        emp.className = 'ag-ov-embed-empty';
-        emp.textContent = isRu ? 'Загрузка контекста…' : 'Loading context…';
-        bodyEl.appendChild(emp);
+        bodyEl.replaceChildren(mk('div', 'ag-ov-embed-empty', isRu ? 'Загрузка контекста…' : 'Loading context…'));
         return;
       }
       const limit = Math.max(1, Number(data.config?.contextWindowTokens) || 550000);
@@ -1864,40 +1865,31 @@
       ];
 
       const frag = doc.createDocumentFragment();
-      const bar = doc.createElement('div');
-      bar.className = 'ag-ov-ctx-bar';
+      const bar = mk('div', 'ag-ov-ctx-bar');
       for (const r of rows) {
         if (!r.inBar || r.pct <= 0.05) continue;
-        const seg = doc.createElement('div');
-        seg.className = 'ag-ov-ctx-seg';
+        const seg = mk('div', 'ag-ov-ctx-seg');
         seg.style.width = `${r.pct.toFixed(2)}%`;
         seg.style.background = r.color;
         bar.appendChild(seg);
       }
       frag.appendChild(bar);
 
-      const list = doc.createElement('div');
-      list.className = 'ag-ov-ctx-list';
+      const list = mk('div', 'ag-ov-ctx-list');
       for (const r of rows) {
-        const row = doc.createElement('div');
-        row.className = 'ag-ov-ctx-row';
-        const dot = doc.createElement('span');
-        dot.className = 'ag-ov-ctx-dot';
+        const dot = mk('span', 'ag-ov-ctx-dot');
         dot.style.background = r.color;
-        const lbl = doc.createElement('span');
-        lbl.className = 'ag-ov-ctx-lbl';
-        lbl.textContent = r.label;
-        const tok = doc.createElement('span');
-        tok.className = 'ag-ov-ctx-tok';
-        tok.textContent = fmtOvTok(r.tok);
-        const pct = doc.createElement('span');
-        pct.className = 'ag-ov-ctx-pct';
-        pct.textContent = fmtOvPct(r.pct);
-        row.appendChild(dot);
-        row.appendChild(lbl);
-        row.appendChild(tok);
-        row.appendChild(pct);
-        list.appendChild(row);
+        list.appendChild(
+          mk(
+            'div',
+            'ag-ov-ctx-row',
+            null,
+            dot,
+            mk('span', 'ag-ov-ctx-lbl', r.label),
+            mk('span', 'ag-ov-ctx-tok', fmtOvTok(r.tok)),
+            mk('span', 'ag-ov-ctx-pct', fmtOvPct(r.pct))
+          )
+        );
       }
       frag.appendChild(list);
       bodyEl.replaceChildren(frag);
@@ -1934,48 +1926,37 @@
       const sw = swmData?.swarm || null;
       if (!sw) {
         if (metaEl) metaEl.textContent = '';
-        bodyEl.replaceChildren();
-        const emp = doc.createElement('div');
-        emp.className = 'ag-ov-embed-empty';
-        emp.textContent = isRu ? 'В этом чате нет активного роя' : 'No active swarm in this chat';
-        bodyEl.appendChild(emp);
+        bodyEl.replaceChildren(mk('div', 'ag-ov-embed-empty', isRu ? 'В этом чате нет активного роя' : 'No active swarm in this chat'));
         return;
       }
       const c = sw.counts || { done: 0, running: 0, blocked: 0, queued: 0, total: 0 };
       if (metaEl) metaEl.textContent = c.total > 0 ? `${c.done}/${c.total}` : sw.anyWorking ? (isRu ? 'Активен' : 'Live') : '';
 
       const frag = doc.createDocumentFragment();
-      const head = doc.createElement('div');
-      head.className = 'ag-ov-swm-head';
-      const title = doc.createElement('span');
-      title.className = 'ag-ov-swm-title';
-      title.textContent = sw.title || (isRu ? 'Рой' : 'Swarm');
-      const pill = doc.createElement('span');
-      pill.className = 'ag-ov-swm-pill';
+      const pill = mk(
+        'span',
+        'ag-ov-swm-pill',
+        sw.anyWorking
+          ? (isRu ? `${sw.activeWorkers || 1} в работе` : `${sw.activeWorkers || 1} live`)
+          : sw.finished
+          ? (isRu ? 'Готово' : 'Done')
+          : isRu
+          ? 'Ожидание'
+          : 'Idle'
+      );
       if (sw.anyWorking) setA(pill, 'data-live', '1');
-      pill.textContent = sw.anyWorking
-        ? (isRu ? `${sw.activeWorkers || 1} в работе` : `${sw.activeWorkers || 1} live`)
-        : sw.finished
-        ? (isRu ? 'Готово' : 'Done')
-        : (isRu ? 'Ожидание' : 'Idle');
-      head.appendChild(title);
-      head.appendChild(pill);
-      frag.appendChild(head);
+      frag.appendChild(mk('div', 'ag-ov-swm-head', null, mk('span', 'ag-ov-swm-title', sw.title || (isRu ? 'Рой' : 'Swarm')), pill));
 
       if (c.total > 0) {
-        const bar = doc.createElement('div');
-        bar.className = 'ag-ov-swm-bar';
-        const doneW = (c.done / c.total) * 100;
-        const runW = (c.running / c.total) * 100;
-        const blkW = (c.blocked / c.total) * 100;
-        for (const [w, segKey] of [
-          [doneW, 'done'],
-          [runW, 'run'],
-          [blkW, 'blk'],
+        const bar = mk('div', 'ag-ov-swm-bar');
+        for (const [cnt, segKey] of [
+          [c.done, 'done'],
+          [c.running, 'run'],
+          [c.blocked, 'blk'],
         ]) {
+          const w = (cnt / c.total) * 100;
           if (w <= 0) continue;
-          const s = doc.createElement('div');
-          s.className = 'ag-ov-swm-seg';
+          const s = mk('div', 'ag-ov-swm-seg');
           setA(s, 'data-seg', segKey);
           s.style.width = `${w.toFixed(1)}%`;
           bar.appendChild(s);
@@ -1985,10 +1966,7 @@
 
       if (Array.isArray(sw.attention) && sw.attention.length) {
         for (const att of sw.attention.slice(0, 2)) {
-          const al = doc.createElement('div');
-          al.className = 'ag-ov-swm-alert';
-          al.textContent = att.title || att.detail || (isRu ? 'Требует внимания' : 'Needs attention');
-          frag.appendChild(al);
+          frag.appendChild(mk('div', 'ag-ov-swm-alert', att.title || att.detail || (isRu ? 'Требует внимания' : 'Needs attention')));
         }
       }
 
@@ -2004,109 +1982,59 @@
         .filter((m) => !m.killed)
         .sort((a, b) => rankMember(a) - rankMember(b) || a.name.localeCompare(b.name));
 
+      const addSwmList = (items, getRow) => {
+        const list = mk('div', 'ag-ov-swm-list');
+        for (const x of items.slice(0, 3)) {
+          const [stKey, name, cnt] = getRow(x);
+          const st = mk('span', 'ag-ov-swm-st');
+          setA(st, 'data-st', stKey);
+          list.appendChild(mk('div', 'ag-ov-swm-item', null, st, mk('span', 'ag-ov-swm-name', name), mk('span', 'ag-ov-swm-cnt', cnt)));
+        }
+        frag.appendChild(list);
+      };
+
       if (alive.length) {
-        const agentsBox = doc.createElement('div');
-        agentsBox.className = 'ag-ov-swm-agents';
+        const agentsBox = mk('div', 'ag-ov-swm-agents');
         for (const m of alive.slice(0, 5)) {
-          const card = doc.createElement('div');
-          card.className = 'ag-ov-swm-agent';
-          setA(card, 'data-st', m.status || 'waiting');
-          const top = doc.createElement('div');
-          top.className = 'ag-ov-swm-agent-top';
-          if (m.status === 'working') {
-            const sp = doc.createElement('span');
-            sp.className = 'ag-ov-swm-spin';
-            top.appendChild(sp);
-          } else {
-            const st = doc.createElement('span');
-            st.className = 'ag-ov-swm-st';
-            setA(st, 'data-st', m.status || 'waiting');
-            top.appendChild(st);
-          }
-          const nm = doc.createElement('span');
-          nm.className = 'ag-ov-swm-aname';
-          nm.textContent = m.name;
-          const tag = doc.createElement('span');
-          tag.className = 'ag-ov-swm-tag';
+          const st = mk('span', m.status === 'working' ? 'ag-ov-swm-spin' : 'ag-ov-swm-st');
+          if (m.status !== 'working') setA(st, 'data-st', m.status || 'waiting');
           const mod = shortSwarmModel(m.model);
-          tag.textContent =
+          const tagTxt =
             m.status === 'working'
               ? (mod || (isRu ? 'в работе' : 'working'))
               : m.status === 'waiting'
               ? (isRu ? 'ожидает' : 'waiting')
               : m.status;
-          top.appendChild(nm);
-          top.appendChild(tag);
-          const act = doc.createElement('div');
-          act.className = 'ag-ov-swm-act';
-          const actText = cleanSwarmAct(m, isRu);
-          act.textContent = actText;
+          const act = mk('div', 'ag-ov-swm-act', cleanSwarmAct(m, isRu));
           act.title = String(m.live || m.now || '');
-          card.appendChild(top);
-          card.appendChild(act);
+          const card = mk(
+            'div',
+            'ag-ov-swm-agent',
+            null,
+            mk('div', 'ag-ov-swm-agent-top', null, st, mk('span', 'ag-ov-swm-aname', m.name), mk('span', 'ag-ov-swm-tag', tagTxt)),
+            act
+          );
+          setA(card, 'data-st', m.status || 'waiting');
           agentsBox.appendChild(card);
         }
         frag.appendChild(agentsBox);
       } else if (Array.isArray(sw.doneTasks) && sw.doneTasks.length) {
-        const list = doc.createElement('div');
-        list.className = 'ag-ov-swm-list';
-        for (const dt of sw.doneTasks.slice(0, 3)) {
-          const item = doc.createElement('div');
-          item.className = 'ag-ov-swm-item';
-          const st = doc.createElement('span');
-          st.className = 'ag-ov-swm-st';
-          setA(st, 'data-st', 'done');
-          const nm = doc.createElement('span');
-          nm.className = 'ag-ov-swm-name';
-          nm.textContent = dt.id || dt.title || (isRu ? 'Задача' : 'Task');
-          const cnt = doc.createElement('span');
-          cnt.className = 'ag-ov-swm-cnt';
-          cnt.textContent = isRu ? 'готово' : 'done';
-          item.appendChild(st);
-          item.appendChild(nm);
-          item.appendChild(cnt);
-          list.appendChild(item);
-        }
-        frag.appendChild(list);
+        addSwmList(sw.doneTasks, (dt) => ['done', dt.id || dt.title || (isRu ? 'Задача' : 'Task'), isRu ? 'готово' : 'done']);
       }
 
       const namedThreads = (Array.isArray(sw.threads) ? sw.threads : []).filter(
         (t) => t.title && !/^(?:остальные|задачи)$/i.test(t.title)
       );
       if (namedThreads.length) {
-        const list = doc.createElement('div');
-        list.className = 'ag-ov-swm-list';
-        for (const th of namedThreads.slice(0, 3)) {
-          const item = doc.createElement('div');
-          item.className = 'ag-ov-swm-item';
-          const st = doc.createElement('span');
-          st.className = 'ag-ov-swm-st';
-          setA(st, 'data-st', th.state || 'queued');
-          const nm = doc.createElement('span');
-          nm.className = 'ag-ov-swm-name';
-          nm.textContent = th.title;
+        addSwmList(namedThreads, (th) => {
           const tc = th.counts || {};
           const tot = (tc.done || 0) + (tc.running || 0) + (tc.blocked || 0) + (tc.queued || 0);
-          const cnt = doc.createElement('span');
-          cnt.className = 'ag-ov-swm-cnt';
-          cnt.textContent = tot > 0 ? `${tc.done || 0}/${tot}` : th.state || '';
-          item.appendChild(st);
-          item.appendChild(nm);
-          item.appendChild(cnt);
-          list.appendChild(item);
-        }
-        frag.appendChild(list);
+          return [th.state || 'queued', th.title, tot > 0 ? `${tc.done || 0}/${tot}` : th.state || ''];
+        });
       }
 
-      const openBtn = doc.createElement('button');
+      const openBtn = mk('button', 'ag-ov-swm-open', null, mk('span', null, isRu ? 'Открыть доску роя' : 'Open Swarm Board'), mk('span', null, '↗'));
       openBtn.type = 'button';
-      openBtn.className = 'ag-ov-swm-open';
-      const oLbl = doc.createElement('span');
-      oLbl.textContent = isRu ? 'Открыть доску роя' : 'Open Swarm Board';
-      const oArr = doc.createElement('span');
-      oArr.textContent = '↗';
-      openBtn.appendChild(oLbl);
-      openBtn.appendChild(oArr);
       openBtn.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -2289,40 +2217,21 @@
         let sec = qs(divY, `[data-ag-ov-embed="${spec.key}"]`);
         if (!sec) {
           const isOpen = Boolean(ovEmbedOpenState[spec.key]);
-          sec = doc.createElement('div');
-          sec.className = 'p-1';
+          const btn = mk(
+            'button',
+            OV_EMBED_BTN_CLS,
+            null,
+            mk('span', OV_EMBED_LBL_CLS, normEnhLang(getLang()) === 'ru' ? spec.labelRu : spec.label),
+            mk('span', 'ag-ov-embed-meta'),
+            mkSvgIcon('chev')
+          );
+          btn.type = 'button';
+          setA(btn, 'aria-expanded', isOpen ? 'true' : 'false');
+          const body = mk('div', 'ag-ov-embed-body');
+          body.hidden = !isOpen;
+          sec = markNoTr(mk('div', 'p-1', null, btn, body));
           setA(sec, 'data-ag-owned', '1');
           setA(sec, 'data-ag-ov-embed', spec.key);
-          markNoTr(sec);
-          const btn = doc.createElement('button');
-          btn.type = 'button';
-          btn.className = OV_EMBED_BTN_CLS;
-          setA(btn, 'aria-expanded', isOpen ? 'true' : 'false');
-          const lbl = doc.createElement('span');
-          lbl.className = OV_EMBED_LBL_CLS;
-          lbl.textContent = normEnhLang(getLang()) === 'ru' ? spec.labelRu : spec.label;
-          const meta = doc.createElement('span');
-          meta.className = 'ag-ov-embed-meta';
-          const chev = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          chev.setAttribute('width', '14');
-          chev.setAttribute('height', '14');
-          chev.setAttribute('viewBox', '0 0 24 24');
-          chev.setAttribute('fill', 'none');
-          chev.setAttribute('stroke', 'currentColor');
-          chev.setAttribute('stroke-width', '2');
-          chev.setAttribute('stroke-linecap', 'round');
-          chev.setAttribute('stroke-linejoin', 'round');
-          chev.setAttribute('aria-hidden', 'true');
-          chev.setAttribute('class', 'ag-ov-embed-chev');
-          const cp = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-          cp.setAttribute('d', 'M9 6l6 6-6 6');
-          chev.appendChild(cp);
-          btn.appendChild(lbl);
-          btn.appendChild(meta);
-          btn.appendChild(chev);
-          const body = doc.createElement('div');
-          body.className = 'ag-ov-embed-body';
-          body.hidden = !isOpen;
           btn.addEventListener('click', (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
@@ -2334,8 +2243,6 @@
             });
             if (next) refreshOverviewNativeData(true);
           });
-          sec.appendChild(btn);
-          sec.appendChild(body);
           divY.appendChild(sec);
         }
       }
@@ -2678,16 +2585,7 @@
         secEl._agOvBypassClick = false;
         return true;
       }
-      if (!shouldAnimateNonDiff()) {
-        if (ga(secEl, A_OVC) === '1') {
-          clearOvSecTimers(secEl);
-          mut(() => ra(secEl, A_OVC));
-          setOvSecSiblingsAnim(secEl, btn, null);
-        }
-        return false;
-      }
-
-      if ((secEl.children?.length || 0) > 1) {
+      if (!shouldAnimateNonDiff() || (secEl.children?.length || 0) > 1) {
         clearOvSecTimers(secEl);
         if (ga(secEl, A_OVC) === '1') {
           mut(() => ra(secEl, A_OVC));
@@ -2755,10 +2653,11 @@
         }
         if (handleOverviewSectionClick(btn)) return;
         if (tid === 'toggle-overview-panel' || tid === 'toggle-aux-sidebar') {
+          invalidateOvGeom();
           win?.requestAnimationFrame?.(() => {
-            if (!isDead()) syncOverviewChatCenter();
+            if (!isDead()) syncOverviewChatCenter(undefined, true);
           });
-          schedNonDiffTimer(syncOverviewChatCenter, 80);
+          schedNonDiffTimer(() => syncOverviewChatCenter(undefined, true), 80);
         }
         const isBtn = tagU(btn) === 'BUTTON';
         const qc = isBtn ? cl(btn, '[data-testid="queued-messages-card"]') : null;
@@ -2800,6 +2699,7 @@
       win.addEventListener('click', onDocClickCapture, true);
       win.addEventListener('keydown', onWinKeyDown);
       win.addEventListener('focus', onWinOvFocus, false);
+      win.addEventListener('resize', invalidateOvGeom, { passive: true });
     }
     if (doc && typeof doc.addEventListener === 'function') {
       doc.addEventListener('visibilitychange', onDocOvVisibility, false);
@@ -2812,28 +2712,24 @@
       const isFull =
         !hasFlags ||
         Boolean(flags.f) ||
-        (!flags.g && !flags.o && !flags.s && !flags.c && !flags.t && !flags.l && !flags.b && !flags.r);
+        (!flags.g && !flags.o && !flags.s && !flags.c && !flags.t && !flags.l && !flags.b && !flags.r && !flags.a);
       const curLang = String(getLang() || '');
       const langChanged = Boolean(lastSyncedLang && curLang !== lastSyncedLang);
       lastSyncedLang = curLang;
-      const needConvSync = isFull || flags.l || flags.r || flags.t || langChanged;
-      if (needConvSync || flags.o) syncSubagentRunningAmbient(true);
-      if (isFull || flags.l || flags.r || flags.s) syncCascadeChange(true);
-      if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-      if (needConvSync) {
-        syncCodeBlocks(hasFlags ? flags.scope || null : null);
-        syncNavRails();
+      const isRouteOrFull = isFull || Boolean(flags.r || flags.t || langChanged);
+      const hasColl = Boolean(hasFlags && flags.l);
+      const sc = hasFlags ? flags.scope || null : null;
+      if (isRouteOrFull || flags.o || flags.a) syncSubagentRunningAmbient(Boolean(isFull || flags.o || flags.a));
+      if (isRouteOrFull || flags.s) syncCascadeChange(true);
+      if (isRouteOrFull || (hasColl && scopeHas(sc, 'iframe,[data-testid="sidecar-iframe"],[data-testid="sidecar-iframe-slot"]'))) {
+        syncSidecarThemeBridge(false);
       }
-      if (isFull || flags.s || flags.r || flags.t || langChanged) {
-        syncSidebarOverflowTools();
-      }
-      if (isFull || flags.o || flags.r) {
-        syncPermissionsMenuState();
-      }
-      if (isFull || flags.g || flags.o || flags.r) {
-        syncSettingsDialogChrome(doc, mut, setA);
-      }
-      if (needConvSync) {
+      if (isRouteOrFull || hasColl) syncCodeBlocks(isRouteOrFull ? null : sc);
+      if (isRouteOrFull) syncNavRails();
+      if (isFull || flags.s || flags.r || flags.t || langChanged) syncSidebarOverflowTools();
+      if (isFull || flags.o || flags.r) syncPermissionsMenuState();
+      if (isFull || flags.g || flags.o || flags.r) syncSettingsDialogChrome(doc, mut, setA);
+      if (isRouteOrFull || (hasColl && scopeHas(sc, '[data-testid="diff-line-count"],[data-ag-diff-chip],table,pre,.font-mono'))) {
         try {
           win?.__agPrismInlineDiff?.sync?.(getConfig(), {
             t: tFn,
@@ -2891,6 +2787,7 @@
           win.removeEventListener('click', onDocClickCapture, true);
           win.removeEventListener('keydown', onWinKeyDown);
           win.removeEventListener('focus', onWinOvFocus, false);
+          win.removeEventListener('resize', invalidateOvGeom);
         } catch {}
       }
       if (doc && typeof doc.removeEventListener === 'function') {
@@ -2960,6 +2857,7 @@
       cachedThemeSample = null;
       cachedAttrKey = '';
       ovPadCache = new WeakMap();
+      invalidateOvGeom();
     }
 
     return {
