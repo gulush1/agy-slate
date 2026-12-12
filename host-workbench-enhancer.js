@@ -2000,8 +2000,8 @@
       if (alive.length) {
         const agentsBox = mk('div', 'ag-ov-swm-agents');
         for (const m of alive.slice(0, 5)) {
-          const st = mk('span', m.status === 'working' ? 'ag-ov-swm-spin' : 'ag-ov-swm-st');
-          if (m.status !== 'working') setA(st, 'data-st', m.status || 'waiting');
+          const st = mk('span', 'ag-ov-swm-st');
+          setA(st, 'data-st', m.status || 'waiting');
           const mod = shortSwarmModel(m.model);
           const tagTxt =
             m.status === 'working'

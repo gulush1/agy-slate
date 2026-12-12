@@ -540,22 +540,16 @@ html[data-ag-cs-style] > body:is(.theme-light, .light-theme, .light) {
     }
 
     & .ag-ov-swm-alert {
-      background-color: rgba(15, 23, 42, .035);
-      border-left-color: #B45309;
+      background-color: rgba(217, 119, 6, .10);
+      color: #B45309;
     }
 
     & .ag-ov-swm-agent:is([data-st="error"], [data-st="stuck"], [data-st="blocked"]) .ag-ov-swm-tag {
       color: #B91C1C;
     }
 
-    & .ag-ov-swm-open {
-      &::before {
-        background-color: rgba(15, 23, 42, .08);
-      }
-
-      &:hover {
-        background-color: rgba(15, 23, 42, .05) !important;
-      }
+    & .ag-ov-swm-open:hover {
+      background-color: rgba(15, 23, 42, .05) !important;
     }
   }
 
