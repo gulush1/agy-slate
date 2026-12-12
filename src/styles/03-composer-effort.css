@@ -1156,6 +1156,8 @@ html[data-ag-cs-style] {
 
   & [data-testid="queued-messages-card"] {
     contain: layout style;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
     padding: 9px 12px !important;
 
     & span.rounded-full {

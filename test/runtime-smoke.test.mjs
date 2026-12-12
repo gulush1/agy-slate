@@ -1124,7 +1124,7 @@ test('syncWorkedForAutoUnfold handles raw NodeList without .slice and cdp channe
     runGuardedMut: (fn) => fn(),
   });
   ctl.syncWorkedForAutoUnfold();
-  assert.deepEqual(Array.from(clicked, String), ['wf-5', 'wf-4', 'wf-3']);
+  assert.deepEqual(Array.from(clicked, String), ['wf-5', 'wf-4', 'wf-3', 'wf-2', 'wf-1']);
 
   assert.match(cdp.buildInjectExpression({}), /\/\/# sourceURL=agy-slate-core\.js$/);
   assert.match(cdp.buildChatExecVizChannelExpression({}), /\/\/# sourceURL=agy-slate-exec-viz\.js$/);
@@ -1308,7 +1308,7 @@ test('STEPPED_ANIM_PACER omits ag-cs-caret-blink and host-workbench-enhancer syn
   }
 });
 
-test('stream-choreography syncWorkedForAutoUnfold unfolds bottom 3 synchronously (syncCap = 3) and respects manual re-collapse', () => {
+test('stream-choreography syncWorkedForAutoUnfold unfolds bottom 3 synchronously (syncCap = 3), queues older turns, and re-unfolds React re-collapse', () => {
   const choreoSrc = fs.readFileSync(path.join(ROOT_DIR, 'stream-choreography.js'), 'utf8');
   const { doc, bodyEl } = createMiniDom();
   const convView = doc.createElement('div');
@@ -1367,22 +1367,20 @@ test('stream-choreography syncWorkedForAutoUnfold unfolds bottom 3 synchronously
   try {
     ctl.syncWorkedForAutoUnfold();
     assert.deepEqual(clickLog, ['wf-4', 'wf-3', 'wf-2'], 'must unfold all 3 bottom closed triggers synchronously');
-    assert.equal(rafCalls, 0, 'all 3 bottom triggers fit within syncCap = 3 without scheduling rAF overflow');
-    assert.equal(timerCalls, 0, 'all 3 bottom triggers fit within syncCap = 3 without scheduling timer overflow');
+    assert.equal(rafCalls, 1, '4th older closed trigger must queue for incremental rAF unfold without dropping history');
     for (const b of btns.slice(1)) {
       assert.equal(b.getAttribute('aria-expanded'), 'true');
       assert.equal(b.getAttribute('data-ag-cs-auto-unfolded'), '1');
     }
     assert.equal(btns[0].getAttribute('aria-expanded'), 'false');
-    assert.equal(btns[0].getAttribute('data-ag-cs-auto-unfolded'), null);
 
-    // User manually collapses one previously auto-unfolded trigger while data-ag-cs-auto-unfolded="1" remains
+    // React collapses a previously auto-unfolded trigger (e.g. hasWaitingUserMessage when messages are queued)
     btns[2].setAttribute('aria-expanded', 'false');
     assert.equal(btns[2].getAttribute('data-ag-cs-auto-unfolded'), '1');
 
-    ctl.syncWorkedForAutoUnfold();
-    assert.deepEqual(clickLog, ['wf-4', 'wf-3', 'wf-2'], 'must not re-click a trigger collapsed by the user');
-    assert.equal(btns[2].getAttribute('aria-expanded'), 'false');
+    ctl.syncWorkedForAutoUnfold(new Set([btns[2]]));
+    assert.deepEqual(clickLog, ['wf-4', 'wf-3', 'wf-2', 'wf-3'], 'must re-unfold trigger collapsed by React queued-message state');
+    assert.equal(btns[2].getAttribute('aria-expanded'), 'true');
   } finally {
     ctl.destroy();
   }
@@ -1915,9 +1913,35 @@ test('Wave 3 perf regressions: agy-slate freeze CLI path, bottom-3 dirty Worked-
     } finally {
       globalThis.document = prevDoc;
     }
-    assert.deepEqual(clickedIndices, [5, 4, 3], 'dirtyTargets unfold must only click the bottom 3 Worked-for triggers in a conversation-view');
-    assert.equal(btns[0].getAttribute('aria-expanded'), 'false');
-    assert.equal(btns[2].getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(clickedIndices, [5, 4, 3, 2, 1, 0], 'dirtyTargets unfold must not drop older Worked-for triggers whose button is hidden by CSS');
+    assert.equal(btns[0].getAttribute('aria-expanded'), 'true');
+    assert.equal(btns[2].getAttribute('aria-expanded'), 'true');
+
+    // Beyond 24 visible Worked-for triggers, oldest collapsed buttons get data-ag-wf-keep="1" so they remain visible/clickable
+    const { doc: doc2, bodyEl: body2 } = createMiniDom();
+    const bigCv = doc2.createElement('div');
+    bigCv.setAttribute('data-testid', 'conversation-view');
+    const bigBtns = [];
+    for (let i = 0; i < 26; i++) {
+      const b = doc2.createElement('button');
+      b.setAttribute('data-testid', 'worked-for-collapsible');
+      b.setAttribute('aria-expanded', 'false');
+      b.click = () => b.setAttribute('aria-expanded', 'true');
+      bigCv.appendChild(b);
+      bigBtns.push(b);
+    }
+    body2.appendChild(bigCv);
+    const prevDoc2 = globalThis.document;
+    globalThis.document = doc2;
+    try {
+      ctl.syncWorkedForAutoUnfold();
+    } finally {
+      globalThis.document = prevDoc2;
+    }
+    assert.equal(bigBtns[0].getAttribute('data-ag-wf-keep'), '1', 'oldest triggers past 24 cap must stay visible via data-ag-wf-keep');
+    assert.equal(bigBtns[1].getAttribute('data-ag-wf-keep'), '1');
+    assert.equal(bigBtns[2].getAttribute('aria-expanded'), 'true');
+    assert.equal(bigBtns[25].getAttribute('aria-expanded'), 'true');
   }
 
   {

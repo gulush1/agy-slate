@@ -261,7 +261,7 @@
   let lastFormalConvEl = null;
   let lastFormalCascadeId = '';
   let lastStoreSnapKey = '';
-  const DIRTY_KEYS = 'f|t|r|s|a|c|b|o|l|tk|cf|g|m'.split('|');
+  const DIRTY_KEYS = 'f|t|r|s|a|c|b|o|l|wf|tk|cf|g|m'.split('|');
   const dirtyFlags = {};
   const setAllDirty = (v) => { for (const k of DIRTY_KEYS) dirtyFlags[k] = v; };
   setAllDirty(true);
@@ -1310,7 +1310,7 @@
   }
 
   // ── Composer Placeholder, Glyph & Mascot Clearance ─────────────────────
-  const T_TK = 'interaction-takeover-card', T_RP = 'running-items-panel', T_QM = 'queued-messages-card', T_SQ = 'side-question-panel', S_RP = '[data-testid="running-items-panel"]', S_IB = '[data-testid="agent-input-box"]', S_SUB = '[data-testid="subagent-tab-conversation"]';
+  const T_TK = 'interaction-takeover-card', T_RP = 'running-items-panel', T_QM = 'queued-messages-card', T_SQ = 'side-question-panel', T_WF = 'worked-for-collapsible', S_RP = '[data-testid="running-items-panel"]', S_IB = '[data-testid="agent-input-box"]', S_SUB = '[data-testid="subagent-tab-conversation"]';
   const TK_SEL = '[data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]', A_Q = 'data-ag-cs-queued', A_QA = 'data-ag-queued-act', A_TK = 'data-ag-cs-takeover', A_TKO = A_TK + '-open';
   const seenClrWraps = new WeakSet();
   const setClr = (el, a, on, gap = '46px') => {
@@ -2720,7 +2720,7 @@
 
   const countClosedWorkedFor = (rootCv) => {
     if (!rootCv) return 0;
-    const wfs = AF(qa(rootCv, '[data-testid="worked-for-collapsible"]:not(.hidden)'));
+    const wfs = AF(qa(rootCv, `[data-testid="${T_WF}"]:not(.hidden)`));
     const tail = wfs.length > 3 ? wfs.slice(-3) : wfs;
     let n = 0;
     for (let i = 0; i < tail.length; i++) {
@@ -3358,7 +3358,7 @@
     'queued-messages-card',
   ]);
   const COLL_TIDS = new Set([
-    'worked-for-collapsible',
+    T_WF,
     'thinking-collapsible-trigger',
     'tool-group-collapsible',
     'progress-updates-collapsible',
@@ -3370,13 +3370,13 @@
   ]);
   const COLL_BODY_MAP = {
     'thinking-collapsible-trigger': 'thought',
-    'worked-for-collapsible': 'worked',
+    [T_WF]: 'worked',
     'tool-group-collapsible': 'tool',
     'progress-updates-collapsible': 'tool',
     'subagent-group-collapsible': 'tool',
     'changed-files-card-header': 'changed',
   };
-  const COLL_BODY_SEL = '[data-testid="thinking-collapsible-trigger"],[data-testid="worked-for-collapsible"],[data-testid="tool-group-collapsible"],[data-testid="progress-updates-collapsible"],[data-testid="subagent-group-collapsible"],[data-testid="changed-files-card-header"]';
+  const COLL_BODY_SEL = `[data-testid="thinking-collapsible-trigger"],[data-testid="${T_WF}"],[data-testid="tool-group-collapsible"],[data-testid="progress-updates-collapsible"],[data-testid="subagent-group-collapsible"],[data-testid="changed-files-card-header"]`;
   const findCollBodyForTrigger = (h, kind) => {
     if (!h || !kind) return null;
     const sib = h.nextElementSibling;
@@ -3594,6 +3594,7 @@
       if (isAdded) dirtyCollapsibleTargets.add(el);
     } else if (tg === 'PRE' || COLL_TIDS.has(tid)) {
       dirtyFlags.l = true;
+      if (tid === T_WF && ga(el, 'aria-expanded') === 'false' && !clHas(el, 'hidden')) dirtyFlags.wf = true;
       if (isAdded) dirtyCollapsibleTargets.add(el);
     } else if (hasChildEl) {
       const collHit = qs(el, `${COLL_BODY_SEL},[data-testid="sidecar-iframe"],[data-testid="sidecar-iframe-slot"],[data-testid="artifact-view"],pre`);
@@ -3601,6 +3602,7 @@
         dirtyFlags.l = true;
         if (isAdded) dirtyCollapsibleTargets.add(el);
         const hitTid = tidOf(collHit);
+        if (hitTid === T_WF || qs(el, `[data-testid="${T_WF}"]:not(.hidden)[aria-expanded="false"]`)) dirtyFlags.wf = true;
         if (hitTid === 'thinking-collapsible-trigger' || qs(el, '[data-testid="thinking-collapsible-trigger"]')) {
           dirtyFlags.tk = true;
         }
@@ -3912,7 +3914,7 @@
     if (!deferHeavyConvWork) {
       const unfolded = flags.f || routeJumped
         ? streamChoreoCtl.syncWorkedForAutoUnfold?.()
-        : flags.l
+        : flags.l || flags.wf
         ? streamChoreoCtl.syncWorkedForAutoUnfold?.(collapsibleScope)
         : null;
       if (unfolded) {
@@ -3930,7 +3932,7 @@
 
   function scheduleSync() {
     if (destroyed) return;
-    const highPri = !!(dirtyFlags.f || dirtyFlags.r || dirtyFlags.t || dirtyFlags.c || dirtyFlags.o || dirtyFlags.g);
+    const highPri = !!(dirtyFlags.f || dirtyFlags.r || dirtyFlags.t || dirtyFlags.c || dirtyFlags.o || dirtyFlags.g || dirtyFlags.wf);
     if (syncQueued) {
       if (highPri && !syncIsRaf && !D.hidden && syncTimer) { CT(syncTimer); syncTimer = null; syncQueued = false; }
       else return;
@@ -4444,7 +4446,7 @@
   };
 
   const ATTR_OBSERVED_TIDS = new Set([
-    'conversation-view', 'conversation-row-sidebar', 'worked-for-collapsible', 'thinking-collapsible-trigger',
+    'conversation-view', 'conversation-row-sidebar', T_WF, 'thinking-collapsible-trigger',
     'changed-files-card-header', T_RP, T_TK, T_SQ, T_QM, 'step-plan', 'step-plan-item', 'step-plan-chip', 'toggle-aux-sidebar', 'toggle-maximize-pane',
     'permissions-menu', 'slash-command-menu', 'fastpick',
   ]);
@@ -4518,9 +4520,10 @@
           } else if (typeof COLL_BODY_MAP[tid] === 'string') {
             if (an === 'aria-expanded') {
               runGuardedMut(() => stampCollTrigger(tgt));
-              if (ga(tgt, 'aria-expanded') === 'false' && tid !== 'thinking-collapsible-trigger' && tid !== 'changed-files-card-header') continue;
+              if (ga(tgt, 'aria-expanded') === 'false' && tid !== 'thinking-collapsible-trigger' && tid !== 'changed-files-card-header' && tid !== T_WF) continue;
             }
             dirtyFlags.l = anyRelevant = true;
+            if (tid === T_WF && ga(tgt, 'aria-expanded') === 'false' && !clHas(tgt, 'hidden')) dirtyFlags.wf = true;
             if (tid === 'thinking-collapsible-trigger') dirtyFlags.tk = true;
             else if (tid === 'changed-files-card-header') dirtyFlags.cf = true;
             dirtyCollapsibleTargets.add(tgt);

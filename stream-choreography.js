@@ -354,11 +354,16 @@
       }
     };
 
+    const WF_KEEP = 'data-ag-wf-keep', WF_SEL = '[data-testid="worked-for-collapsible"]';
+    const guardMut = (f) => (typeof runGuardedMut === 'function' ? runGuardedMut(f) : f());
+    const setWfKeep = (e, on) => guardMut(() => (on ? sa(e, WF_KEEP, '1') : ra(e, WF_KEEP)));
+
     const clearWorkedForAutoUnfoldAttrs = () => {
       const d = docOf();
       if (!d) return;
-      for (const el of qsa(d, '[data-ag-cs-auto-unfolded]')) ra(el, 'data-ag-cs-auto-unfolded');
-      for (const el of qsa(d, '[data-ag-cs-outer-open]')) ra(el, 'data-ag-cs-outer-open');
+      for (const a of ['data-ag-cs-auto-unfolded', 'data-ag-cs-outer-open', WF_KEEP]) {
+        for (const el of qsa(d, `[${a}]`)) ra(el, a);
+      }
     };
 
     const unfoldScopeOf = (cb) => {
@@ -376,11 +381,10 @@
       const now = Date.now();
       const st = cb.__agWfSt || (cb.__agWfSt = { n: 0, t: 0 });
       if (now - st.t > 2000) st.n = 0;
-      if (st.n >= 3) return false;
+      if (st.n >= 3) { setWfKeep(cb, 1); return false; }
       st.n += 1;
       st.t = now;
-      if (typeof runGuardedMut === 'function') runGuardedMut(() => sa(cb, 'data-ag-cs-auto-unfolded', '1'));
-      else sa(cb, 'data-ag-cs-auto-unfolded', '1');
+      guardMut(() => { if (ha(cb, WF_KEEP)) ra(cb, WF_KEEP); sa(cb, 'data-ag-cs-auto-unfolded', '1'); });
       let ok = false;
       try {
         cb.click();
@@ -437,14 +441,14 @@
       const exp = ga(btn, 'aria-expanded');
       if (exp === 'true') {
         queuedSet.delete(btn);
+        if (ha(btn, WF_KEEP)) setWfKeep(btn, 0);
         if (btn.__agWfSt) btn.__agWfSt.n = 0;
         return;
       }
       if (exp === 'false') {
-        if (ha(btn, 'data-ag-cs-auto-unfolded')) return;
         if (queuedSet.has(btn)) return;
         const st = btn.__agWfSt;
-        if (st && st.n >= 3 && Date.now() - st.t <= 2000) return;
+        if (st && st.n >= 3 && Date.now() - st.t <= 2000) { setWfKeep(btn, 1); return; }
         if (typeof btn.click === 'function') pendingClicks.push(btn);
       }
     };
@@ -485,10 +489,12 @@
       return unfoldedNodes.length > 0 ? unfoldedNodes : null;
     };
 
-    const tailWfOf = (root) => {
-      const raw = qsa(root, '[data-testid="worked-for-collapsible"]'), vis = [];
+    const collectWfForRoot = (root, pendingClicks) => {
+      const raw = qsa(root, WF_SEL), vis = [];
       for (let i = 0; i < raw.length; i++) if (!clHas(raw[i], 'hidden')) vis.push(raw[i]);
-      return vis.slice(-3);
+      const cut = Math.max(0, vis.length - 24);
+      for (let i = 0; i < cut; i++) if (ga(vis[i], 'aria-expanded') === 'false' && !ha(vis[i], WF_KEEP)) setWfKeep(vis[i], 1);
+      for (let i = cut; i < vis.length; i++) processOuterWf(vis[i], pendingClicks);
     };
 
     const syncWorkedForAutoUnfold = (dirtyTargets = null) => {
@@ -501,27 +507,14 @@
         for (const node of dirtyTargets) {
           if (!isConn(node)) continue;
           if (ga(node, 'data-testid') === 'worked-for-collapsible') outers.add(node);
-          else for (const b of qsa(node, '[data-testid="worked-for-collapsible"]')) outers.add(b);
+          else for (const b of qsa(node, WF_SEL)) outers.add(b);
         }
-        let tailByCv = null;
-        for (const btn of outers) {
-          const cv = closestOf(btn, '[data-testid="conversation-view"]');
-          if (cv) {
-            if (!tailByCv) tailByCv = new Map();
-            let tail = tailByCv.get(cv);
-            if (!tail) { tail = new Set(tailWfOf(cv)); tailByCv.set(cv, tail); }
-            if (!tail.has(btn)) continue;
-          }
-          processOuterWf(btn, pendingClicks);
-        }
+        for (const btn of outers) processOuterWf(btn, pendingClicks);
         return flushPendingUnfoldClicks(pendingClicks);
       }
       const views = findFormalConvViews();
-      if (views.length > 0) {
-        for (let v = 0; v < views.length; v++) for (const b of tailWfOf(views[v])) processOuterWf(b, pendingClicks);
-      } else {
-        for (const b of tailWfOf(d)) processOuterWf(b, pendingClicks);
-      }
+      if (views.length > 0) for (let v = 0; v < views.length; v++) collectWfForRoot(views[v], pendingClicks);
+      else collectWfForRoot(d, pendingClicks);
       return flushPendingUnfoldClicks(pendingClicks);
     };
 
@@ -545,7 +538,6 @@
 
     const sampleHomeComposerRect = () => null;
 
-    const guardMut = (fn) => (typeof runGuardedMut === 'function' ? runGuardedMut(fn) : fn());
     const setAttrSafe = (el, k, v) =>
       typeof setAttrIfChanged === 'function' ? setAttrIfChanged(el, k, v) : ga(el, k) !== v && sa(el, k, v);
 

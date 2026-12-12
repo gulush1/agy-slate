@@ -9678,6 +9678,7 @@ const REMOVE_EXPRESSION = minifyJs(`(() => {
     'data-ag-cs-vp-wrap',
     'data-ag-cs-live-spin',
     'data-ag-cs-qcard',
+    'data-ag-wf-keep',
   ].forEach((attr) => {
     document.querySelectorAll('[' + attr + ']').forEach((el) => el.removeAttribute(attr));
   });

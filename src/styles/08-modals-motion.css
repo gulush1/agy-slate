@@ -183,7 +183,6 @@ html[data-ag-cs-style] {
       mask-repeat: no-repeat !important;
       animation: ag-shimmer-mask 1.7s steps(51) infinite !important;
       animation-play-state: var(--ag-row-shimmer-play, running) !important;
-      will-change: transform !important;
     }
 
     & > .shimmer-text-mask > .shimmer-text-track {
