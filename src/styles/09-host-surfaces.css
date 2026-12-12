@@ -912,6 +912,10 @@ html[data-ag-cs-style] {
     }
   }
 
+  & :is(button[aria-label="Scroll to Top"], .agy-scroll-bottom.top-4) {
+    display: none !important;
+  }
+
   & :is(.agy-scroll-bottom, button[aria-label="Scroll to Bottom"]) {
     border-radius: var(--ag-cs-r-btn, 8px) !important;
     background-color: var(--ag-cs-tonal-3, var(--card, #141418)) !important;
