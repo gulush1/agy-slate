@@ -46,11 +46,13 @@ html[data-ag-cs-style] {
     }
 
     & .divide-y > .p-1 {
+      margin-top: 1px !important;
+      padding: 0 4px !important;
+    }
+
+    & .divide-y > :not(.p-1):not(:empty) + .p-1 {
       position: relative;
-      border-top: 0 !important;
-      border-bottom: 0 !important;
-      margin-top: 2px !important;
-      padding-top: 5px !important;
+      padding: 6px 4px 0 !important;
 
       &::before {
         content: "";
@@ -66,8 +68,8 @@ html[data-ag-cs-style] {
 
     & .p-1 > button {
       position: relative;
-      min-height: 30px !important;
-      padding: 4px 9px !important;
+      min-height: 32px !important;
+      padding: 6px 9px !important;
       border-radius: 8px !important;
       gap: 6px !important;
 
