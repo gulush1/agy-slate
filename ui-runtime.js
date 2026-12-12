@@ -4,6 +4,9 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
   const VERSION = '1.0.8-beta.2';
   const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
+  const K_IC = 'isConnected', K_PE = 'parentElement', K_TC = 'textContent', K_CL = 'classList';
+  const isFn = (v) => typeof v === 'function', isAry = Array.isArray, isObj = (v) => !!(v && typeof v === 'object');
+  const freezeNowMs = () => (typeof performance === 'object' && isFn(performance?.now) ? performance.now() : Date.now());
   const LEGACY_API_VERSION = 3;
   const CODE_HASH = initialConfig?.codeHash || '';
 
@@ -110,9 +113,6 @@
   const SETTINGS_SEC_ID = 'ag-cs-settings-sec';
   const MODEL_PANEL_SEL = '[data-testid="model-selector-panel"]';
   const BLUR_ATTR = 'data-ag-cs-win-blur';
-  const K_IC = 'isConnected', K_PE = 'parentElement', K_TC = 'textContent', K_CL = 'classList';
-  const isFn = (v) => typeof v === 'function', isAry = Array.isArray, isObj = (v) => !!(v && typeof v === 'object');
-  const freezeNowMs = () => (typeof performance === 'object' && isFn(performance?.now) ? performance.now() : Date.now());
   const de = () => D.documentElement;
   const byId = (id) => D.getElementById?.(id) || null;
   const ga = (e, k) => e?.getAttribute?.(k);

@@ -103,6 +103,88 @@ test('cdp.js channel builders and REMOVE_EXPRESSION compile with vm.Script and s
   const ch1Bytes = Buffer.byteLength(ch1Expr, 'utf8');
   assert.ok(ch1Bytes < 465 * 1024, `Ch1 bundle exceeded budget: ${ch1Bytes} bytes`);
 
+  // Regression guard: Ch1 unified bundle must execute cleanly at runtime without TDZ or ReferenceError
+  {
+    const mkEl = (tag) => {
+      const attrs = new Map();
+      return {
+        tagName: String(tag || 'DIV').toUpperCase(),
+        nodeType: 1,
+        isConnected: true,
+        children: [],
+        childElementCount: 0,
+        style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
+        classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        hasAttribute(k) { return attrs.has(k); },
+        removeAttribute(k) { attrs.delete(k); },
+        appendChild(c) { if (c) c.parentNode = c.parentElement = this; return c; },
+        remove() {},
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        getElementsByTagName() { return []; },
+        closest() { return null; },
+        addEventListener() {},
+        removeEventListener() {},
+        getAnimations() { return []; },
+        getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
+      };
+    };
+    const htmlEl = mkEl('HTML');
+    const headEl = mkEl('HEAD');
+    const bodyEl = mkEl('BODY');
+    const docMock = {
+      readyState: 'complete',
+      hidden: false,
+      documentElement: htmlEl,
+      head: headEl,
+      body: bodyEl,
+      styleSheets: [],
+      createElement: (t) => mkEl(t),
+      createElementNS: (_ns, t) => mkEl(t),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementsByTagName: () => [],
+      getAnimations: () => [],
+      hasFocus: () => true,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const box = {
+      document: docMock,
+      navigator: { language: 'en-US', userAgent: 'Antigravity/2.40.0' },
+      location: { href: 'http://127.0.0.1:0/', pathname: '/' },
+      performance: { now: () => 0 },
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      MutationObserver: class { observe() {} disconnect() {} },
+      ResizeObserver: class { observe() {} disconnect() {} },
+      PerformanceObserver: class { observe() {} disconnect() {} },
+      CSSStyleSheet: class {},
+      Node: { prototype: {} },
+      Element: { prototype: {} },
+      Event: class { constructor(t) { this.type = t; } },
+      CustomEvent: class { constructor(t) { this.type = t; } },
+    };
+    box.window = box;
+    box.globalThis = box;
+    const bootRes = vm.runInNewContext(ch1Expr, box);
+    assert.equal(
+      String(bootRes?.status || '').startsWith('error:'),
+      false,
+      `Ch1 bundle threw at boot: ${bootRes?.status}`
+    );
+    box.__agPrism?.destroy?.();
+  }
+
   // Regression guard: CSS-in-JS folding must NEVER strip descendant space before :is()
   const rawBridge = fs.readFileSync(path.join(ROOT_DIR, 'pulse-vial-bridge.js'), 'utf8');
   const prepBridge = cdp.prepareRuntimePart('pulse-vial-bridge.js', rawBridge);
