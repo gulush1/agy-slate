@@ -127,9 +127,13 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
 html[data-ag-cs-style] {
   & .animate-spin:not(svg) {
     animation-name: ag-cs-orbit-spin !important;
+    animation-duration: .9s !important;
+    animation-timing-function: steps(27) !important;
     transform-origin: center !important;
     will-change: transform !important;
   }
+
+  & :is(svg.animate-spin, .animate-pulse) { animation-timing-function: steps(30) !important; }
 
   & [data-ag-spin-host="1"]::before {
     content: "";
@@ -146,7 +150,7 @@ html[data-ag-cs-style] {
     border-top-color: currentColor;
     opacity: .72;
     will-change: transform;
-    animation: ag-cs-orbit-spin .85s linear infinite;
+    animation: ag-cs-orbit-spin .9s steps(27) infinite;
   }
 
   & [data-ag-spin-host="1"] > svg.animate-spin {
@@ -177,7 +181,7 @@ html[data-ag-cs-style] {
       mask-size: 100% 100% !important;
       -webkit-mask-repeat: no-repeat !important;
       mask-repeat: no-repeat !important;
-      animation: ag-shimmer-mask 1.7s linear infinite !important;
+      animation: ag-shimmer-mask 1.7s steps(51) infinite !important;
       animation-play-state: var(--ag-row-shimmer-play, running) !important;
       will-change: transform !important;
     }
@@ -185,7 +189,7 @@ html[data-ag-cs-style] {
     & > .shimmer-text-mask > .shimmer-text-track {
       display: block !important;
       width: 100% !important;
-      animation: ag-shimmer-track 1.7s linear infinite !important;
+      animation: ag-shimmer-track 1.7s steps(51) infinite !important;
       animation-play-state: var(--ag-row-shimmer-play, running) !important;
       will-change: transform !important;
     }

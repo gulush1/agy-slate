@@ -103,7 +103,7 @@ html[data-ag-cs-style] {
   &[data-status="running"] {
     background-color: color-mix(in srgb, var(--foreground) 86%, transparent);
     will-change: transform, opacity;
-    animation: ag-viz-dot-pulse 1.5s ease-in-out infinite;
+    animation: ag-viz-dot-pulse 1.5s steps(15) infinite;
   }
 
   &[data-status="waiting"] {
@@ -446,7 +446,7 @@ html[data-ag-cs-style] {
 
   &[data-status="running"] {
     will-change: opacity;
-    animation: ag-viz-bar-live 1.4s ease-in-out infinite;
+    animation: ag-viz-bar-live 1.5s steps(15) infinite;
   }
 }
 

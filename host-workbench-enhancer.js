@@ -657,8 +657,9 @@
             if (!f) continue;
             const cr = e?.contentRect;
             if (cr && (cr.width !== undefined || cr.height !== undefined)) {
+              const prev = iframeSizeCache.get(f), wasVis = !!(prev && (prev.width > 0 || prev.height > 0)), nowVis = cr.width > 0 || cr.height > 0;
               iframeSizeCache.set(f, { width: cr.width, height: cr.height });
-              if (cr.width > 0 || cr.height > 0) pushIfVis(f, false, cr);
+              if (nowVis && (!wasVis || !iframePushedSig.has(f))) pushIfVis(f, false, cr);
             } else {
               iframeSizeCache.delete(f);
               pushIfVis(f, false);

@@ -515,3 +515,52 @@ test('style.css blocks conversation-view transitions and hides veiled autoscroll
     'compiled style.css must set visibility:hidden!important on veiled [data-testid="autoscroll-viewport"]'
   );
 });
+
+test('compiled style.css and deferred studio/exec-viz CSS declare native steps() timing on all 8 Prism animations without linear fallback', () => {
+  const styleCss = fs.readFileSync(STYLE_CSS_PATH, 'utf8');
+  const homeStudioCss = fs.readFileSync(HOME_STUDIO_CSS_PATH, 'utf8');
+  const chatExecVizCss = fs.readFileSync(CHAT_EXEC_VIZ_CSS_PATH, 'utf8');
+
+  const coreStepped = [
+    ['ag-shimmer-mask', /animation:ag-shimmer-mask\s+1\.7s\s+steps\(51\)\s+infinite!important/g],
+    ['ag-shimmer-track', /animation:ag-shimmer-track\s+1\.7s\s+steps\(51\)\s+infinite!important/g],
+    ['ag-cs-orbit-spin', /animation:ag-cs-orbit-spin\s+\.9s\s+steps\(27\)\s+infinite(?:!important)?/g],
+    ['ag-cs-unread-spark', /animation:ag-cs-unread-spark\s+2\.6s\s+steps\(26\)\s+infinite/g],
+    ['ag-cs-row-text-shimmer', /animation:ag-cs-row-text-shimmer\s+1\.5s\s+steps\(45\)\s+infinite!important/g],
+  ];
+
+  for (const [name, expectedRe] of coreStepped) {
+    const matches = styleCss.match(expectedRe) || [];
+    assert.ok(matches.length >= 1, `style.css must declare native steps() timing on ${name}`);
+    const allAnims = [...styleCss.matchAll(new RegExp(`animation:${name}\\b[^;{}]*`, 'g'))];
+    assert.ok(allAnims.length >= 1, `style.css must contain animation:${name} declaration(s)`);
+    for (const m of allAnims) {
+      assert.match(m[0], /\bsteps\(\d+\)/, `style.css ${name} declaration must use steps(): ${m[0]}`);
+      assert.equal(/\blinear\b/i.test(m[0]), false, `style.css ${name} must not use linear timing: ${m[0]}`);
+    }
+  }
+  assert.match(
+    styleCss,
+    /animation-name:ag-cs-orbit-spin!important;[^}]*animation-duration:\.9s!important;[^}]*animation-timing-function:steps\(27\)!important/,
+    'style.css .animate-spin:not(svg) rule must set animation-timing-function:steps(27)!important'
+  );
+
+  assert.equal(styleCss.includes('ag-shimmer-mask 1.7s linear'), false, 'style.css must have zero ag-shimmer-mask 1.7s linear');
+  assert.equal(styleCss.includes('ag-cs-orbit-spin .85s linear'), false, 'style.css must have zero ag-cs-orbit-spin .85s linear');
+
+  const deferredChecks = [
+    ['lib/home-studio.css', homeStudioCss, 'ag-cs-pulse', /animation:ag-cs-pulse\s+1\.5s\s+steps\(15\)\s+infinite/g],
+    ['lib/chat-exec-viz.css', chatExecVizCss, 'ag-viz-dot-pulse', /animation:ag-viz-dot-pulse\s+1\.5s\s+steps\(15\)\s+infinite/g],
+    ['lib/chat-exec-viz.css', chatExecVizCss, 'ag-viz-bar-live', /animation:ag-viz-bar-live\s+1\.5s\s+steps\(15\)\s+infinite/g],
+  ];
+  for (const [label, cssText, animName, expectedRe] of deferredChecks) {
+    const matches = cssText.match(expectedRe) || [];
+    assert.ok(matches.length >= 1, `${label} must declare native steps() timing on ${animName}`);
+    const allAnims = [...cssText.matchAll(new RegExp(`animation:${animName}\\b[^;{}]*`, 'g'))];
+    assert.ok(allAnims.length >= 1, `${label} must contain animation:${animName} declaration(s)`);
+    for (const m of allAnims) {
+      assert.match(m[0], /\bsteps\(\d+\)/, `${label} ${animName} declaration must use steps(): ${m[0]}`);
+      assert.equal(/\blinear\b/i.test(m[0]), false, `${label} ${animName} must not use linear timing: ${m[0]}`);
+    }
+  }
+});

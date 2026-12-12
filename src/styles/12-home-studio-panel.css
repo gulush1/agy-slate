@@ -258,11 +258,11 @@ html[data-ag-cs-style][data-ag-cs-home="studio"] {
     margin: 2px 0;
     border-radius: 2px;
     background: var(--ag-cs-hover-wash);
-    animation: ag-cs-pulse 1.5s ease-in-out infinite;
+    animation: ag-cs-pulse 1.5s steps(15) infinite;
   }
 
   & .ag-cs-home-heat[data-skeleton] {
-    animation: ag-cs-pulse 1.5s ease-in-out infinite;
+    animation: ag-cs-pulse 1.5s steps(15) infinite;
   }
 
   & .ag-cs-home-chart {
