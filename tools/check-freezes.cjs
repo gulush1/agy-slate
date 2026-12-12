@@ -4,15 +4,20 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const DEFAULT_FREEZES_FILE = path.join(
-  os.homedir(),
-  '.gemini',
-  'config',
-  'plugins',
-  'obsidian-prism',
-  'telemetry',
-  'freezes.jsonl'
-);
+function resolveDefaultFreezesFile(homedir = os.homedir()) {
+  const pluginsDir = path.join(homedir, '.gemini', 'config', 'plugins');
+  const slateFile = path.join(pluginsDir, 'agy-slate', 'telemetry', 'freezes.jsonl');
+  if (fs.existsSync(slateFile) || fs.existsSync(path.join(pluginsDir, 'agy-slate'))) {
+    return slateFile;
+  }
+  const legacyFile = path.join(pluginsDir, 'obsidian-prism', 'telemetry', 'freezes.jsonl');
+  if (fs.existsSync(legacyFile)) {
+    return legacyFile;
+  }
+  return slateFile;
+}
+
+const DEFAULT_FREEZES_FILE = resolveDefaultFreezesFile();
 
 const KNOWN_KINDS = ['loaf', 'frame-drop', 'input', 'cls'];
 const DURATION_MULTIPLIERS = Object.freeze({
@@ -400,6 +405,7 @@ if (require.main === module) {
 
 module.exports = {
   DEFAULT_FREEZES_FILE,
+  resolveDefaultFreezesFile,
   parseDurationMs,
   expandRecordEntries,
   readFreezeFiles,

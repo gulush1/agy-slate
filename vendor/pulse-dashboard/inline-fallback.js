@@ -511,20 +511,17 @@
         const w = gW();
         if (w && !w.__agPulseDispose) w.__agPulseInlineInstalled = false;
       }
-      const bars = findExtBars(gD());
-      for (let i = 0; i < bars.length; i++) {
-        const b = bars[i];
+      const d = gD();
+      if (!d?.querySelector?.('[' + HID_ATTR + '="1"]')) return;
+      for (const b of findExtBars(d)) {
         if (b && b.getAttribute?.(HID_ATTR) === '1') {
           b.removeAttribute(HID_ATTR);
-          if (b.style) {
-            if (typeof b.style.removeProperty === 'function') {
-              b.style.removeProperty('display');
-              for (let j = 0; j < HIDE_PROPS.length; j++) b.style.removeProperty(HIDE_PROPS[j][0]);
-            } else {
-              b.style.opacity = '';
-              b.style.position = '';
-              b.style.pointerEvents = '';
-            }
+          const s = b.style;
+          if (s) {
+            if (typeof s.removeProperty === 'function') {
+              s.removeProperty('display');
+              for (const [p] of HIDE_PROPS) s.removeProperty(p);
+            } else s.opacity = s.position = s.pointerEvents = '';
           }
         }
       }
@@ -534,27 +531,16 @@
       extBarRef = null;
       if (disposeExt) {
         const w = gW();
-        if (w) {
-          try { w.__agPulseDispose?.(); } catch {}
-          w.__agPulseInlineInstalled = true;
-          extGuardHeld = true;
-        }
+        if (w) { try { w.__agPulseDispose?.(); } catch {} w.__agPulseInlineInstalled = extGuardHeld = true; }
       }
-      const bars = findExtBars(gD());
-      for (let i = 0; i < bars.length; i++) {
-        const b = bars[i];
+      for (const b of findExtBars(gD())) {
         if (b && b.getAttribute?.(FALLBACK_ATTR) !== '1') {
           b.setAttribute(HID_ATTR, '1');
-          if (b.style) {
-            b.style.removeProperty?.('display');
-            if (typeof b.style.setProperty === 'function') {
-              for (let j = 0; j < HIDE_PROPS.length; j++) b.style.setProperty(HIDE_PROPS[j][0], HIDE_PROPS[j][1], 'important');
-            } else {
-              b.style.position = 'fixed';
-              b.style.left = '-9999px';
-              b.style.opacity = '0';
-              b.style.pointerEvents = 'none';
-            }
+          const s = b.style;
+          if (s) {
+            s.removeProperty?.('display');
+            if (typeof s.setProperty === 'function') for (const [p, v] of HIDE_PROPS) s.setProperty(p, v, 'important');
+            else { s.position = 'fixed'; s.left = '-9999px'; s.opacity = '0'; s.pointerEvents = 'none'; }
           }
         }
       }
@@ -1169,16 +1155,6 @@
         !el.closest('.agy-composer-footer,[data-testid="input-box-bottom-toolbar"]') &&
         el.closest(IGN_STREAM_SEL)
       );
-    };
-
-    const anchorsChanged = (doc) => {
-      const ancs = findAnchors(doc, true);
-      if (ancs.length !== insts.size) return true;
-      for (let i = 0; i < ancs.length; i++) {
-        const it = insts.get(ancs[i]);
-        if (!it || !isConn(doc, it.host) || it.host.parentElement !== ancs[i]) return true;
-      }
-      return false;
     };
 
     const hasBrokenInst = (doc) => {

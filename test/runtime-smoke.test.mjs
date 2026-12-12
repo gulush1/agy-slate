@@ -1876,3 +1876,79 @@ test('Wave 2 perf regressions: ui-runtime stepped CSS pacer & virtualizer clamp,
     }
   }
 });
+
+test('Wave 3 perf regressions: agy-slate freeze CLI path, bottom-3 dirty Worked-for unfold cap, and exec-viz settled fiber memo', () => {
+  const cfMod = require(path.join(ROOT_DIR, 'tools', 'check-freezes.cjs'));
+  assert.equal(typeof cfMod.resolveDefaultFreezesFile, 'function');
+  assert.match(cfMod.DEFAULT_FREEZES_FILE, /agy-slate[\\/]telemetry[\\/]freezes\.jsonl$/);
+
+  {
+    const { doc, bodyEl } = createMiniDom();
+    const cv = doc.createElement('div');
+    cv.setAttribute('data-testid', 'conversation-view');
+    const clickedIndices = [];
+    const btns = [];
+    for (let i = 0; i < 6; i++) {
+      const btn = doc.createElement('button');
+      btn.setAttribute('data-testid', 'worked-for-collapsible');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.click = () => {
+        clickedIndices.push(i);
+        btn.setAttribute('aria-expanded', 'true');
+      };
+      cv.appendChild(btn);
+      btns.push(btn);
+    }
+    bodyEl.appendChild(cv);
+
+    const ctl = streamChoreo.createStreamChoreographyController({
+      isDestroyed: () => false,
+      isMotionStandardOrUltra: () => true,
+      isConvRunning: () => false,
+      setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+      runGuardedMut: (fn) => fn(),
+    });
+    const prevDoc = globalThis.document;
+    globalThis.document = doc;
+    try {
+      ctl.syncWorkedForAutoUnfold(new Set([cv]));
+    } finally {
+      globalThis.document = prevDoc;
+    }
+    assert.deepEqual(clickedIndices, [5, 4, 3], 'dirtyTargets unfold must only click the bottom 3 Worked-for triggers in a conversation-view');
+    assert.equal(btns[0].getAttribute('aria-expanded'), 'false');
+    assert.equal(btns[2].getAttribute('aria-expanded'), 'false');
+  }
+
+  {
+    const { doc, bodyEl } = createMiniDom();
+    const win = { requestAnimationFrame: (cb) => { cb(); return 1; }, cancelAnimationFrame: () => {}, setTimeout, clearTimeout, setInterval, clearInterval, navigator: { language: 'en' } };
+    const cv = doc.createElement('div');
+    cv.setAttribute('data-testid', 'conversation-view');
+    const wrap = doc.createElement('div');
+    const tg = doc.createElement('button');
+    tg.setAttribute('data-testid', 'tool-group-collapsible');
+    let fiberReads = 0;
+    Object.defineProperty(tg, '__reactFiber$w3', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        fiberReads += 1;
+        return { memoizedProps: { steps: [{ id: 's1', status: 'DONE', toolName: 'read_file' }] }, return: null };
+      },
+    });
+    wrap.appendChild(tg);
+    cv.appendChild(wrap);
+    bodyEl.appendChild(cv);
+
+    chatExecViz.mount({ doc, win, lang: 'en', enabled: true });
+    try {
+      assert.equal(fiberReads, 1, 'initial mount scans fiber once');
+      chatExecViz.sync?.();
+      chatExecViz.mount({ doc, win, lang: 'en', enabled: true });
+      assert.equal(fiberReads, 1, 'settled non-live tool group must skip repeat React fiber walks');
+    } finally {
+      chatExecViz.destroy?.();
+    }
+  }
+});

@@ -845,12 +845,14 @@
         cloneCachedSvgElement: (k, s) => modelGlyphCtl.cloneCachedSvgElement?.(k, s) || null,
         buildBrandMarkSvg: (b, sz, tr, m) => modelGlyphCtl.buildBrandMarkSvg?.(b, sz, tr, m) || '',
         notifyMascot,
-        onAsyncUnfold: (nodes) => {
+        onAsyncUnfold: (nodes, t0) => {
           if (destroyed || !nodes || !nodes.length) return;
+          const ts = Number.isFinite(t0) ? t0 : freezeNowMs();
           runGuardedMut(() => {
             stampCollapsibleBodies(nodes);
             streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
           });
+          markPrismTask('autoUnfold', ts);
         },
       })
     : noopStub({
@@ -1795,8 +1797,10 @@
   };
   const healBlockedExternalPulseBar = () => {
     if (destroyed) return;
-    const list = [...qa(D, '#ag-pulse-status-bar[data-layout="blocked"],[data-ag-pulse-bar="true"][data-layout="blocked"]')], p0 = byId('ag-pulse-status-bar');
-    if (p0 && ga(p0, 'data-layout') === 'blocked' && !list.includes(p0)) list.unshift(p0);
+    const p0 = byId('ag-pulse-status-bar'), p0Blocked = !!(p0 && ga(p0, 'data-layout') === 'blocked');
+    if (!p0Blocked && !qs(D, '[data-ag-pulse-bar="true"][data-layout="blocked"]')) return;
+    const list = [...qa(D, '#ag-pulse-status-bar[data-layout="blocked"],[data-ag-pulse-bar="true"][data-layout="blocked"]')];
+    if (p0Blocked && !list.includes(p0)) list.unshift(p0);
     for (const bar of list) {
       if (!bar || ga(bar, 'data-ag-prism-fallback') === '1' || ga(bar, 'data-layout') !== 'blocked') continue;
       const ft = bar[K_PE];
@@ -1897,7 +1901,7 @@
     }
   };
 
-  let dgWrapEl = null, dgWrapMo = null, dgLastStartToday = 0;
+  let dgWrapEl = null, dgWrapMo = null, dgLastStartToday = 0, dgNextMidnightMs = 0, dgCachedWrapH = '';
   let dgCachedItemsRef = null, dgCachedSumsRef = null, dgCachedSumsSig = '', dgCachedBucketKey = '', dgCachedBuckets = new Map();
   let dgCachedIndent = new Set(), dgCachedProjEnd = new Set();
   const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -1972,9 +1976,9 @@
   const clearSidebarDateGroups = () => {
     detachDgWrapMo();
     dgWrapEl = null;
-    dgLastStartToday = 0;
+    dgLastStartToday = dgNextMidnightMs = 0;
     dgCachedItemsRef = dgCachedSumsRef = null;
-    dgCachedSumsSig = dgCachedBucketKey = '';
+    dgCachedSumsSig = dgCachedBucketKey = dgCachedWrapH = '';
     dgCachedBuckets.clear();
     dgCachedIndent.clear();
     dgCachedProjEnd.clear();
@@ -2205,23 +2209,13 @@
           dgWrapMo = new W.MutationObserver((recs) => {
             if (destroyed || cfg.sidebarRestyle === false) return;
             const curSums = cachedStore?.getState?.()?.trajectorySummaries?.summaries || cachedStore?.getState?.()?.cascadeTrajectorySummaries || null;
-            const sbEl = dgWrapEl && dgWrapEl.isConnected
-              ? (cl(dgWrapEl, '[data-testid="conversation-list-sidebar"]') || qs(D, '[data-testid="conversation-list-sidebar"]'))
-              : null;
-            const curItems = sbEl ? readSidebarFiberItems(sbEl, dgWrapEl) : null;
-            const nowDay = new Date();
-            const curStartToday = new Date(nowDay.getFullYear(), nowDay.getMonth(), nowDay.getDate()).getTime();
-            if (
-              dgCachedBuckets.size > 0 &&
-              curSums &&
-              curSums === dgCachedSumsRef &&
-              curItems &&
-              curItems === dgCachedItemsRef &&
-              curStartToday === dgLastStartToday &&
-              dgCachedBucketKey.startsWith(`${curStartToday}|${getLang()}|`) &&
-              dgWrapEl &&
-              dgWrapEl.isConnected
-            ) {
+            let ok = !!(dgCachedBuckets.size && curSums && curSums === dgCachedSumsRef && dgCachedItemsRef && dgWrapEl?.isConnected);
+            if (ok && !(Date.now() < dgNextMidnightMs && dgCachedWrapH && (dgWrapEl.style?.height || '') === dgCachedWrapH)) {
+              const sbEl = cl(dgWrapEl, '[data-testid="conversation-list-sidebar"]') || qs(D, '[data-testid="conversation-list-sidebar"]');
+              const d = new Date(), s0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+              ok = !!(sbEl && readSidebarFiberItems(sbEl, dgWrapEl) === dgCachedItemsRef && s0 === dgLastStartToday && dgCachedBucketKey.startsWith(`${s0}|${getLang()}|`));
+            }
+            if (ok) {
               const wrapPinned = !!(cl(dgWrapEl, '[data-sidebar-section-id="pinned"]'));
               let fastMuts = null;
               const checkSlot = (c) => {
@@ -2271,6 +2265,7 @@
     const y0 = now.getFullYear(), m0 = now.getMonth(), d0 = now.getDate();
     const startToday = new Date(y0, m0, d0).getTime();
     dgLastStartToday = startToday;
+    dgNextMidnightMs = new Date(y0, m0, d0 + 1).getTime();
 
     if (force || sums !== dgCachedSumsRef) {
       dgCachedSumsRef = sums;
@@ -2331,6 +2326,7 @@
           }
         }
         dgCachedItemsRef = fiberItems;
+        dgCachedWrapH = wrap.style?.height || '';
         dgCachedBucketKey = cacheKey;
         dgCachedBuckets = nextMap;
         dgCachedIndent = nextIndent;
@@ -4616,14 +4612,14 @@
   mainObserver = observer;
 
   const STEPPED_ANIM_PACER = {
-    'ag-cs-row-text-shimmer': { duration: 1500, easing: 'steps(45)', syncPhase: true, css: 1 },
-    'ag-shimmer-mask': { duration: 1700, easing: 'steps(51)', syncPhase: true, css: 1 },
-    'ag-shimmer-track': { duration: 1700, easing: 'steps(51)', syncPhase: true, css: 1 },
-    'ag-cs-orbit-spin': { duration: 900, easing: 'steps(27)', syncPhase: true, css: 1 },
-    'ag-cs-unread-spark': { duration: 2600, easing: 'steps(26)', syncPhase: true, css: 1 },
-    'ag-cs-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true, css: 1 },
-    'ag-viz-dot-pulse': { duration: 1500, easing: 'steps(15)', syncPhase: true, css: 1 },
-    'ag-viz-bar-live': { duration: 1500, easing: 'steps(15)', syncPhase: true, css: 1 },
+    'ag-cs-row-text-shimmer': { css: 1 },
+    'ag-shimmer-mask': { css: 1 },
+    'ag-shimmer-track': { css: 1 },
+    'ag-cs-orbit-spin': { css: 1 },
+    'ag-cs-unread-spark': { css: 1 },
+    'ag-cs-pulse': { css: 1 },
+    'ag-viz-dot-pulse': { css: 1 },
+    'ag-viz-bar-live': { css: 1 },
     spin: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
     pulse: { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },
     'pulse-strong': { easing: 'steps(30)', syncPhase: true, infiniteOnly: true },

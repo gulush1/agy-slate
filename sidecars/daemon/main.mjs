@@ -3199,7 +3199,10 @@ export class PrismDaemon {
 
   resolveTelemetryDataDir() {
     if (this._telemetryDataDir) return this._telemetryDataDir;
-    const dir = path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism', 'telemetry');
+    const sidecarBase = path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data');
+    const slateDir = path.join(sidecarBase, 'agy-slate', 'telemetry');
+    const legacyDir = path.join(sidecarBase, 'obsidian-prism', 'telemetry');
+    const dir = !fs.existsSync(slateDir) && fs.existsSync(legacyDir) ? legacyDir : slateDir;
     try {
       fs.mkdirSync(dir, { recursive: true });
     } catch {}

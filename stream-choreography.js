@@ -415,7 +415,7 @@
       }
       if (clickedParents.length > 0 && !isDestroyed() && typeof onAsyncUnfold === 'function') {
         try {
-          onAsyncUnfold(clickedParents);
+          onAsyncUnfold(clickedParents, t0);
         } catch {}
       }
       if (unfoldQueue.length > 0 && !isDestroyed()) {
@@ -485,36 +485,42 @@
       return unfoldedNodes.length > 0 ? unfoldedNodes : null;
     };
 
+    const tailWfOf = (root) => {
+      const raw = qsa(root, '[data-testid="worked-for-collapsible"]'), vis = [];
+      for (let i = 0; i < raw.length; i++) if (!clHas(raw[i], 'hidden')) vis.push(raw[i]);
+      return vis.slice(-3);
+    };
+
     const syncWorkedForAutoUnfold = (dirtyTargets = null) => {
       const d = docOf();
-      if (isDestroyed()) {
-        clearWorkedForAutoUnfoldAttrs();
-        return null;
-      }
+      if (isDestroyed()) { clearWorkedForAutoUnfoldAttrs(); return null; }
       if (!d) return null;
       const pendingClicks = [];
       if (dirtyTargets && dirtyTargets.size > 0) {
         const outers = new Set();
         for (const node of dirtyTargets) {
           if (!isConn(node)) continue;
-          if (ga(node, 'data-testid') === 'worked-for-collapsible') {
-            outers.add(node);
-            continue;
-          }
-          for (const b of qsa(node, '[data-testid="worked-for-collapsible"]')) outers.add(b);
+          if (ga(node, 'data-testid') === 'worked-for-collapsible') outers.add(node);
+          else for (const b of qsa(node, '[data-testid="worked-for-collapsible"]')) outers.add(b);
         }
-        for (const btn of outers) processOuterWf(btn, pendingClicks);
+        let tailByCv = null;
+        for (const btn of outers) {
+          const cv = closestOf(btn, '[data-testid="conversation-view"]');
+          if (cv) {
+            if (!tailByCv) tailByCv = new Map();
+            let tail = tailByCv.get(cv);
+            if (!tail) { tail = new Set(tailWfOf(cv)); tailByCv.set(cv, tail); }
+            if (!tail.has(btn)) continue;
+          }
+          processOuterWf(btn, pendingClicks);
+        }
         return flushPendingUnfoldClicks(pendingClicks);
       }
       const views = findFormalConvViews();
       if (views.length > 0) {
-        for (let v = 0; v < views.length; v++) {
-          const btns = qsa(views[v], '[data-testid="worked-for-collapsible"]:not(.hidden)');
-          for (let i = Math.max(0, btns.length - 3); i < btns.length; i++) processOuterWf(btns[i], pendingClicks);
-        }
+        for (let v = 0; v < views.length; v++) for (const b of tailWfOf(views[v])) processOuterWf(b, pendingClicks);
       } else {
-        const btns = qsa(d, '[data-testid="worked-for-collapsible"]');
-        for (let i = Math.max(0, btns.length - 3); i < btns.length; i++) processOuterWf(btns[i], pendingClicks);
+        for (const b of tailWfOf(d)) processOuterWf(b, pendingClicks);
       }
       return flushPendingUnfoldClicks(pendingClicks);
     };

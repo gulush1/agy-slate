@@ -1969,6 +1969,8 @@
     }
   }
 
+  const memTgMemo = typeof WeakMap === 'function' ? new WeakMap() : null;
+
   function syncMemoryToolCards(doc) {
     if (!doc?.querySelectorAll) return false;
     let anyRunning = false;
@@ -1996,19 +1998,47 @@
         }
       }
 
+      const tgLive = Boolean(tg.querySelector?.('.animate-shimmer-text, [data-testid="tool-group-elapsed"]'));
+      const cached = memTgMemo?.get(tg);
+      if (cached && cached.settled && !tgLive) {
+        if (!cached.events.length) {
+          if (existingHost) existingHost.remove?.();
+          continue;
+        }
+        if (existingHost && tg.nextElementSibling === existingHost && existingHost.__agVizMemLang === langKey) {
+          activeHosts.add(existingHost);
+          continue;
+        }
+      }
+
       const steps = findStepsFromFiber(tg);
-      const events = extractMemoryEventsFromSteps(steps);
+      const stepLen = Array.isArray(steps) ? steps.length : -1;
+      let events;
+      let tgRunning = false;
+      if (cached && cached.stepsRef === steps && cached.stepLen === stepLen && !cached.anyRunning && !tgLive) {
+        events = cached.events;
+        cached.settled = true;
+      } else {
+        events = extractMemoryEventsFromSteps(steps);
+        for (let e = 0; e < events.length; e++) {
+          if (events[e].running) {
+            tgRunning = true;
+            break;
+          }
+        }
+        memTgMemo?.set(tg, {
+          stepsRef: steps,
+          stepLen,
+          events,
+          anyRunning: tgRunning,
+          settled: !tgLive && !tgRunning,
+        });
+      }
       if (!events.length) {
         if (existingHost) existingHost.remove?.();
         continue;
       }
-
-      for (let e = 0; e < events.length; e++) {
-        if (events[e].running) {
-          anyRunning = true;
-          break;
-        }
-      }
+      if (tgRunning) anyRunning = true;
 
       let host = existingHost;
       if (!host) {
@@ -2025,6 +2055,7 @@
         parent.insertBefore(host, tg.nextSibling);
       }
       host.__agVizMemTargetTg = tg;
+      host.__agVizMemLang = langKey;
       activeHosts.add(host);
       renderMemoryHost(doc, host, events, ui, langKey);
     }
@@ -2655,7 +2686,7 @@
         stopLiveTimer();
         return;
       }
-      runScanNow();
+      runScanNow(true);
     }, 1000);
     liveTimer?.unref?.();
   }
@@ -2681,7 +2712,7 @@
     });
   }
 
-  function runScanNow() {
+  function runScanNow(fromTimer = false) {
     if (destroyed || !mounted) return;
     const doc = getDoc();
     if (isDocInactive(doc)) {
@@ -2695,7 +2726,6 @@
       cleanupDom(doc);
       return;
     }
-    const nowMs = Date.now();
     let liveSpin = false;
     let liveWf = false;
     let liveSub = false;
@@ -2708,7 +2738,7 @@
       }
       liveSpin = syncLiveSpinAndQCards(doc);
       liveMem = syncMemoryToolCards(doc);
-      syncMemoryHookCards(doc);
+      if (!fromTimer) syncMemoryHookCards(doc);
     });
     hasAnyLiveRunning = Boolean(liveSpin || liveWf || liveSub || liveMem);
     syncLiveTimer();
