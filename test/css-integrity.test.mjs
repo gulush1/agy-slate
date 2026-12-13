@@ -582,3 +582,23 @@ test('compiled style.css and deferred studio/exec-viz CSS declare native steps()
     }
   }
 });
+
+test('hover-action rows, aux tabs, project headers, and popups keep non-overlapping clearance and concentric 10px/4px/6px radii', () => {
+  const overlaysCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '06-overview-overlays.css'), 'utf8');
+  const sidebarCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '05-sidebar-nav.css'), 'utf8');
+  const modalsCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '08-modals-motion.css'), 'utf8');
+  const surfacesCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '09-host-surfaces.css'), 'utf8');
+  const uiRuntimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+
+  assert.match(overlaysCss, /& \.agy-hover-row[\s\S]*padding-right:\s*34px\s*!important/, '06 must reserve right clearance on hovered .agy-hover-row');
+  assert.match(overlaysCss, /\[data-testid\^="aux-terminal-row-"\]:is\(:hover, :focus-visible, :focus-within\)\s*\{\s*padding-right:\s*60px\s*!important/, '06 must reserve wider right clearance on 2-button terminal rows');
+  assert.match(overlaysCss, /& \.agy-aux-tab[\s\S]*--ag-tab-m:\s*linear-gradient/, '06 must fade .agy-aux-tab-title before close button');
+  assert.match(overlaysCss, /:not\(\[data-ag-cs-overview-shell="1"\]\)[\s\S]*\.agy-overlay-item/, '06 must exclude overview shell from generic menu button padding');
+  assert.match(overlaysCss, /& \[data-hover-card-popup\],[\s\S]*?border-radius:\s*10px\s*!important/, '06 popups/hover-cards must use concentric 10px outer radius');
+  assert.match(overlaysCss, /& :is\(\.agy-overlay-item, \[role="menuitem"[^\n]*\)\s*\{\s*border-radius:\s*6px\s*!important/, '06 popup items must use concentric 6px inner radius');
+  assert.match(modalsCss, /:is\(\.ag-cs-ctx-menu, \.ag-cs-ctx-toast\)[\s\S]*border-radius:\s*10px\s*!important/, '08 ctx menu/toast must use 10px outer radius');
+  assert.match(surfacesCss, /& :is\(\.agy-fastpick,[\s\S]*border-radius:\s*10px\s*!important/, '09 fastpick must use 10px outer radius');
+  assert.match(surfacesCss, /\[data-testid="background-task-row"\]\)[\s\S]*border-radius:\s*var\(--ag-cs-r-btn-sm,\s*6px\)\s*!important/, '09 background-task-row must use concentric 6px radius');
+  assert.match(sidebarCss, /\[data-testid="project-header-container"\][\s\S]*&:is\(:hover, :focus-within\) button\[data-testid="project-header"\][\s\S]*padding-right:\s*58px\s*!important/, '05 must reserve right clearance for project header hover actions');
+  assert.equal(uiRuntimeSrc.includes('--ag-hr-mask'), false, 'ui-runtime must not carry dead --ag-hr-mask rewrite');
+});

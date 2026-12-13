@@ -437,7 +437,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
 :is(.ag-cs-ctx-menu, .ag-cs-ctx-toast) {
   position: fixed;
   box-sizing: border-box;
-  border-radius: 14px !important;
+  border-radius: 10px !important;
   background-color: var(--ag-cs-popover-bg, #303030) !important;
   background-image: none !important;
   backdrop-filter: none !important;
@@ -452,7 +452,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
   z-index: 9990;
   min-width: 214px;
   max-width: 288px;
-  padding: 6px !important;
+  padding: 4px !important;
   backdrop-filter: none;
   user-select: none;
   outline: 0;
@@ -467,7 +467,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
   & > p {
     margin: 0 2px 4px;
     padding: 5px 8px;
-    border-radius: 8px;
+    border-radius: 6px;
     background: rgba(255, 255, 255, .04);
     color: var(--secondary-foreground);
     font-size: 12px;
@@ -489,7 +489,7 @@ html[data-ag-cs-style]:not(#_) .no-transitions {
     height: 30px;
     padding: 4px 9px !important;
     border: 0 !important;
-    border-radius: 8px !important;
+    border-radius: 6px !important;
     background: transparent;
     box-shadow: none !important;
     color: color-mix(in srgb, var(--foreground) 84%, transparent);

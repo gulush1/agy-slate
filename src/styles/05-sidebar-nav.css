@@ -294,7 +294,7 @@ html[data-ag-cs-style] {
           top: 0;
           right: 0;
           bottom: 0;
-          width: 34px;
+          width: 38px;
           z-index: 2;
           background: linear-gradient(90deg, transparent, var(--ag-row-fade-bg, var(--ag-row-solid)) var(--ag-row-fade-stop, 82%));
           pointer-events: none;
@@ -302,7 +302,7 @@ html[data-ag-cs-style] {
       }
 
       &:hover {
-        --ag-row-fade-stop: 32%;
+        --ag-row-fade-stop: 26%;
         --ag-row-st-o: 0;
       }
 
@@ -496,6 +496,7 @@ html[data-ag-cs-style] {
         --ag-proj-ico-c: var(--foreground);
         --ag-sb-ico-o: .95;
         border-radius: 8px !important;
+        padding-right: 58px !important;
       }
 
       & [data-testid="project-header-actions"] {
@@ -688,6 +689,10 @@ html[data-ag-cs-style] {
 
     & [data-testid="project-header-container"] {
       --ag-sb-act-sz: 20px;
+
+      &:is(:hover, :focus-within) button[data-testid="project-header"] {
+        padding-right: 50px !important;
+      }
     }
 
     & button[data-testid="project-header"] {

@@ -3073,42 +3073,6 @@
           if (!sel.includes(':has(') && sel.includes('[data-split-sash]:hover ~ *')) {
             if (swapTwRule(parent, i, origCss, origCss.replace(/\[data-split-sash\]:hover\s*~\s*\*/g, '[data-split-sash]:hover ~ [data-split-fill-edge]'))) continue;
           }
-          if (!sel.includes(':has(') && sel.includes('.agy-hover-row:is(:hover, :focus-visible, :focus-within)')) {
-            let rulesToInsert = null;
-            if (sel.includes('.ml-auto.shrink-0')) {
-              rulesToInsert = [
-                'body[data-agy-theme] .agy-hover-row { --ag-hr-trail-o: 1; }',
-                'body[data-agy-theme] .agy-hover-row:is(:hover, :focus-visible, :focus-within) { --ag-hr-trail-o: 0; }',
-                'body[data-agy-theme] .agy-hover-row .agy-hover-label ~ .ml-auto.shrink-0 { opacity: var(--ag-hr-trail-o, 1); }',
-              ];
-            } else if (sel.includes('span.basis-0')) {
-              let maskVal = String(r.style?.getPropertyValue?.('mask-image') || r.style?.getPropertyValue?.('-webkit-mask-image') || '').trim();
-              if (!maskVal) {
-                const mm = /(?:^|[;{]\s*)(?:-webkit-)?mask-image\s*:\s*([^;!{}]+)/i.exec(origCss);
-                if (mm) maskVal = mm[1].trim();
-              }
-              if (maskVal) {
-                rulesToInsert = [
-                  'body[data-agy-theme] .agy-hover-row { --ag-hr-mask: none; }',
-                  `body[data-agy-theme] .agy-hover-row:is(:hover, :focus-visible, :focus-within) { --ag-hr-mask: ${maskVal}; }`,
-                  'body[data-agy-theme] .agy-hover-row :is(.agy-hover-label.flex-1, .agy-hover-label ~ span.basis-0) { mask-image: var(--ag-hr-mask, none); -webkit-mask-image: var(--ag-hr-mask, none); }',
-                ];
-              }
-            }
-            if (rulesToInsert) {
-              let del = false, insCnt = 0;
-              try {
-                parent.deleteRule(i);
-                del = true;
-                for (let rIdx = 0; rIdx < rulesToInsert.length; rIdx++) { parent.insertRule(rulesToInsert[rIdx], i + rIdx); insCnt++; }
-                twHasPatches.push({ parent, i, origCss, replaced: rulesToInsert.length });
-                continue;
-              } catch {
-                while (insCnt-- > 0) try { parent.deleteRule(i); } catch {}
-                if (del) try { parent.insertRule(origCss, i); } catch {}
-              }
-            }
-          }
           if (!sel.includes(':has(') && sel.includes('data-has-browser-hole') && sel.includes('[data-pane-id] > :first-child')) {
             const b = origCss.indexOf('{');
             if (b > 0 && swapTwRule(parent, i, origCss, origCss.slice(0, b).split('[data-pane-id] > :first-child').join('[data-pane-id] > .\\@container\\/titlebar') + origCss.slice(b))) continue;
@@ -3132,9 +3096,6 @@
             continue;
           }
           let nextCss = patchFocusVisibleHas(origCss);
-          if (nextCss.includes(':has(> .agy-hover-actions)') && !nextCss.includes('nth-of-type')) {
-            nextCss = nextCss.replaceAll(':has(> .agy-hover-actions)', '');
-          }
           if (TW_DROP_HAS.some((k) => sel.includes(k))) {
             try { parent.deleteRule(i); twHasPatches.push({ parent, i, origCss, replaced: 0 }); } catch {}
             continue;
