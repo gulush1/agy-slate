@@ -597,7 +597,7 @@
       sa(stage, 'data-mascot-stage', 'true'); sa(stage, 'aria-hidden', 'true'); sa(stage, 'data-ag-no-i18n'); sa(stage, 'data-ag-owned', '1');
       msRoot = stage;
     }
-    const barAnchor = !queuedCrabAnchor ? qs(activeCard, ':scope > div.relative.w-full > div.w-full.rounded-lg') : null;
+    const barAnchor = !queuedCrabAnchor ? qs(activeCard, ':scope > div.relative.w-full') : null;
     const hc = queuedCrabAnchor || barAnchor || activeCard, ak = queuedCrabAnchor ? 'queued' : 'composer';
     let reattached = false;
     if (msRoot[K_PE] !== hc) { ra(msAnc, A_CA); sa(hc, A_CA, ak); hc.appendChild(msRoot); msAnc = hc; reattached = true; }

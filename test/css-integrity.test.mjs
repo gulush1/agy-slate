@@ -601,4 +601,8 @@ test('hover-action rows, aux tabs, project headers, and popups keep non-overlapp
   assert.match(surfacesCss, /\[data-testid="background-task-row"\]\)[\s\S]*border-radius:\s*var\(--ag-cs-r-btn-sm,\s*6px\)\s*!important/, '09 background-task-row must use concentric 6px radius');
   assert.match(sidebarCss, /\[data-testid="project-header-container"\][\s\S]*&:is\(:hover, :focus-within\) button\[data-testid="project-header"\][\s\S]*padding-right:\s*58px\s*!important/, '05 must reserve right clearance for project header hover actions');
   assert.equal(uiRuntimeSrc.includes('--ag-hr-mask'), false, 'ui-runtime must not carry dead --ag-hr-mask rewrite');
+
+  const composerCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '03-composer-effort.css'), 'utf8');
+  assert.match(composerCss, /& > div\.border-b\s*\{\s*position:\s*relative\s*!important;/, '03 composer attachments row must stay in-flow (relative) so it never overlaps home pickers');
+  assert.equal(composerCss.includes('bottom: calc(100% + 6px)'), false, '03 must not absolutely float attachment strip into pickers above composer');
 });
