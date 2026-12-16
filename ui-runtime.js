@@ -2874,7 +2874,7 @@
     queueNext(step, 16);
   };
   const twHasPatches = [];
-  let patchedHostSheets = new WeakSet();
+  let patchedHostSheets = new WeakMap();
   const cleanAlertCss = (raw) => String(raw || '')
     .replace(/table\.md-table-el:not\(:has\(>\s*thead\)\)\s*>\s*tbody:first-of-type/g, 'table.md-table-el > tbody:first-child')
     .replace(/\[data-markdown-root\][^{]*:has\([^{]*\{[^}]*\}/g, '');
@@ -2914,17 +2914,18 @@
     }
     return !quote && pDepth === 0 && bDepth === 0;
   };
+  const sTrim = (x) => String(x || '').trim();
   const atRuleHeaderOf = (node) => {
     if (!node) return '';
     if (node.type === 4) {
-      const cond = String(node.conditionText || node.media?.mediaText || '').trim();
+      const cond = sTrim(node.conditionText || node.media?.mediaText);
       return cond ? `@media ${cond}` : '';
     }
     if (node.type === 12) {
-      const cond = String(node.conditionText || '').trim();
+      const cond = sTrim(node.conditionText);
       return cond ? `@supports ${cond}` : '';
     }
-    const raw = String(node.cssText || '').trim();
+    const raw = sTrim(node.cssText);
     if (raw.startsWith('@media ') || raw.startsWith('@supports ')) {
       const b = raw.indexOf('{');
       if (b > 0) return raw.slice(0, b).trim();
@@ -2934,7 +2935,7 @@
   const extractTwRuleBody = (node) => {
     if (!node) return null;
     const parts = [];
-    const ownStyle = String(node.style?.cssText || '').trim();
+    const ownStyle = sTrim(node.style?.cssText);
     if (ownStyle) parts.push(ownStyle);
     const kids = node.cssRules;
     if (kids && kids.length) {
@@ -2950,21 +2951,15 @@
         }
         if (ch.type === 1 || typeof ch.selectorText === 'string') {
           if (String(ch.cssText || '').includes(' *)')) return null;
-          const cSel = String(ch.selectorText || '').trim();
-          if (cSel === '&') {
-            const sub = extractTwRuleBody(ch);
-            if (sub === null) return null;
-            if (sub) parts.push(sub);
-            continue;
-          }
+          const cSel = sTrim(ch.selectorText);
           if (!cSel.startsWith('&')) return null;
           const sub = extractTwRuleBody(ch);
           if (sub === null) return null;
-          if (sub) parts.push(`${cSel} { ${sub} }`);
+          if (sub) parts.push(cSel === '&' ? sub : `${cSel} { ${sub} }`);
           continue;
         }
         if (!ch.cssRules) {
-          let decl = String(ch.style?.cssText || ch.cssText || '').trim();
+          let decl = sTrim(ch.style?.cssText || ch.cssText);
           if (decl.startsWith('&')) {
             const m = /^&\s*\{([\s\S]*)\}$/.exec(decl);
             if (!m) return null;
@@ -2980,9 +2975,8 @@
     return parts.join(' ').trim();
   };
   const flattenTwStarRule = (r, parent) => {
-    if (!r || r.type !== 1 || !r.cssRules || r.cssRules.length !== 1) return null;
-    if (String(r.style?.cssText || '').trim()) return null;
-    const outerSel = String(r.selectorText || '').trim();
+    if (!r || r.type !== 1 || !r.cssRules || r.cssRules.length !== 1 || sTrim(r.style?.cssText)) return null;
+    const outerSel = sTrim(r.selectorText);
     if (!hasBalancedNoTopComma(outerSel, false)) return null;
     if (parent?.type === 1 && !outerSel.startsWith('&')) return null;
     const wrappers = [];
@@ -2998,17 +2992,11 @@
       cur = cur.cssRules[0];
     }
     if (!cur || (cur.type !== 1 && typeof cur.selectorText !== 'string')) return null;
-    const innerSel = String(cur.selectorText || '').trim();
-    const m = /^&?:is\((.+?)\s+\*\)$/.exec(innerSel);
+    const m = /^&?:is\((.+?)\s+\*\)$/.exec(sTrim(cur.selectorText));
     if (!m) return null;
     const prefix = m[1].trim();
     if (!hasBalancedNoTopComma(prefix) || prefix.includes('*)')) return null;
-    while (
-      cur &&
-      !String(cur.style?.cssText || '').trim() &&
-      cur.cssRules &&
-      cur.cssRules.length === 1
-    ) {
+    while (cur && !sTrim(cur.style?.cssText) && cur.cssRules && cur.cssRules.length === 1) {
       const nextHdr = atRuleHeaderOf(cur.cssRules[0]);
       if (!nextHdr) break;
       addWrap(nextHdr);
@@ -3017,9 +3005,7 @@
     const body = extractTwRuleBody(cur);
     if (!body) return null;
     let out = `${prefix} ${outerSel} { ${body} }`;
-    for (let w = wrappers.length - 1; w >= 0; w--) {
-      out = `${wrappers[w]} { ${out} }`;
-    }
+    for (let w = wrappers.length - 1; w >= 0; w--) out = `${wrappers[w]} { ${out} }`;
     return out;
   };
   const findPoHost = (n) => {
@@ -3031,8 +3017,8 @@
   };
   const patchHostTailwindHas = () => {
     try {
-      const sheets = D.styleSheets;
-      if (!sheets || !sheets.length) return;
+      const sheets = D.styleSheets || [], adopted = D.adoptedStyleSheets || [];
+      if (!sheets.length && !adopted.length) return;
       const swapTwRule = (parent, i, origCss, nextCss) => {
         if (!nextCss || nextCss === origCss) return false;
         let del = false;
@@ -3065,7 +3051,8 @@
             .replaceAll(':has(:is(:focus-visible))', ':focus-within')
             .replace(/:has\((?:\*:is\(:focus-visible\)|>\s*:focus-visible|:focus-visible)\)/g, ':focus-within')
             .replace(/:has\(\*?\[data-popup-open\]\)/g, ':is(:focus-within,[data-ag-po="1"])')
-            .replace(/:not\(:has\(\*?\[data-mention-self="true"\]\)\)/g, ':not([data-mention-self="true"])');
+            .replace(/:not\(:has\(\*?\[data-mention-self="true"\]\)\)/g, ':not([data-mention-self="true"])')
+            .replace(/:not\(:has\(\s*>\s*thead\s*\)\)\s*>\s*tbody:first-of-type/g, ' > tbody:first-child');
       const walkTw = (parent) => {
         const list = parent?.cssRules;
         if (!list) return;
@@ -3120,19 +3107,21 @@
         }
       };
       let didPatchTw = false;
-      for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
-        const sh = sheets[sIdx];
-        if (!sh || sh.disabled || patchedHostSheets.has(sh)) continue;
-        const href = ga(sh.ownerNode, 'href') || sh.href || '';
-        const isTw = href.includes('compiled_tailwind');
-        const isJetbox = !isTw && href.includes('jetbox.css');
-        if (!isTw && !isJetbox) continue;
-        let rules;
-        try { rules = sh.cssRules; } catch { continue; }
-        if (!rules || !rules.length) continue;
-        patchedHostSheets.add(sh);
-        if (isJetbox) walkJetbox(sh);
-        else { walkTw(sh); didPatchTw = true; }
+      for (let pass = 0; pass < 2; pass++) {
+        const arr = pass ? adopted : sheets;
+        for (let sIdx = 0; sIdx < arr.length; sIdx++) {
+          const sh = arr[sIdx];
+          if (!sh || sh.disabled) continue;
+          const href = pass ? '' : (ga(sh.ownerNode, 'href') || sh.href || '');
+          const isJetbox = !pass && href.includes('jetbox.css');
+          if (!pass && !isJetbox && !href.includes('compiled_tailwind')) continue;
+          let rules;
+          try { rules = sh.cssRules; } catch { continue; }
+          if (!rules || !rules.length || patchedHostSheets.get(sh) === rules[0]) continue;
+          if (isJetbox) walkJetbox(sh);
+          else { walkTw(sh); if (!pass) didPatchTw = true; }
+          if (sh.cssRules?.[0]) patchedHostSheets.set(sh, sh.cssRules[0]);
+        }
       }
       if (didPatchTw) {
         for (const n of qa(D, '[data-popup-open]')) {
@@ -3143,7 +3132,7 @@
     } catch {}
   };
   const restoreHostTailwindHas = () => {
-    patchedHostSheets = new WeakSet();
+    patchedHostSheets = new WeakMap();
     qa(D, '[data-ag-po]').forEach((e) => ra(e, 'data-ag-po'));
     if (!twHasPatches.length) return;
     for (let k = twHasPatches.length - 1; k >= 0; k--) {

@@ -2255,7 +2255,21 @@ test('patchHostTailwindHas eliminates AG 2.41.1 popup-open and mention-self :has
     disabled: false,
     ownerNode: null,
   });
+  const adoptedInitial = [
+    makeStyleRule('table.md-table-el', 'border-collapse: collapse;'),
+    makeStyleRule(
+      'table.md-table-el > thead > tr:first-child > *, table.md-table-el:not(:has(> thead)) > tbody:first-of-type > tr:first-child > *',
+      'border-top-width: 0px;'
+    ),
+    makeStyleRule(
+      '[data-markdown-root] :is(ul, ol, blockquote, li):has(> :first-child:dir(rtl))',
+      'direction: rtl;'
+    ),
+  ];
+  const origAdoptedSnapshot = adoptedInitial.map((r) => r.cssText);
+  const adoptedMdSheet = makeRuleList(adoptedInitial, { disabled: false });
   doc.styleSheets = [twSheet];
+  doc.adoptedStyleSheets = [adoptedMdSheet];
 
   const actionWrap = doc.createElement('div');
   actionWrap.className = 'opacity-0 has-data-[popup-open]:opacity-100 has-data-[popup-open]:pointer-events-auto';
@@ -2338,6 +2352,15 @@ test('patchHostTailwindHas eliminates AG 2.41.1 popup-open and mention-self :has
       '.prose sibling rules without :has() must remain intact when nested & ul:has(...) is dropped'
     );
 
+    const adoptedPatchedTexts = collectCss(adoptedMdSheet);
+    for (const t of adoptedPatchedTexts) {
+      assert.equal(t.includes(':has('), false, `zero :has() selectors may remain active in adoptedStyleSheets, found: ${t}`);
+    }
+    assert.ok(
+      adoptedPatchedTexts.some((t) => t.includes('table.md-table-el > tbody:first-child > tr:first-child > *')),
+      'adoptedStyleSheets md-table-el :not(:has(> thead)) rule must rewrite to > tbody:first-child'
+    );
+
     assert.equal(actionWrap.getAttribute('data-ag-po'), '1', 'pre-open [data-popup-open] must seed data-ag-po="1" on host wrapper');
     triggerBtn.removeAttribute('data-popup-open');
     moCallback([{ type: 'attributes', target: triggerBtn, attributeName: 'data-popup-open' }]);
@@ -2354,5 +2377,10 @@ test('patchHostTailwindHas eliminates AG 2.41.1 popup-open and mention-self :has
     twSheet.cssRules.map((r) => r.cssText),
     origSnapshot,
     'destroy() must restore every original compiled_tailwind.css rule verbatim'
+  );
+  assert.deepEqual(
+    adoptedMdSheet.cssRules.map((r) => r.cssText),
+    origAdoptedSnapshot,
+    'destroy() must restore every original adoptedStyleSheets rule verbatim'
   );
 });
