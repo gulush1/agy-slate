@@ -2154,3 +2154,205 @@ test('Wave 4 perf regressions: single-batch pumpUnfoldQueue, null-origin lens gu
     );
   }
 });
+
+test('patchHostTailwindHas eliminates AG 2.41.1 popup-open and mention-self :has() rules, bridges data-ag-po, and restores verbatim on destroy', () => {
+  const uiRuntimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+  const { doc, bodyEl } = createMiniDom();
+  doc.hidden = false;
+  doc.hasFocus = () => true;
+  doc.getAnimations = () => [];
+
+  const makeRuleList = (items, ownerRule = null) => {
+    const arr = items.slice();
+    const host = ownerRule || { cssRules: arr };
+    host.cssRules = arr;
+    host.deleteRule = (idx) => {
+      arr.splice(idx, 1);
+      if (ownerRule && typeof ownerRule._recomputeCssText === 'function') ownerRule._recomputeCssText();
+    };
+    host.insertRule = (cssText, idx) => {
+      const b = cssText.indexOf('{');
+      const sel = b > 0 && !cssText.trim().startsWith('@') ? cssText.slice(0, b).trim() : '';
+      arr.splice(idx, 0, {
+        type: sel ? 1 : 4,
+        selectorText: sel,
+        cssText,
+        cssRules: [],
+      });
+      if (ownerRule && typeof ownerRule._recomputeCssText === 'function') ownerRule._recomputeCssText();
+      return idx;
+    };
+    return host;
+  };
+
+  const makeStyleRule = (selectorText, bodyOrChildren) => {
+    const rule = {
+      type: 1,
+      selectorText,
+      cssText: '',
+      cssRules: [],
+      _recomputeCssText() {
+        const inner = Array.isArray(bodyOrChildren)
+          ? this.cssRules.map((c) => c.cssText).join(' ')
+          : bodyOrChildren;
+        this.cssText = `${this.selectorText} { ${inner} }`;
+      },
+    };
+    if (Array.isArray(bodyOrChildren)) {
+      makeRuleList(bodyOrChildren, rule);
+    }
+    rule._recomputeCssText();
+    return rule;
+  };
+
+  const makeAtRule = (header, children) => {
+    const rule = {
+      type: 4,
+      selectorText: '',
+      cssText: '',
+      cssRules: [],
+      _recomputeCssText() {
+        this.cssText = `${header} { ${this.cssRules.map((c) => c.cssText).join(' ')} }`;
+      },
+    };
+    makeRuleList(children, rule);
+    rule._recomputeCssText();
+    return rule;
+  };
+
+  const initialRules = [
+    makeAtRule('@layer utilities', [
+      makeStyleRule('.has-data-\\[popup-open\\]\\:opacity-100', [
+        makeStyleRule('&:has([data-popup-open])', 'opacity: 1;'),
+      ]),
+      makeStyleRule('.max-sm\\:has-data-\\[popup-open\\]\\:z-20', [
+        makeAtRule('@media (width < 40rem)', [
+          makeStyleRule('&:has(*[data-popup-open])', 'z-index: 20;'),
+        ]),
+      ]),
+      makeStyleRule('.has-focus-visible\\:ring-2', [
+        makeStyleRule('&:has(:is(:focus-visible))', 'outline: none;'),
+      ]),
+      makeStyleRule('.prose', [
+        makeStyleRule('& p', 'margin: 0;'),
+        makeStyleRule('& ul:has(li.task-list-item)', 'padding: 0;'),
+      ]),
+      makeStyleRule('.future-ag-rule:has(.unknown-child)', 'display: flex;'),
+    ]),
+    makeStyleRule(
+      '[data-mention-highlighted="true"]:not(:has([data-mention-self="true"]))',
+      'animation: 2.4s ease-out mention-row-glow;'
+    ),
+    makeStyleRule(
+      'body[data-agy-theme] .agy-aux-tab:has(> .agy-hover-actions):is(:hover, :focus-visible, :has(:focus-visible)) .agy-aux-tab-title',
+      'max-width: 120px;'
+    ),
+  ];
+
+  const origSnapshot = initialRules.map((r) => r.cssText);
+  const twSheet = makeRuleList(initialRules, {
+    href: 'http://127.0.0.1:4173/compiled_tailwind.css?v=ad35c2ed',
+    disabled: false,
+    ownerNode: null,
+  });
+  doc.styleSheets = [twSheet];
+
+  const actionWrap = doc.createElement('div');
+  actionWrap.className = 'opacity-0 has-data-[popup-open]:opacity-100 has-data-[popup-open]:pointer-events-auto';
+  const triggerBtn = doc.createElement('button');
+  triggerBtn.setAttribute('data-popup-open', '');
+  actionWrap.appendChild(triggerBtn);
+  bodyEl.appendChild(actionWrap);
+
+  let moCallback = null;
+  let moOpts = null;
+  const sandbox = {
+    window: null,
+    globalThis: null,
+    document: doc,
+    navigator: { language: 'en' },
+    location: { pathname: '/' },
+    innerWidth: 1280,
+    innerHeight: 800,
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    MutationObserver: class {
+      constructor(cb) {
+        moCallback = cb;
+      }
+      observe(_el, opts) {
+        moOpts = opts;
+      }
+      disconnect() {}
+      takeRecords() { return []; }
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(uiRuntimeSrc, sandbox);
+  sandbox.__agCsUiMain({
+    smoothCaret: false,
+    telemetryModule: 'off',
+    homeLayout: 'off',
+    mascot: 'off',
+    omniModule: 'off',
+    execVizModule: 'off',
+    effortMemory: 'off',
+  });
+
+  const collectCss = (parent, out = []) => {
+    for (const r of parent.cssRules || []) {
+      out.push(r.cssText || '');
+      if (r.cssRules?.length) collectCss(r, out);
+    }
+    return out;
+  };
+
+  try {
+    assert.ok(moOpts?.attributeFilter?.includes('data-popup-open'), 'observer attributeFilter must watch data-popup-open');
+    const patchedTexts = collectCss(twSheet);
+    for (const t of patchedTexts) {
+      assert.equal(t.includes(':has('), false, `zero :has() selectors may remain active in compiled_tailwind.css, found: ${t}`);
+    }
+    assert.ok(
+      patchedTexts.some((t) => t.includes(':is(:focus-within,[data-ag-po="1"])') && t.includes('opacity: 1')),
+      'has-data-[popup-open]:opacity-100 must rewrite to :is(:focus-within,[data-ag-po="1"])'
+    );
+    assert.ok(
+      patchedTexts.some((t) => t.includes('@media (width < 40rem)') && t.includes(':is(:focus-within,[data-ag-po="1"])')),
+      'nested @media has-data-[popup-open] rules must rewrite cleanly'
+    );
+    assert.ok(
+      patchedTexts.some((t) => t.includes('[data-mention-highlighted="true"]:not([data-mention-self="true"])')),
+      'mention-highlighted :not(:has([data-mention-self="true"])) must rewrite to :not([data-mention-self="true"])'
+    );
+    assert.ok(
+      patchedTexts.some((t) => t.includes('.prose') && t.includes('& p { margin: 0; }')),
+      '.prose sibling rules without :has() must remain intact when nested & ul:has(...) is dropped'
+    );
+
+    assert.equal(actionWrap.getAttribute('data-ag-po'), '1', 'pre-open [data-popup-open] must seed data-ag-po="1" on host wrapper');
+    triggerBtn.removeAttribute('data-popup-open');
+    moCallback([{ type: 'attributes', target: triggerBtn, attributeName: 'data-popup-open' }]);
+    assert.equal(actionWrap.hasAttribute('data-ag-po'), false, 'closing [data-popup-open] must clear data-ag-po');
+    triggerBtn.setAttribute('data-popup-open', '');
+    moCallback([{ type: 'attributes', target: triggerBtn, attributeName: 'data-popup-open' }]);
+    assert.equal(actionWrap.getAttribute('data-ag-po'), '1', 'opening [data-popup-open] must set data-ag-po="1"');
+  } finally {
+    sandbox.__agPrism.destroy();
+  }
+
+  assert.equal(actionWrap.hasAttribute('data-ag-po'), false, 'destroy() must remove data-ag-po attributes');
+  assert.deepEqual(
+    twSheet.cssRules.map((r) => r.cssText),
+    origSnapshot,
+    'destroy() must restore every original compiled_tailwind.css rule verbatim'
+  );
+});

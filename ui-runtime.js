@@ -3022,6 +3022,13 @@
     }
     return out;
   };
+  const findPoHost = (n) => {
+    for (let p = n; p && p !== D; p = p[K_PE]) {
+      const cn = p.className;
+      if (typeof cn === 'string' && cn.includes('has-data-[popup-open]')) return p;
+    }
+    return null;
+  };
   const patchHostTailwindHas = () => {
     try {
       const sheets = D.styleSheets;
@@ -3040,7 +3047,6 @@
           return false;
         }
       };
-      const TW_DROP_HAS = '.agy-sheet:has(.agy-home)|[data-split-sash]:has(|.md-divider-spacing|.agy-hover-row:has(|.agy-aux-tab:has(|:has(> .google-symbols:first-child)|:has(> .material-symbols-outlined:first-child)|:has(> span:first-child|:has(> svg:first-child)|:has(+ div:empty)|ul:has(li.task-list-item)|.artifact-card:hover:not(:has(|:has(:is(.row-title:focus-visible))|:has(:is(.image-strip-host))|:has(:is(.md-table-host))|:has(> .agy-user-bubble-frame > :empty)|[data-main-content-body]:has(|label:has([data-testid="ask-question-writein"])|div:has(> [data-testid="permission-target-editor"])|.agy-live-dock-slot:has(+ .surface-composer)'.split('|');
       const walkJetbox = (parent) => {
         const list = parent?.cssRules;
         if (!list) return;
@@ -3053,9 +3059,13 @@
           swapTwRule(parent, i, origCss, origCss.replace(/\[class\*=["']?react-tooltip__place-(top|right|bottom|left)["']?\]/g, '.react-tooltip__place-$1'));
         }
       };
-      const patchFocusVisibleHas = (css) => (!css || !css.includes(':focus-visible'))
+      const patchHostCssHas = (css) => (!css || !css.includes(':has('))
         ? css
-        : css.replaceAll(':has(:is(:focus-visible))', ':focus-within').replaceAll(':has(> :focus-visible)', ':focus-within').replaceAll(':has(:focus-visible)', ':focus-within');
+        : css
+            .replaceAll(':has(:is(:focus-visible))', ':focus-within')
+            .replace(/:has\((?:\*:is\(:focus-visible\)|>\s*:focus-visible|:focus-visible)\)/g, ':focus-within')
+            .replace(/:has\(\*?\[data-popup-open\]\)/g, ':is(:focus-within,[data-ag-po="1"])')
+            .replace(/:not\(:has\(\*?\[data-mention-self="true"\]\)\)/g, ':not([data-mention-self="true"])');
       const walkTw = (parent) => {
         const list = parent?.cssRules;
         if (!list) return;
@@ -3067,11 +3077,14 @@
             const inner = r.cssRules[0];
             const innerCss = inner?.style?.cssText || '';
             const peerMatch = (inner?.selectorText || '').match(/^&?:is\((.+?)\s*~\s*\*\)$/);
-            if (peerMatch && innerCss && swapTwRule(parent, i, origCss, patchFocusVisibleHas(`${peerMatch[1].replace(/:where\(([^()]+)\)/g, '$1').trim()} ~ ${sel} { ${innerCss} }`))) continue;
+            if (peerMatch && innerCss) {
+              const peerCss = patchHostCssHas(`${peerMatch[1].replace(/:where\(([^()]+)\)/g, '$1').trim()} ~ ${sel} { ${innerCss} }`);
+              if (!peerCss.includes(':has(') && swapTwRule(parent, i, origCss, peerCss)) continue;
+            }
           }
           if (r.type === 1 && origCss.includes(' *)') && r.cssRules && r.cssRules.length === 1) {
-            const flatCss = flattenTwStarRule(r, parent);
-            if (flatCss && swapTwRule(parent, i, origCss, patchFocusVisibleHas(flatCss))) continue;
+            const flatCss = patchHostCssHas(flattenTwStarRule(r, parent));
+            if (flatCss && !flatCss.includes(':has(') && swapTwRule(parent, i, origCss, flatCss)) continue;
           }
           if (!sel.includes(':has(') && sel.includes('[data-split-sash]:hover ~ *')) {
             if (swapTwRule(parent, i, origCss, origCss.replace(/\[data-split-sash\]:hover\s*~\s*\*/g, '[data-split-sash]:hover ~ [data-split-fill-edge]'))) continue;
@@ -3093,24 +3106,20 @@
             swapTwRule(parent, i, origCss, origCss.replace(/\.md-divider-spacing\s+hr\s*\+\s*\*/g, '.md-divider-spacing hr + p'));
             continue;
           }
-          const hasFocusHas = r.type === 1 && origCss.includes(':has(:is(:focus-visible))');
-          if (!sel.includes(':has(') && !hasFocusHas) {
+          const hasNestedHas = r.type === 1 && origCss.includes(':has(');
+          if (!sel.includes(':has(') && !hasNestedHas) {
             if (r.cssRules && r.cssRules.length) walkTw(r);
             continue;
           }
-          let nextCss = patchFocusVisibleHas(origCss);
-          if (TW_DROP_HAS.some((k) => sel.includes(k))) {
-            try { parent.deleteRule(i); twHasPatches.push({ parent, i, origCss, replaced: 0 }); } catch {}
-            continue;
-          }
-          if (swapTwRule(parent, i, origCss, nextCss)) {
-            const ins = parent.cssRules?.[i];
-            if (ins?.cssRules && ins.cssRules.length) walkTw(ins);
-            continue;
-          }
+          const nextCss = patchHostCssHas(origCss);
+          if (nextCss !== origCss && !nextCss.includes(':has(') && swapTwRule(parent, i, origCss, nextCss)) continue;
           if (r.cssRules && r.cssRules.length) walkTw(r);
+          if (sel.includes(':has(') || (r.type === 1 && (r.cssText || '').includes(':has('))) {
+            try { parent.deleteRule(i); twHasPatches.push({ parent, i, origCss, replaced: 0 }); } catch {}
+          }
         }
       };
+      let didPatchTw = false;
       for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
         const sh = sheets[sIdx];
         if (!sh || sh.disabled || patchedHostSheets.has(sh)) continue;
@@ -3123,12 +3132,19 @@
         if (!rules || !rules.length) continue;
         patchedHostSheets.add(sh);
         if (isJetbox) walkJetbox(sh);
-        else walkTw(sh);
+        else { walkTw(sh); didPatchTw = true; }
+      }
+      if (didPatchTw) {
+        for (const n of qa(D, '[data-popup-open]')) {
+          const hw = findPoHost(n);
+          if (hw) sa(hw, 'data-ag-po', '1');
+        }
       }
     } catch {}
   };
   const restoreHostTailwindHas = () => {
     patchedHostSheets = new WeakSet();
+    qa(D, '[data-ag-po]').forEach((e) => ra(e, 'data-ag-po'));
     if (!twHasPatches.length) return;
     for (let k = twHasPatches.length - 1; k >= 0; k--) {
       const p = twHasPatches[k];
@@ -4436,6 +4452,11 @@
             else if (splitDragActive && an === 'style') bumpResizingPulse();
             continue;
           }
+          if (an === 'data-popup-open') {
+            const hw = findPoHost(tgt);
+            if (hw) runGuardedMut(() => togA(hw, 'data-ag-po', ha(tgt, 'data-popup-open') || !!qs(hw, '[data-popup-open]')));
+            continue;
+          }
           if (an === A_QA) {
             if (!isOwnPluginNode(tgt) && !isHoverCardNode(tgt)) dirtyFlags.c = anyRelevant = true;
             continue;
@@ -5017,7 +5038,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'hidden', 'aria-hidden', 'aria-expanded', 'data-state', 'data-status', 'data-ag-queued-act', 'data-selected', 'data-cascade-id', 'data-has-browser-hole', 'data-has-drawer-browser-hole'],
+      attributeFilter: ['class', 'hidden', 'aria-hidden', 'aria-expanded', 'data-state', 'data-popup-open', 'data-status', 'data-ag-queued-act', 'data-selected', 'data-cascade-id', 'data-has-browser-hole', 'data-has-drawer-browser-hole'],
     });
     for (const [evName, handler, opts] of DOC_LISTENERS) D.addEventListener(evName, handler, opts);
     syncCaretListeners(cfg.smoothCaret !== false);
@@ -5146,7 +5167,7 @@
         const a = 'data-ag-cs-' + s;
         qa(D, `[${a}]`).forEach((e) => ra(e, a));
       }
-      for (const a of ['data-has-sep', 'data-pv-warn', 'data-ag-sp-running', 'data-ag-quota-overlay', 'data-ag-quota-pos', 'data-ag-ms-hide']) qa(D, `[${a}]`).forEach((e) => ra(e, a));
+      for (const a of ['data-has-sep', 'data-pv-warn', 'data-ag-sp-running', 'data-ag-quota-overlay', 'data-ag-quota-pos', 'data-ag-ms-hide', 'data-ag-po']) qa(D, `[${a}]`).forEach((e) => ra(e, a));
       const coreOwnedSel = '#ag-codex-effort-slider-styles,#ag-prism-motion-off-css,#ag-prism-hoisted-host-md-css,#ag-prism-hoisted-host-md-rtl-css,#ag-prism-chat-veil,#ag-prism-img-lightbox,#ag-prism-md-modal,.ag-cs-ctx-menu,.ag-cs-ctx-toast,.ag-cs-home-panel,.ag-cs-home-panel-seat,.ag-cs-liftoff-veil,.ag-cs-sidebar-glide-pill,.ag-cs-pill-glide,.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-model-glyph,.ag-cs-panel-row-glyph,[data-testid="orchestrator-effort-bar"],.ag-cs-thinking-spark,.ag-cs-orbital-backdrop,.ag-cs-perf-backdrop,#' + SETTINGS_SEC_ID;
       const standaloneOwnedSel = '#ag-prism-omni-css,#ag-prism-settings-v101-css,#ag-prism-home-studio-css,#ag-prism-md-reader-css,.ag-omni-dock,.ag-omni-menu,.ag-prism-omni-menu,.ag-prism-omni-pane,.ag-cs-sb-more-wrap,[data-ag-prism-omni-owned="1"]';
       qa(D, keepStandalone ? coreOwnedSel : coreOwnedSel + ',' + standaloneOwnedSel).forEach((e) => e.remove());
