@@ -606,3 +606,51 @@ test('hover-action rows, aux tabs, project headers, and popups keep non-overlapp
   assert.match(composerCss, /& > div\.border-b\s*\{\s*position:\s*relative\s*!important;/, '03 composer attachments row must stay in-flow (relative) so it never overlaps home pickers');
   assert.equal(composerCss.includes('bottom: calc(100% + 6px)'), false, '03 must not absolutely float attachment strip into pickers above composer');
 });
+
+test('Wave 4 layout containment and native CSS ping steps() pacing stay intact', () => {
+  const baseLayoutCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '01-base-layout.css'), 'utf8');
+  const viewportBlock = extractCssBlock(baseLayoutCss, '& [data-testid="autoscroll-viewport"]');
+
+  let braceDepth = 0;
+  let directViewportDecls = '';
+  for (let i = 0; i < viewportBlock.length; i++) {
+    const ch = viewportBlock[i];
+    if (ch === '{') {
+      braceDepth += 1;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth -= 1;
+      continue;
+    }
+    if (braceDepth === 1) directViewportDecls += ch;
+  }
+  assert.match(
+    directViewportDecls,
+    /\bcontain\s*:\s*layout\s+style(?:\s*!important)?\s*;/,
+    '01-base-layout.css must declare contain: layout style directly on [data-testid="autoscroll-viewport"]'
+  );
+
+  const turnScope = /div\.flex\.items-start\s*>\s*div\.scroll-mt-4/.test(viewportBlock) ? viewportBlock : baseLayoutCss;
+  const turnContainBlock = extractCssBlock(turnScope, /div\.flex\.items-start\s*>\s*div\.scroll-mt-4/);
+  assert.match(
+    turnContainBlock,
+    /\bcontain\s*:\s*layout\s+style(?:\s*!important)?\s*;/,
+    '01-base-layout.css must declare contain: layout style on div.flex.items-start > div.scroll-mt-4'
+  );
+
+  const modalsCss = fs
+    .readFileSync(path.join(SRC_STYLES_DIR, '08-modals-motion.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const pingMatches = [...modalsCss.matchAll(/\.animate-ping\b/g)];
+  assert.ok(pingMatches.length >= 1, '08-modals-motion.css must style .animate-ping');
+  const pingHasSteps20 = pingMatches.some((m) => {
+    const block = extractCssBlock(modalsCss.slice(m.index), /\.animate-ping\b/);
+    return /\banimation(?:-timing-function)?\s*:[^;}]*\bsteps\(\s*20\s*\)/.test(block);
+  });
+  assert.equal(
+    pingHasSteps20,
+    true,
+    '08-modals-motion.css must pace .animate-ping with steps(20)'
+  );
+});

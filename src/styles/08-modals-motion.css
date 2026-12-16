@@ -124,6 +124,16 @@ html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"], [data-ag-lb-open="1"]):not(
   }
 }
 
+html[data-ag-cs-style]:not([data-ag-cs-motion="off"]) {
+  & .animate-ping:not(.ag-cs-smooth-caret) {
+    animation-timing-function: steps(20) !important;
+  }
+
+  & :is([class*="skeleton-shimmer"], .animate-skeleton):not(.ag-cs-smooth-caret) {
+    animation-timing-function: steps(30) !important;
+  }
+}
+
 html[data-ag-cs-style] {
   & .animate-spin:not(svg) {
     animation-name: ag-cs-orbit-spin !important;

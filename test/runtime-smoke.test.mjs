@@ -1976,3 +1976,181 @@ test('Wave 3 perf regressions: agy-slate freeze CLI path, bottom-3 dirty Worked-
     }
   }
 });
+
+test('Wave 4 perf regressions: single-batch pumpUnfoldQueue, null-origin lens guard, and ui-runtime source invariants', () => {
+  // 1) stream-choreography: 8 closed worked-for triggers click bottom 3 synchronously (hasPendingUnfolds() === true),
+  //    then 1 rAF + 1 queued setTimeout drains all remaining 5 in a single pumpUnfoldQueue batch (hasPendingUnfolds() === false);
+  //    measureNewLensOverlays() returns [] when heroState.lastTriggerOrigin is null.
+  {
+    const choreoSrc = fs.readFileSync(path.join(ROOT_DIR, 'stream-choreography.js'), 'utf8');
+    const { doc, bodyEl } = createMiniDom();
+    const convView = doc.createElement('div');
+    convView.setAttribute('data-testid', 'conversation-view');
+    bodyEl.appendChild(convView);
+
+    const clickLog = [];
+    for (let i = 1; i <= 8; i++) {
+      const btn = doc.createElement('button');
+      btn.setAttribute('data-testid', 'worked-for-collapsible');
+      btn.setAttribute('aria-expanded', 'false');
+      const id = `wf-${i}`;
+      btn.id = id;
+      btn.click = () => {
+        clickLog.push(id);
+        btn.setAttribute('aria-expanded', 'true');
+      };
+      convView.appendChild(btn);
+    }
+
+    const overlayEl = doc.createElement('div');
+    overlayEl.className = 'agy-overlay';
+    let overlayRectCalls = 0;
+    overlayEl.getBoundingClientRect = () => {
+      overlayRectCalls += 1;
+      return { left: 10, top: 10, width: 200, height: 120 };
+    };
+    bodyEl.appendChild(overlayEl);
+
+    const rafQueue = [];
+    const timerQueue = [];
+    let nextTimerId = 1;
+    const markTasks = [];
+    const sandbox = {
+      window: null,
+      globalThis: null,
+      document: doc,
+      performance: { now: () => 100 },
+      requestAnimationFrame: (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      },
+      cancelAnimationFrame: () => {},
+      setTimeout: (fn, ms) => {
+        const id = nextTimerId++;
+        timerQueue.push({ id, fn, ms });
+        return id;
+      },
+      clearTimeout: (id) => {
+        const idx = timerQueue.findIndex((t) => t.id === id);
+        if (idx >= 0) timerQueue.splice(idx, 1);
+      },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(choreoSrc, sandbox);
+
+    const ctl = sandbox.__agPrismStreamChoreography.createStreamChoreographyController({
+      isDestroyed: () => false,
+      isMotionStandardOrUltra: () => true,
+      isConvRunning: () => false,
+      setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+      runGuardedMut: (fn) => fn(),
+      markTask: (name) => markTasks.push(name),
+    });
+
+    try {
+      assert.equal(ctl.hasPendingUnfolds(), false, 'hasPendingUnfolds() must be false initially');
+      ctl.syncWorkedForAutoUnfold();
+      assert.deepEqual(clickLog, ['wf-8', 'wf-7', 'wf-6'], 'syncWorkedForAutoUnfold() must click bottom 3 triggers synchronously');
+      assert.equal(ctl.hasPendingUnfolds(), true, 'hasPendingUnfolds() must be true while 5 overflow triggers await rAF');
+      assert.equal(rafQueue.length, 1, 'overflow 5 triggers must schedule 1 rAF');
+      assert.equal(timerQueue.length, 0);
+
+      rafQueue.shift()();
+      assert.equal(rafQueue.length, 0);
+      assert.equal(timerQueue.length, 1, '1 rAF must schedule 1 queued setTimeout for pumpUnfoldQueue');
+      assert.equal(timerQueue[0].ms, 0, 'pumpUnfoldQueue setTimeout delay must be 0ms');
+      assert.equal(ctl.hasPendingUnfolds(), true, 'hasPendingUnfolds() must stay true while pump timer is queued');
+
+      timerQueue.shift().fn();
+      assert.deepEqual(
+        clickLog,
+        ['wf-8', 'wf-7', 'wf-6', 'wf-5', 'wf-4', 'wf-3', 'wf-2', 'wf-1'],
+        '1 queued setTimeout must drain all remaining 5 triggers in a single pumpUnfoldQueue batch'
+      );
+      assert.equal(rafQueue.length, 0, 'single-batch drain must not schedule another rAF');
+      assert.equal(timerQueue.length, 0, 'single-batch drain must not schedule another setTimeout');
+      assert.equal(ctl.hasPendingUnfolds(), false, 'hasPendingUnfolds() must become false after single-batch drain');
+      assert.ok(markTasks.includes('autoUnfold'), 'pumpUnfoldQueue must attribute single-batch unfold via markTask');
+
+      assert.equal(ctl.heroState.lastTriggerOrigin, null);
+      assert.deepEqual(
+        Array.from(ctl.measureNewLensOverlays()),
+        [],
+        'measureNewLensOverlays() must return [] when heroState.lastTriggerOrigin is null'
+      );
+      assert.equal(overlayRectCalls, 0, 'measureNewLensOverlays() must skip scanning overlays when heroState.lastTriggerOrigin is null');
+    } finally {
+      ctl.destroy();
+    }
+  }
+
+  // 2) ui-runtime.js source invariants
+  {
+    const uiRuntimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+
+    const hoverIdx = uiRuntimeSrc.indexOf('const isHoverCardNode =');
+    assert.ok(hoverIdx >= 0, 'isHoverCardNode must exist in ui-runtime.js');
+    const compTidsIdx = uiRuntimeSrc.indexOf('const COMP_TIDS =', hoverIdx);
+    assert.ok(compTidsIdx > hoverIdx, 'COMP_TIDS must follow isHoverCardNode in ui-runtime.js');
+    let hoverSlice = uiRuntimeSrc.slice(Math.max(0, hoverIdx - 250), compTidsIdx);
+    const seenConsts = new Set();
+    for (const idMatch of hoverSlice.matchAll(/\b([A-Z][A-Z0-9_]{2,})\b/g)) {
+      const cname = idMatch[1];
+      if (seenConsts.has(cname)) continue;
+      seenConsts.add(cname);
+      const decl = new RegExp(`const\\s+${cname}\\s*=[^;\\n]+;`).exec(uiRuntimeSrc);
+      if (decl) hoverSlice += '\n' + decl[0];
+    }
+    assert.match(hoverSlice, /data-tooltip-popup/, 'isHoverCardNode must recognize data-tooltip-popup');
+    assert.match(
+      hoverSlice,
+      /\[role=["']tooltip["']\]|['"]role['"]\s*\)\s*===\s*['"]tooltip['"]/,
+      'isHoverCardNode must recognize role="tooltip"'
+    );
+
+    const measureStart = uiRuntimeSrc.indexOf('const measureSyncPhase =');
+    assert.ok(measureStart >= 0, 'measureSyncPhase must exist in ui-runtime.js');
+    const measureEnd = uiRuntimeSrc.indexOf('\n  };', measureStart);
+    assert.ok(measureEnd > measureStart, 'measureSyncPhase closing brace must exist');
+    const measureSlice = uiRuntimeSrc.slice(measureStart, measureEnd + 4);
+    const ovStmtMatch = /const\s+ovCenterPlans\s*=[^;]+;/.exec(measureSlice);
+    assert.ok(ovStmtMatch, 'measureSyncPhase must compute ovCenterPlans');
+    assert.match(ovStmtMatch[0], /measureOverviewChatCenter/, 'ovCenterPlans must invoke measureOverviewChatCenter');
+    assert.match(ovStmtMatch[0], /\bflags\.ov\b/, 'measureSyncPhase must gate measureOverviewChatCenter on flags.ov');
+    assert.equal(/\bflags\.o\b/.test(ovStmtMatch[0]), false, 'measureSyncPhase must not gate measureOverviewChatCenter on flags.o');
+
+    const veilStart = uiRuntimeSrc.indexOf('const armChatSwitchVeil =');
+    assert.ok(veilStart >= 0, 'armChatSwitchVeil must exist in ui-runtime.js');
+    const veilEnd = uiRuntimeSrc.indexOf('const twHasPatches =', veilStart);
+    assert.ok(veilEnd > veilStart, 'twHasPatches must follow armChatSwitchVeil');
+    const veilSlice = uiRuntimeSrc.slice(veilStart, veilEnd);
+    assert.match(veilSlice, /streamChoreoCtl\.hasPendingUnfolds\b/, 'armChatSwitchVeil must check streamChoreoCtl.hasPendingUnfolds');
+    assert.equal(
+      veilSlice.includes('if (sawChange && !hasClosedWf)'),
+      false,
+      'armChatSwitchVeil must hold veil until pending unfolds finish rather than checking !hasClosedWf alone'
+    );
+
+    const syncSheetsStart = uiRuntimeSrc.indexOf('const syncDeferredStyleSheets =');
+    assert.ok(syncSheetsStart >= 0, 'syncDeferredStyleSheets must exist in ui-runtime.js');
+    const syncSheetsEnd = uiRuntimeSrc.indexOf('const runSync =', syncSheetsStart);
+    assert.ok(syncSheetsEnd > syncSheetsStart, 'runSync must follow syncDeferredStyleSheets');
+    const syncSheetsSlice = uiRuntimeSrc.slice(syncSheetsStart, syncSheetsEnd);
+    assert.equal(
+      syncSheetsSlice.includes('[role="dialog"]'),
+      false,
+      'syncDeferredStyleSheets must not disable settings CSS when [role="dialog"] closes'
+    );
+    assert.equal(
+      /syncDeferredSheetState\(\s*['"]ag-prism-settings-v101-css['"]\s*,\s*false\b/.test(syncSheetsSlice),
+      false,
+      'syncDeferredStyleSheets must never disable ag-prism-settings-v101-css'
+    );
+    assert.match(
+      syncSheetsSlice,
+      /syncDeferredSheetState\(\s*['"]ag-prism-settings-v101-css['"]\s*,\s*(?:true|!0)\s*\)/,
+      'syncDeferredStyleSheets must keep ag-prism-settings-v101-css enabled'
+    );
+  }
+});

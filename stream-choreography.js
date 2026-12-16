@@ -35,7 +35,7 @@
     if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
   };
   const ST = (fn, ms) => setTimeout(fn, ms);
-  const CT = (id) => clearTimeout(id), isFin = Number.isFinite;
+  const CT = (id) => clearTimeout(id), isFin = Number.isFinite, isFn = (v) => typeof v === 'function';
 
   const createStreamChoreographyController = ({
     isDestroyed,
@@ -47,6 +47,7 @@
     buildBrandMarkSvg,
     notifyMascot,
     onAsyncUnfold,
+    markTask,
   }) => {
     let hydrateRaf = 0;
     let sparkQueue = [];
@@ -355,10 +356,14 @@
     };
 
     const WF_KEEP = 'data-ag-wf-keep', WF_SEL = '[data-testid="worked-for-collapsible"]';
-    const guardMut = (f) => (typeof runGuardedMut === 'function' ? runGuardedMut(f) : f());
+    const guardMut = (f) => (isFn(runGuardedMut) ? runGuardedMut(f) : f());
     const setWfKeep = (e, on) => guardMut(() => (on ? sa(e, WF_KEEP, '1') : ra(e, WF_KEEP)));
 
     const clearWorkedForAutoUnfoldAttrs = () => {
+      if (unfoldTimer) { CT(unfoldTimer); unfoldTimer = 0; }
+      if (unfoldNextRaf) { cAF(unfoldNextRaf); unfoldNextRaf = 0; }
+      unfoldQueue = [];
+      queuedSet = new WeakSet();
       const d = docOf();
       if (!d) return;
       for (const a of ['data-ag-cs-auto-unfolded', 'data-ag-cs-outer-open', WF_KEEP]) {
@@ -375,7 +380,7 @@
     };
 
     const tryClickUnfoldBtn = (cb, unfoldedNodes, seenScopes) => {
-      if (!cb || !isConn(cb) || clHas(cb, 'hidden') || ga(cb, 'aria-expanded') !== 'false' || typeof cb.click !== 'function') {
+      if (!cb || !isConn(cb) || clHas(cb, 'hidden') || ga(cb, 'aria-expanded') !== 'false' || !isFn(cb.click)) {
         return false;
       }
       const now = Date.now();
@@ -399,6 +404,18 @@
       return true;
     };
 
+    const scheduleUnfoldPump = () => {
+      if (isDestroyed() || !unfoldQueue.length || unfoldTimer || unfoldNextRaf) return;
+      if (typeof requestAnimationFrame === 'function') {
+        unfoldNextRaf = rAF(() => {
+          unfoldNextRaf = 0;
+          if (!isDestroyed() && unfoldQueue.length > 0 && !unfoldTimer) unfoldTimer = ST(pumpUnfoldQueue, 0);
+        });
+      } else {
+        unfoldTimer = ST(pumpUnfoldQueue, 0);
+      }
+    };
+
     const pumpUnfoldQueue = () => {
       unfoldTimer = 0;
       if (isDestroyed() || unfoldQueue.length === 0) {
@@ -406,34 +423,27 @@
         queuedSet = new WeakSet();
         return;
       }
-      let budget = 1;
+      let budget = 24;
       const t0 = nowOf();
       const clickedParents = [];
       const seenScopes = new Set();
-      while (unfoldQueue.length > 0 && budget > 0 && nowOf() - t0 < 4) {
+      let didClick = false;
+      while (unfoldQueue.length > 0 && budget > 0 && nowOf() - t0 < 24) {
         const cb = unfoldQueue.pop();
         if (cb) queuedSet.delete(cb);
         if (tryClickUnfoldBtn(cb, clickedParents, seenScopes)) {
+          didClick = true;
           budget--;
         }
       }
-      if (clickedParents.length > 0 && !isDestroyed() && typeof onAsyncUnfold === 'function') {
+      if (clickedParents.length > 0 && !isDestroyed() && isFn(onAsyncUnfold)) {
         try {
           onAsyncUnfold(clickedParents, t0);
         } catch {}
+      } else if (didClick && !isDestroyed() && isFn(markTask)) {
+        markTask('autoUnfold', t0);
       }
-      if (unfoldQueue.length > 0 && !isDestroyed()) {
-        if (typeof requestAnimationFrame === 'function') {
-          unfoldNextRaf = rAF(() => {
-            unfoldNextRaf = 0;
-            if (!isDestroyed() && unfoldQueue.length > 0 && !unfoldTimer) {
-              unfoldTimer = ST(pumpUnfoldQueue, 28);
-            }
-          });
-        } else {
-          unfoldTimer = ST(pumpUnfoldQueue, 28);
-        }
-      }
+      scheduleUnfoldPump();
     };
 
     const processOuterWf = (btn, pendingClicks) => {
@@ -449,7 +459,7 @@
         if (queuedSet.has(btn)) return;
         const st = btn.__agWfSt;
         if (st && st.n >= 3 && Date.now() - st.t <= 2000) { setWfKeep(btn, 1); return; }
-        if (typeof btn.click === 'function') pendingClicks.push(btn);
+        if (isFn(btn.click)) pendingClicks.push(btn);
       }
     };
 
@@ -474,18 +484,7 @@
           unfoldQueue.push(b);
         }
       }
-      if (!unfoldTimer && !unfoldNextRaf && unfoldQueue.length > 0) {
-        if (hasRaf) {
-          unfoldNextRaf = rAF(() => {
-            unfoldNextRaf = 0;
-            if (!isDestroyed() && unfoldQueue.length > 0 && !unfoldTimer) {
-              unfoldTimer = ST(pumpUnfoldQueue, 28);
-            }
-          });
-        } else {
-          unfoldTimer = ST(pumpUnfoldQueue, 28);
-        }
-      }
+      scheduleUnfoldPump();
       return unfoldedNodes.length > 0 ? unfoldedNodes : null;
     };
 
@@ -539,7 +538,7 @@
     const sampleHomeComposerRect = () => null;
 
     const setAttrSafe = (el, k, v) =>
-      typeof setAttrIfChanged === 'function' ? setAttrIfChanged(el, k, v) : ga(el, k) !== v && sa(el, k, v);
+      isFn(setAttrIfChanged) ? setAttrIfChanged(el, k, v) : ga(el, k) !== v && sa(el, k, v);
 
     const getSidebarRowCid = (row) =>
       String(ga(row, 'data-cascade-id') || ga(qs(row, 'a[href]'), 'href') || ga(row, 'data-conversation-id') || '').trim();
@@ -935,6 +934,7 @@
     const measureNewLensOverlays = () => {
       const d = docOf();
       if (!isMotionStandardOrUltra() || !d) return [];
+      if (!isFreshTriggerOrigin(heroState.lastTriggerOrigin)) return [];
       const cands = new Set([
         ...qsa(d, '.agy-overlay, .agy-fastpick, [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]'),
       ]);
@@ -947,7 +947,6 @@
         if (!ha(ov, 'data-hover-card-popup') && !seenOverlays.has(ov)) freshNew.push(ov);
       }
       if (freshNew.length === 0) return [];
-      // 仅在真有新浮层弹出时才懒测距点击源，消除普通正文点击时的同步回流
       const trig = resolveTriggerOriginCoords(heroState.lastTriggerOrigin);
       const out = [];
       for (const ov of freshNew) {
@@ -1052,6 +1051,7 @@
       isEntryMotionSuppressed: () => suppressEntryMotionUntil > nowOf(),
       isStreamMutating: () => false,
       hasStreamObserver: () => false,
+      hasPendingUnfolds: () => Boolean(unfoldQueue.length > 0 || unfoldTimer || unfoldNextRaf),
       destroy,
     };
   };

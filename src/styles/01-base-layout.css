@@ -173,8 +173,13 @@ html[data-ag-cs-style] {
     -webkit-mask-image: none !important;
     will-change: scroll-position;
     transition: none !important;
+    contain: layout style;
 
     & > div > div > div {
+      contain: layout style;
+    }
+
+    & div.flex.items-start > div.scroll-mt-4 {
       contain: layout style;
     }
 
