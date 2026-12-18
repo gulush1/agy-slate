@@ -654,3 +654,43 @@ test('Wave 4 layout containment and native CSS ping steps() pacing stay intact',
     '08-modals-motion.css must pace .animate-ping with steps(20)'
   );
 });
+
+test('AG 2.41.3 regressions: nested Base UI submenu positioners stay visible and model trigger label keeps descenders unclipped', () => {
+  const overlaysCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '06-overview-overlays.css'), 'utf8');
+  const composerCss = fs.readFileSync(path.join(SRC_STYLES_DIR, '03-composer-effort.css'), 'utf8');
+
+  const groupPresLine = overlaysCss
+    .split(/\r?\n/)
+    .find((line) => line.includes('[role="group"]:not([data-testid="model-selector-plan-locked-group"]) > div[role="presentation"]'));
+  assert.ok(groupPresLine, '06-overview-overlays.css must contain the overlay group header hide selector');
+  for (const guard of [
+    ':not([data-nested])',
+    ':not([data-side])',
+    ':not([data-align])',
+    ':not([data-open])',
+    ':not([data-closed])',
+    ':not([style*="transform"])',
+    ':not([style*="position:"])',
+  ]) {
+    assert.ok(
+      groupPresLine.includes(guard),
+      `06-overview-overlays.css group header hide rule must exclude Base UI submenu positioners (${guard})`
+    );
+  }
+
+  for (const selRe of [
+    /& \[data-testid="model-selector-trigger"\] > span:not\(\.ag-cs-model-glyph\)/,
+    /&\[data-t~="1"\] \[data-testid="model-selector-trigger"\] > span:not\(\.ag-cs-model-glyph\)/,
+    /& \[data-testid="permissions-selector-trigger"\] > span/,
+    /&\[data-t~="2"\] \[data-testid="permissions-selector-trigger"\] > span/,
+  ]) {
+    const block = extractCssBlock(composerCss, selRe);
+    assert.match(block, /\boverflow-x\s*:\s*clip\s*!important\s*;/, `${selRe} must clip only horizontally`);
+    assert.match(block, /\boverflow-y\s*:\s*visible\s*!important\s*;/, `${selRe} must keep vertical descenders visible`);
+    assert.equal(
+      /\boverflow\s*:\s*hidden\b/.test(block),
+      false,
+      `${selRe} must not force overflow: hidden (clips AG 2.41.3 text-box trimmed descenders)`
+    );
+  }
+});

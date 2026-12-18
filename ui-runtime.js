@@ -10,7 +10,7 @@
   const LEGACY_API_VERSION = 3;
   const CODE_HASH = initialConfig?.codeHash || '';
 
-  for (const k of ['__agTokenHud']) { try { W[k]?.destroy?.(); } catch {} delete W[k]; }
+  try { W.__agTokenHud?.destroy?.(); } catch {} delete W.__agTokenHud;
   const existingRuntime = W.__agPrism || W.__agClaudeStyle;
   if (existingRuntime && existingRuntime.version === VERSION && (!CODE_HASH || existingRuntime.codeHash === CODE_HASH)) {
     existingRuntime.refreshConfig(initialConfig);
@@ -18,13 +18,8 @@
   }
   let prevSbCollapsedOnReload = false;
   try {
-    const prevPane = D?.querySelector?.('[data-testid="sidebar-split"] > div.flex');
-    const prevSplit = D?.querySelector?.('[data-testid="sidebar-split"]');
-    prevSbCollapsedOnReload = Boolean(
-      prevPane?.getAttribute?.('data-ag-cs-sidebar-collapsed') === '1' ||
-      D?.documentElement?.getAttribute?.('data-ag-cs-sidebar-collapsed') === '1' ||
-      prevSplit?.getAttribute?.('data-ag-cs-sidebar-collapsed') === '1'
-    );
+    const sbA = 'data-ag-cs-sidebar-collapsed', sbSel = '[data-testid="sidebar-split"]';
+    prevSbCollapsedOnReload = [D?.querySelector?.(`${sbSel} > div.flex`), D?.documentElement, D?.querySelector?.(sbSel)].some((e) => e?.getAttribute?.(sbA) === '1');
   } catch {}
   if (isAry(GT.__agCsCleanups)) {
     while (GT.__agCsCleanups.length) {
@@ -853,7 +848,7 @@
           const ts = Number.isFinite(t0) ? t0 : freezeNowMs();
           runGuardedMut(() => {
             stampCollapsibleBodies(nodes);
-            streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+            syncSparksNow();
           });
           markPrismTask('autoUnfold', ts);
         },
@@ -1157,6 +1152,7 @@
     }
   };
 
+  const MD_CSS_ID = 'ag-prism-md-reader-css';
   const syncDeferredSheetState = (id, shouldEnable) => {
     const el = byId(id);
     if (!el) return;
@@ -1438,8 +1434,7 @@
       const qPos = (ga(qOv?.[K_PE], 'role') === 'presentation' ? qOv[K_PE] : null) || cl(quotaPanel, 'div[role="presentation"]');
       if (qPos) setAttrIfChanged(qPos, 'data-ag-quota-pos', '1');
     } else {
-      qa(D, '[data-ag-quota-overlay]').forEach((el) => ra(el, 'data-ag-quota-overlay'));
-      qa(D, '[data-ag-quota-pos]').forEach((el) => ra(el, 'data-ag-quota-pos'));
+      qa(D, '[data-ag-quota-overlay], [data-ag-quota-pos]').forEach((el) => { ra(el, 'data-ag-quota-overlay'); ra(el, 'data-ag-quota-pos'); });
     }
   };
 
@@ -1564,6 +1559,7 @@
   };
 
   let latestPrimaryModelInfo = null, latestPaneModelMap = new Map();
+  function syncSparksNow() { streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true); }
   const POPUP_MENU_SEL = '[data-testid="permissions-menu"], [data-testid="slash-command-menu"], [data-testid="fastpick"], .agy-fastpick';
   const trackedPopupEls = new Set();
   const isPopupMenuEl = (el) => {
@@ -3119,7 +3115,11 @@
           try { rules = sh.cssRules; } catch { continue; }
           if (!rules || !rules.length || patchedHostSheets.get(sh) === rules[0]) continue;
           if (isJetbox) walkJetbox(sh);
-          else { walkTw(sh); if (!pass) didPatchTw = true; }
+          else {
+            const prevPatches = twHasPatches.length;
+            walkTw(sh);
+            if (!pass || twHasPatches.length > prevPatches) didPatchTw = true;
+          }
           if (sh.cssRules?.[0]) patchedHostSheets.set(sh, sh.cssRules[0]);
         }
       }
@@ -3692,7 +3692,7 @@
     const homeEnable = !!(inHeroNow && cfg.homeLayout === 'studio');
     syncDeferredSheetState('ag-prism-home-studio-css', homeEnable);
     syncDeferredSheetState('ag-prism-studio-v101-css', homeEnable);
-    syncDeferredSheetState('ag-prism-md-reader-css', true);
+    syncDeferredSheetState(MD_CSS_ID, true);
   };
 
   const runSync = (forceFull = false) => {
@@ -3740,10 +3740,9 @@
     // ── Phase 2: Pure Mutate ──
     runGuardedMut(() => {
       applyRootAttrs(effectiveFull);
+      syncDeferredStyleSheets(measured);
       if (actualRouteJump) {
-        for (const a of ['data-ag-cs-stage-glide', 'data-ag-cs-sonar', 'data-ag-cs-caustic']) {
-          qa(D, `[${a}]`).forEach((el) => ra(el, a));
-        }
+        for (const a of ['data-ag-cs-stage-glide', 'data-ag-cs-sonar', 'data-ag-cs-caustic']) qa(D, `[${a}]`).forEach((el) => ra(el, a));
         clearModelPosLock();
       }
       if (effectiveFull || flags.m) {
@@ -3785,7 +3784,7 @@
       if (flags.f || flags.c || modelOverlayChanged) {
         syncComposers(measured, deferHeavyConvWork, forceSparks);
       } else if (!deferHeavyConvWork && (flags.tk || flags.r)) {
-        streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+        syncSparksNow();
       }
       if (flags.f || flags.r || flags.s || flags.c) {
         streamChoreoCtl.syncHeroRouteChoreography?.(measured);
@@ -3832,7 +3831,7 @@
             runGuardedMut(() => {
               stampBgCmdWrap(convNow);
               stampCollapsibleBodies(convNow);
-              streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+              syncSparksNow();
               streamChoreoCtl.syncDualStreamEngine?.();
               streamChoreoCtl.syncHeroCCaustics?.(hdrs);
             });
@@ -3849,7 +3848,7 @@
             if (unfolded) {
               runGuardedMut(() => {
                 stampCollapsibleBodies(isAry(unfolded) ? unfolded : D);
-                streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+                syncSparksNow();
               });
             }
             markPrismTask('autoUnfold', t0);
@@ -3859,7 +3858,6 @@
       if (flags.f || flags.g) {
         ensureSettingsSection();
       }
-      syncDeferredStyleSheets(measured);
       let pbH;
       if (flags.f || flags.r || flags.t || (flags.c && (!(pbH = pulseBridgeInst?.getActiveHost?.()) || pbH[K_IC] === false))) {
         ensurePulseBridge(!!(flags.f || flags.t));
@@ -3882,7 +3880,7 @@
       if (unfolded) {
         runGuardedMut(() => {
           stampCollapsibleBodies(Array.isArray(unfolded) ? unfolded : D);
-          streamChoreoCtl.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap, true);
+          syncSparksNow();
         });
       }
     }
@@ -4015,8 +4013,8 @@
   const onWinWheelFreeze = (ev) => {
     try {
       if (destroyed) return;
-      wheelGuardUntil = freezeNowMs() + 135;
-      if (ev) { wheelGuardX = Number(ev.clientX); wheelGuardY = Number(ev.clientY); }
+      const cx = Number(ev?.clientX), cy = Number(ev?.clientY), ok = Number.isFinite(cx) && Number.isFinite(cy);
+      wheelGuardUntil = ok ? freezeNowMs() + 135 : 0; wheelGuardX = ok ? cx : -9999; wheelGuardY = ok ? cy : -9999;
       armFreezeProbe('wheel', ev?.target);
     } catch {}
   };
@@ -4024,7 +4022,7 @@
     try {
       if (destroyed || !(wheelGuardUntil > 0)) return;
       if (freezeNowMs() >= wheelGuardUntil) { wheelGuardUntil = 0; return; }
-      if (ev && Number.isFinite(wheelGuardX) && (Math.abs(Number(ev.clientX) - wheelGuardX) >= 2 || Math.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
+      if (ev && (!Number.isFinite(wheelGuardX) || !Number.isFinite(wheelGuardY) || Math.abs(Number(ev.clientX) - wheelGuardX) >= 2 || Math.abs(Number(ev.clientY) - wheelGuardY) >= 2)) {
         wheelGuardUntil = 0;
         return;
       }
@@ -4369,6 +4367,7 @@
   const CARET_NAV_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Backspace', 'Delete', 'Enter']);
   const LAYOUT_TRANS_PROPS = new Set(['height', 'max-height', 'min-height', 'width', 'padding', 'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'margin', 'margin-top', 'margin-bottom', 'flex-basis', 'grid-template-rows']);
 
+  const isDirectEdit = (el) => !!(el && (el.contentEditable === 'true' || ga(el, 'contenteditable') === 'true' || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT'));
   const onDocCaretEvent = (ev) => {
     try {
       const type = ev?.type || '';
@@ -4378,7 +4377,7 @@
       if (type === 'keydown' && ev?.key && MODIFIER_ONLY_KEYS.has(ev.key)) return;
       if (type === 'scroll' || type === 'selectionchange' || type === 'keydown' || type === 'keyup' || type === 'mouseup') {
         const ae = D.activeElement;
-        if (!ae || (ae.contentEditable !== 'true' && ga(ae, 'contenteditable') !== 'true' && ae.tagName !== 'TEXTAREA' && ae.tagName !== 'INPUT')) return;
+        if (!isDirectEdit(ae)) return;
         if (!cl(ae, S_IB)) return;
         if (type === 'scroll') {
           const st = ev?.target;
@@ -4399,8 +4398,7 @@
       const t = ev?.target;
       if (!t || clHas(t, 'ag-cs-smooth-caret')) return;
       if (ev?.propertyName && !LAYOUT_TRANS_PROPS.has(ev.propertyName)) return;
-      const ae = D.activeElement;
-      if (!ae || (ae.contentEditable !== 'true' && ga(ae, 'contenteditable') !== 'true' && ae.tagName !== 'TEXTAREA' && ae.tagName !== 'INPUT')) return;
+      if (!isDirectEdit(D.activeElement)) return;
       if (cl(t, S_IB)) smoothCaretCtl.queue(false, false, false);
     } catch {}
   };
@@ -4599,48 +4597,40 @@
     agentStateCaret: { easing: 'steps(2)', syncPhase: false, infiniteOnly: true },
   };
   const pacedAnimOriginals = new WeakMap();
-  const paceAnimationEffect = (anim) => {
-    if (destroyed || !isFn(anim?.effect?.updateTiming)) return;
-    const name = anim.animationName;
-    if (!name) {
-      if (!isFn(anim.effect.getTiming)) return;
-      try {
-        const cur = anim.effect.getTiming();
-        if (!cur || (cur.iterations !== Infinity && cur.iterations !== 'Infinity')) return;
-        if (cur.easing && cur.easing !== 'linear') return;
-        if (!pacedAnimOriginals.has(anim)) {
-          pacedAnimOriginals.set(anim, { duration: cur.duration, easing: cur.easing });
-        }
-        anim.effect.updateTiming({ easing: 'steps(20)' });
-      } catch {}
-      return;
-    }
-    const spec = STEPPED_ANIM_PACER[name];
-    if (!spec || spec.css) return;
+  const planAnimationPace = (anim) => {
+    const ef = anim?.effect;
+    if (destroyed || !isFn(ef?.updateTiming)) return null;
+    const n = anim.animationName, sp = n ? STEPPED_ANIM_PACER[n] : null, hasGt = isFn(ef.getTiming);
+    if ((n && (!sp || sp.css)) || (!n && !hasGt)) return null;
     try {
-      const cur = isFn(anim.effect.getTiming) ? anim.effect.getTiming() : null;
-      if (spec.infiniteOnly && cur && cur.iterations !== Infinity && cur.iterations !== 'Infinity') return;
-      if (!pacedAnimOriginals.has(anim)) {
-        pacedAnimOriginals.set(anim, {
-          easing: cur?.easing || 'linear',
-          duration: cur?.duration,
-        });
-      }
-      const patch = {};
-      if (!cur || cur.easing !== spec.easing) patch.easing = spec.easing;
-      if (spec.duration && (!cur || cur.duration !== spec.duration)) patch.duration = spec.duration;
-      if (patch.easing !== undefined || patch.duration !== undefined) {
-        anim.effect.updateTiming(patch);
-      }
-      if (spec.syncPhase && anim.playState === 'running' && anim.startTime !== 0) {
-        anim.startTime = 0;
-      }
+      const cur = hasGt ? ef.getTiming() : null, inf = cur && (cur.iterations === Infinity || cur.iterations === 'Infinity');
+      if (!n) return (!inf || (cur.easing && cur.easing !== 'linear')) ? null : { anim, cur, patch: { easing: 'steps(20)' }, syncPhase: false };
+      if (sp.infiniteOnly && cur && !inf) return null;
+      const p = {};
+      if (!cur || cur.easing !== sp.easing) p.easing = sp.easing;
+      if (sp.duration && (!cur || cur.duration !== sp.duration)) p.duration = sp.duration;
+      const hp = p.easing !== undefined || p.duration !== undefined, ns = !!(sp.syncPhase && anim.playState === 'running' && anim.startTime !== 0);
+      return hp || ns ? { anim, cur, patch: hp ? p : null, syncPhase: ns } : null;
+    } catch {}
+    return null;
+  };
+  const applyAnimationPace = (plan) => {
+    if (destroyed || !plan) return;
+    const { anim, cur, patch, syncPhase } = plan;
+    try {
+      if (!pacedAnimOriginals.has(anim)) pacedAnimOriginals.set(anim, { easing: cur?.easing || 'linear', duration: cur?.duration });
+      if (patch) anim.effect.updateTiming(patch);
+      if (syncPhase) anim.startTime = 0;
     } catch {}
   };
   const paceExistingAnimations = () => {
     if (destroyed || !isFn(D.getAnimations)) return;
     const t0 = freezeNowMs();
-    try { for (const a of D.getAnimations({ subtree: true })) paceAnimationEffect(a); } catch {}
+    try {
+      const anims = D.getAnimations({ subtree: true }), plans = [];
+      for (let i = 0; i < anims.length; i++) { const plan = planAnimationPace(anims[i]); if (plan) plans.push(plan); }
+      for (let i = 0; i < plans.length; i++) applyAnimationPace(plans[i]);
+    } catch {}
     markPrismTask('animPace', t0);
   };
   const restoreSteppedAnimations = () => {
@@ -4664,15 +4654,20 @@
     const t0 = freezeNowMs();
     const batch = AF(pendingAnimEls);
     pendingAnimEls.clear();
+    const plans = [];
     for (let b = 0; b < batch.length; b++) {
       const el = batch[b];
       if (!el || el.isConnected === false || !isFn(el.getAnimations)) continue;
       try {
         let anims = el.getAnimations();
         if (!anims || !anims.length) anims = el.getAnimations({ subtree: true });
-        for (let i = 0; i < anims.length; i++) paceAnimationEffect(anims[i]);
+        for (let i = 0; i < anims.length; i++) {
+          const plan = planAnimationPace(anims[i]);
+          if (plan) plans.push(plan);
+        }
       } catch {}
     }
+    for (let i = 0; i < plans.length; i++) applyAnimationPace(plans[i]);
     markPrismTask('animPace', t0);
   };
   const onDocAnimStart = (ev) => {
@@ -4897,7 +4892,7 @@
     } catch {}
   };
 
-  const hasMdReaderCss = () => !!(byId('ag-prism-md-reader-css'));
+  const hasMdReaderCss = () => !!(byId(MD_CSS_ID));
 
   const onLazyMdClick = (ev) => {
     if (destroyed || (mdReaderCtl && hasMdReaderCss()) || !ev || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
@@ -4956,7 +4951,7 @@
     const queued = pendingMdCalls.splice(0, pendingMdCalls.length);
     const target = pendingMdClickTarget;
     pendingMdClickTarget = null;
-    syncDeferredSheetState('ag-prism-md-reader-css', true);
+    syncDeferredSheetState(MD_CSS_ID, true);
     for (const [method, args] of queued) {
       try { mdReaderCtl[method]?.(...args); } catch {}
     }
@@ -4989,7 +4984,7 @@
   const detachMdReader = () => resetMdReader(true);
   const callMd = (m, args) => {
     if (destroyed) return Promise.resolve();
-    syncDeferredSheetState('ag-prism-md-reader-css', true);
+    syncDeferredSheetState(MD_CSS_ID, true);
     if (mdReaderCtl && hasMdReaderCss()) return mdReaderCtl[m]?.(...args);
     pendingMdCalls.push([m, args]);
     requestMdReaderChannel();

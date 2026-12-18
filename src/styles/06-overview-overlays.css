@@ -701,7 +701,7 @@ html[data-ag-cs-style] {
 
   & :is(
     [data-testid="model-selector-header"],
-    .agy-overlay:not([data-ag-quota-overlay="1"]) [role="group"]:not([data-testid="model-selector-plan-locked-group"]) > div[role="presentation"]:not([data-testid="model-selector-plan-locked-header"]),
+    .agy-overlay:not([data-ag-quota-overlay="1"]) [role="group"]:not([data-testid="model-selector-plan-locked-group"]) > div[role="presentation"]:not([data-testid="model-selector-plan-locked-header"]):not([data-nested]):not([data-side]):not([data-align]):not([data-open]):not([data-closed]):not([data-base-ui-portal]):not([style*="transform"]):not([style*="position:"]),
     [data-testid="permissions-menu"] [data-testid="permissions-project-options"] > div:first-child,
     [data-ag-cs-model-submenu="1"] > div > div:first-child:not([role="menuitem"]):not([role="menuitemradio"]):not([role="option"]),
     [data-ag-cs-model-submenu="1"] .text-muted-foreground.font-medium

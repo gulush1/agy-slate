@@ -726,7 +726,7 @@ ru|субагентов|токенов|Рой|вх.|вых.|Мало квоты|
       const greeting = home.querySelector('[data-testid="home-greeting"]');
       if (!greeting?.parentElement) return null;
       const st = d?.head && d.getElementById(STUDIO_STYLE_ID);
-      if (d?.head && (!st || st.textContent !== STUDIO_EXTRA_CSS)) {
+      if (d?.head && (!st || st.textContent.length !== STUDIO_EXTRA_CSS.length || st.textContent !== STUDIO_EXTRA_CSS)) {
         runGuardedMut(() => {
           if (st) st.textContent = STUDIO_EXTRA_CSS;
           else { const s = mk('style', '', STUDIO_EXTRA_CSS, { 'data-ag-owned': '1' }); s.id = STUDIO_STYLE_ID; s.disabled = false; ap(d.head, s); }
