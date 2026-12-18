@@ -574,7 +574,8 @@ html[data-ag-cs-style] {
     & [data-testid="model-selector-trigger"] > span:not(.ag-cs-model-glyph) {
       max-width: 240px !important;
       min-width: 0 !important;
-      overflow: hidden !important;
+      overflow-x: clip !important;
+      overflow-y: visible !important;
       text-overflow: ellipsis !important;
       white-space: nowrap !important;
       opacity: 1;
@@ -603,7 +604,8 @@ html[data-ag-cs-style] {
 
     &[data-t~="1"] [data-testid="model-selector-trigger"] > span:not(.ag-cs-model-glyph) {
       max-width: 108px !important;
-      overflow: hidden !important;
+      overflow-x: clip !important;
+      overflow-y: visible !important;
       text-overflow: ellipsis !important;
     }
 
