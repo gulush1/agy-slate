@@ -681,6 +681,8 @@ test('AG 2.41.3 regressions: nested Base UI submenu positioners stay visible and
   for (const selRe of [
     /& \[data-testid="model-selector-trigger"\] > span:not\(\.ag-cs-model-glyph\)/,
     /&\[data-t~="1"\] \[data-testid="model-selector-trigger"\] > span:not\(\.ag-cs-model-glyph\)/,
+    /& \[data-testid="permissions-selector-trigger"\] > span/,
+    /&\[data-t~="2"\] \[data-testid="permissions-selector-trigger"\] > span/,
   ]) {
     const block = extractCssBlock(composerCss, selRe);
     assert.match(block, /\boverflow-x\s*:\s*clip\s*!important\s*;/, `${selRe} must clip only horizontally`);

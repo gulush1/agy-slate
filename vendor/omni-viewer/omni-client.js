@@ -2008,7 +2008,14 @@
       let selectedText = '';
       try { selectedText = String(W?.getSelection?.()?.toString?.() || '').trim(); } catch (_) {}
 
-      const meta = extractTargetMeta(el, getStrings().omniMermaidDiagram) || hitTestHighlightedToken(ev.clientX, ev.clientY);
+      const canHitHl = Boolean(
+        ((urlHighlight && urlHighlight.size) || (pathHighlight && pathHighlight.size)) &&
+        el.isConnected &&
+        highlightedParentCount.get(el) &&
+        findClosest(el, SCAN_CONTAINER_SELECTOR) &&
+        !isExcludedElement(el)
+      );
+      const meta = extractTargetMeta(el, getStrings().omniMermaidDiagram) || (canHitHl ? hitTestHighlightedToken(ev.clientX, ev.clientY) : null);
       if (!meta) {
         closeContextMenu();
         return;

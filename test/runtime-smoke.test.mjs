@@ -2384,3 +2384,43 @@ test('patchHostTailwindHas eliminates AG 2.41.1 popup-open and mention-self :has
     'destroy() must restore every original adoptedStyleSheets rule verbatim'
   );
 });
+
+test('AG 2.41.3 perf/edge regressions: omni contextmenu skips caretRangeFromPoint without highlights, animPace batches read/write, wheelGuard handles non-finite coords, and adoptedSheets seeds data-ag-po', () => {
+  const omniSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'omni-viewer', 'omni-client.js'), 'utf8');
+  const cmStart = omniSrc.indexOf('function onDocContextMenu(ev)');
+  assert.ok(cmStart >= 0, 'onDocContextMenu must exist in omni-client.js');
+  const cmSlice = omniSrc.slice(cmStart, cmStart + 1400);
+  assert.match(cmSlice, /highlightedParentCount\.get\(el\)/, 'onDocContextMenu must guard caretRangeFromPoint with highlightedParentCount.get(el)');
+  assert.match(cmSlice, /urlHighlight\s*&&\s*urlHighlight\.size/, 'onDocContextMenu must check highlight set size before hit-testing');
+
+  const uiSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+  assert.match(uiSrc, /const planAnimationPace =/, 'ui-runtime must split animation pace reads into planAnimationPace');
+  assert.match(uiSrc, /const applyAnimationPace =/, 'ui-runtime must split animation pace writes into applyAnimationPace');
+  assert.match(
+    uiSrc,
+    /for \(let i = 0; i < anims\.length; i\+\+\) \{\s*const plan = planAnimationPace\(anims\[i\]\);\s*if \(plan\) plans\.push\(plan\);\s*\}\s*for \(let i = 0; i < plans\.length; i\+\+\) applyAnimationPace\(plans\[i\]\);/,
+    'paceExistingAnimations must read all animation timings before writing any updates'
+  );
+  assert.match(
+    uiSrc,
+    /if \(!pass \|\| twHasPatches\.length > prevPatches\) didPatchTw = true;/,
+    'patchHostTailwindHas must seed data-ag-po when adoptedStyleSheets receives patches'
+  );
+  assert.match(
+    uiSrc,
+    /!Number\.isFinite\(wheelGuardX\) \|\| !Number\.isFinite\(wheelGuardY\)/,
+    'onWinPointerOver must clear wheel guard if coordinates are non-finite'
+  );
+  assert.match(
+    uiSrc,
+    /applyRootAttrs\(effectiveFull\);\s*syncDeferredStyleSheets\(measured\);/,
+    'runSync must enable deferred stylesheets before rendering Home panel and syncing composers'
+  );
+
+  const choreoSrc = fs.readFileSync(path.join(ROOT_DIR, 'stream-choreography.js'), 'utf8');
+  assert.match(
+    choreoSrc,
+    /while \(unfoldQueue\.length > 0 && budget > 0 && nowOf\(\) - t0 < 12\)/,
+    'pumpUnfoldQueue must keep its frame slice bounded to 12ms'
+  );
+});

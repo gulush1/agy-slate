@@ -428,7 +428,7 @@
       const clickedParents = [];
       const seenScopes = new Set();
       let didClick = false;
-      while (unfoldQueue.length > 0 && budget > 0 && nowOf() - t0 < 24) {
+      while (unfoldQueue.length > 0 && budget > 0 && nowOf() - t0 < 12) {
         const cb = unfoldQueue.pop();
         if (cb) queuedSet.delete(cb);
         if (tryClickUnfoldBtn(cb, clickedParents, seenScopes)) {
