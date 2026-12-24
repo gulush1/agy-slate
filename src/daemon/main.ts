@@ -428,13 +428,27 @@ async function runWatch(): Promise<void> {
     }
   };
 
+  const daemonFile = path.join(DIST_DIR, 'slate-v2-daemon.mjs');
+  const readDaemonHash = (): string => {
+    try { return crypto.createHash('sha256').update(fs.readFileSync(daemonFile)).digest('hex'); }
+    catch { return ''; }
+  };
+  const initialDaemonHash = readDaemonHash();
   const configWatcher = watchDirFile(path.dirname(CONFIG_PATH), new Set([path.basename(CONFIG_PATH)]), () => {
     if (configTimer) clearTimeout(configTimer);
     configTimer = setTimeout(() => { configTimer = null; if (!configStore.isRecentSelfWrite()) void broadcastConfig(configStore.read()); }, RELOAD_DEBOUNCE_MS);
   });
-  const distWatcher = watchDirFile(DIST_DIR, new Set(['runtime.js', 'build-meta.json']), () => {
+  const distWatcher = watchDirFile(DIST_DIR, new Set(['runtime.js', 'build-meta.json', 'slate-v2-daemon.mjs']), () => {
     if (runtimeTimer) clearTimeout(runtimeTimer);
-    runtimeTimer = setTimeout(() => { runtimeTimer = null; void reloadRuntime(); }, RELOAD_DEBOUNCE_MS);
+    runtimeTimer = setTimeout(() => {
+      runtimeTimer = null;
+      const nextDaemonHash = readDaemonHash();
+      if (initialDaemonHash && nextDaemonHash && nextDaemonHash !== initialDaemonHash) {
+        shutdown();
+        process.exit(0);
+      }
+      void reloadRuntime();
+    }, RELOAD_DEBOUNCE_MS);
   });
   const pollTimer = setInterval(() => void syncTargets(), POLL_INTERVAL_MS);
   const shutdown = (): void => {

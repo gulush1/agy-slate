@@ -166,6 +166,8 @@
   --sl-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
   --sl-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
   --sl-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.54), 0 4px 14px rgba(0, 0, 0, 0.30);
+  --sl-shimmer-base: color-mix(in srgb, var(--sl-fg) 56%, transparent);
+  --sl-shimmer-hi: #ffffff;
 }
 
 :root[data-slate-v2-theme="light"],
@@ -203,6 +205,8 @@
   --sl-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.08);
   --sl-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
   --sl-shadow-lg: 0 18px 44px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08);
+  --sl-shimmer-base: color-mix(in srgb, var(--sl-fg) 48%, transparent);
+  --sl-shimmer-hi: #000000;
 }
 
 :root[data-slate-v2-corners="sharp"],
