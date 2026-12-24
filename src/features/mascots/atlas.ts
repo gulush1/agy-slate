@@ -1,6 +1,22 @@
 import type { MascotSpecies } from '../../shared/config';
 
 export type MascotState = 'idle' | 'work' | 'sleep' | 'peek';
+export type MascotAction =
+  | 'idle'
+  | 'walk'
+  | 'hop'
+  | 'work'
+  | 'sleep'
+  | 'yawn'
+  | 'peek'
+  | 'pet'
+  | 'dangle'
+  | 'land'
+  | 'sip'
+  | 'butterfly'
+  | 'snack'
+  | 'mail'
+  | 'wave';
 
 export interface SpriteLayer {
   readonly ox: number;
@@ -9,9 +25,9 @@ export interface SpriteLayer {
   readonly grounded?: boolean;
 }
 
-export interface MascotStateMeta {
+export interface MascotActionMeta {
   readonly frames: number;
-  readonly durationMs: number;
+  readonly frameMs: number;
 }
 
 export const MASCOT_PIXEL_SCALE = 3;
@@ -28,11 +44,22 @@ export const MASCOT_SPECIES_LABELS: Readonly<Record<MascotSpecies, string>> = Ob
   w: 'Whale',
 });
 
-export const MASCOT_STATE_META: Readonly<Record<MascotState, MascotStateMeta>> = Object.freeze({
-  idle: { frames: 4, durationMs: 2400 },
-  work: { frames: 4, durationMs: 800 },
-  sleep: { frames: 2, durationMs: 1800 },
-  peek: { frames: 2, durationMs: 1600 },
+export const MASCOT_ACTION_META: Readonly<Record<MascotAction, MascotActionMeta>> = Object.freeze({
+  idle: { frames: 6, frameMs: 520 },
+  walk: { frames: 4, frameMs: 160 },
+  hop: { frames: 4, frameMs: 160 },
+  work: { frames: 4, frameMs: 160 },
+  sleep: { frames: 4, frameMs: 650 },
+  yawn: { frames: 3, frameMs: 320 },
+  peek: { frames: 2, frameMs: 650 },
+  pet: { frames: 4, frameMs: 160 },
+  dangle: { frames: 4, frameMs: 160 },
+  land: { frames: 1, frameMs: 140 },
+  sip: { frames: 4, frameMs: 320 },
+  butterfly: { frames: 4, frameMs: 320 },
+  snack: { frames: 4, frameMs: 360 },
+  mail: { frames: 4, frameMs: 480 },
+  wave: { frames: 4, frameMs: 280 },
 });
 
 function decodePal(spec: string, base?: Readonly<Record<string, string>>): Record<string, string> {
@@ -161,9 +188,7 @@ const WHALE_PARTS: PartMap = {
   ears: {},
   legs: {},
   mouth: CLAWD_PARTS.mouth ?? {},
-  eyes: {
-    ...(CAT_PARTS.eyes ?? {}),
-  },
+  eyes: { ...(CAT_PARTS.eyes ?? {}) },
 };
 if (CAT_PARTS.eyes?.loafShut && WHALE_PARTS.eyes) {
   WHALE_PARTS.eyes.loafShut = { ...CAT_PARTS.eyes.loafShut, oy: 5 };
@@ -205,11 +230,12 @@ interface PoseSpec {
 function buildLayers(species: MascotSpecies, spec: PoseSpec): SpriteLayer[] {
   const parts = species === 'c' ? CLAWD_PARTS : species === 'k' ? CAT_PARTS : WHALE_PARTS;
   const sink = species === 'w' ? (spec.body === 'peek' ? (spec.sink ?? 0) : 0) : (spec.sink ?? 0);
+  const eyeDy = species === 'w' && spec.body === 'squash' && !spec.eyes.startsWith('loaf') ? sink + 1 : sink;
   const shadow = getPart(parts, 'shadow', spec.shadow);
   const legs = getPart(parts, 'legs', spec.legs);
   const body = shiftLayer(getPart(parts, 'body', spec.body), 0, sink);
   const mouth = shiftLayer(getPart(parts, 'mouth', spec.mouth), 0, sink);
-  const eyes = shiftLayer(getPart(parts, 'eyes', spec.eyes), 0, sink);
+  const eyes = shiftLayer(getPart(parts, 'eyes', spec.eyes), 0, eyeDy);
   const prop1 = spec.prop1 ? PROPS[spec.prop1] : undefined;
   const prop2 = spec.prop2 ? PROPS[spec.prop2] : undefined;
   const sym = spec.sym ? SYMS[spec.sym] : undefined;
@@ -221,7 +247,6 @@ function buildLayers(species: MascotSpecies, spec: PoseSpec): SpriteLayer[] {
       (layer): layer is SpriteLayer => layer !== undefined,
     );
   }
-
   const ears = shiftLayer(getPart(parts, 'ears', spec.ears), 0, sink);
   const paws = shiftLayer(getPart(parts, 'paws', spec.paws), 0, sink);
   const tail = shiftLayer(getPart(parts, 'tail', spec.tail), 0, sink);
@@ -230,92 +255,266 @@ function buildLayers(species: MascotSpecies, spec: PoseSpec): SpriteLayer[] {
   );
 }
 
-function buildStateSpecs(species: MascotSpecies, state: MascotState): PoseSpec[] {
-  if (state === 'idle') {
-    if (species === 'c') {
-      return [
-        { shadow: 'w12', legs: 'stand', body: 'stand', eyes: 'open', clawL: 'stub', clawR: 'stub' },
-        { shadow: 'w14', legs: 'crouch', body: 'stand', eyes: 'open', clawL: 'stub', clawR: 'stub', sink: 1 },
-        { shadow: 'w12', legs: 'stand', body: 'stand', eyes: 'open', clawL: 'stub', clawR: 'open' },
-        { shadow: 'w12', legs: 'stand', body: 'stand', eyes: 'blink', clawL: 'stub', clawR: 'stub' },
-      ];
-    }
-    if (species === 'k') {
-      return [
-        { shadow: 'w12', legs: 'stand', body: 'stand', ears: 'stand', eyes: 'open', paws: 'none', tail: 'up' },
-        { shadow: 'w14', legs: 'crouch', body: 'stand', ears: 'stand', eyes: 'open', paws: 'none', tail: 'sway', sink: 1 },
-        { shadow: 'w12', legs: 'stand', body: 'stand', ears: 'twitchR', eyes: 'open', paws: 'none', tail: 'curl' },
-        { shadow: 'w12', legs: 'stand', body: 'stand', ears: 'stand', eyes: 'blink', paws: 'none', tail: 'up' },
-      ];
-    }
-    return [
-      { shadow: 'w12', body: 'stand', eyes: 'open', paws: 'none', tail: 'up' },
-      { shadow: 'w14', body: 'squash', eyes: 'open', paws: 'none', tail: 'sway' },
-      { shadow: 'w12', body: 'stand', eyes: 'open', paws: 'flap', tail: 'puff' },
-      { shadow: 'w12', body: 'stand', eyes: 'blink', paws: 'none', tail: 'up' },
-    ];
-  }
-
-  if (state === 'work') {
-    if (species === 'c') {
-      return [
-        { shadow: 'w12', legs: 'crouch', body: 'turnR', eyes: 'open', clawL: 'stub', clawR: 'write1', prop1: 'sheet', prop2: 'quill1', sink: 1 },
-        { shadow: 'w12', legs: 'crouch', body: 'stand', eyes: 'openR', clawL: 'stub', clawR: 'write2', prop1: 'sheet', prop2: 'quill2', sink: 1 },
-        { shadow: 'w12', legs: 'crouch', body: 'turnR', eyes: 'open', clawL: 'stub', clawR: 'write1', prop1: 'sheet', prop2: 'quill1', sink: 1 },
-        { shadow: 'w12', legs: 'crouch', body: 'stand', eyes: 'half', clawL: 'stub', clawR: 'write2', prop1: 'sheet', prop2: 'quill2', sink: 1 },
-      ];
-    }
-    if (species === 'k') {
-      return [
-        { shadow: 'w12', legs: 'crouch', body: 'stand', ears: 'nod', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1', sink: 1 },
-        { shadow: 'w12', legs: 'crouch', body: 'stand', ears: 'stand', eyes: 'openR', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2', sink: 1 },
-        { shadow: 'w12', legs: 'crouch', body: 'stand', ears: 'nod', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1', sink: 1 },
-        { shadow: 'w12', legs: 'crouch', body: 'stand', ears: 'stand', eyes: 'half', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2', sink: 1 },
-      ];
-    }
-    return [
-      { shadow: 'w12', body: 'squash', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1' },
-      { shadow: 'w12', body: 'squash', eyes: 'openR', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2' },
-      { shadow: 'w12', body: 'squash', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1' },
-      { shadow: 'w12', body: 'squash', eyes: 'half', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2' },
-    ];
-  }
-
-  if (state === 'sleep') {
-    if (species === 'c') {
-      return [
-        { shadow: 'w14', legs: 'tuck', body: 'squash', eyes: 'shut', clawL: 'stub', clawR: 'stub', sym: 'dozeZ0' },
-        { shadow: 'w14', legs: 'tuck', body: 'squash', eyes: 'shut', clawL: 'stub', clawR: 'stub', sym: 'dozeZ1' },
-      ];
-    }
-    if (species === 'k') {
-      return [
-        { shadow: 'w14', body: 'loaf', ears: 'loaf', eyes: 'loafShut', paws: 'none', tail: 'loaf', sym: 'dozeZ0' },
-        { shadow: 'w14', body: 'loaf', ears: 'loaf', eyes: 'loafShut', paws: 'none', tail: 'loaf', sym: 'dozeZ1' },
-      ];
-    }
-    return [
-      { shadow: 'w14', body: 'loaf', eyes: 'loafShut', paws: 'tuck', tail: 'loaf', sym: 'dozeZ0' },
-      { shadow: 'w14', body: 'loaf', eyes: 'loafShut', paws: 'tuck', tail: 'loaf', sym: 'dozeZ1' },
-    ];
-  }
-
+function makeBase(species: MascotSpecies, over: Partial<PoseSpec> & Pick<PoseSpec, 'eyes'>): PoseSpec {
   if (species === 'c') {
-    return [
-      { legs: 'crouch', body: 'peek', eyes: 'peekOpen', clawL: 'peekGrip', clawR: 'peekGrip', sink: 1 },
-      { legs: 'crouch', body: 'peek', eyes: 'peekHalf', clawL: 'peekGrip', clawR: 'peekGrip', sink: 1 },
-    ];
+    return { shadow: 'w12', legs: 'stand', body: 'stand', clawL: 'stub', clawR: 'stub', ...over };
   }
   if (species === 'k') {
-    return [
-      { legs: 'crouch', body: 'stand', ears: 'stand', eyes: 'open', paws: 'peekGrip', tail: 'curl', sink: 1 },
-      { legs: 'crouch', body: 'stand', ears: 'stand', eyes: 'half', paws: 'peekGrip', tail: 'curl', sink: 1 },
-    ];
+    return { shadow: 'w12', legs: 'stand', body: 'stand', ears: 'stand', paws: 'none', tail: 'up', ...over };
   }
-  return [
-    { body: 'peek', eyes: 'peekOpen', paws: 'peekGrip', tail: 'loaf', sink: 1 },
-    { body: 'peek', eyes: 'loafHalf', paws: 'peekGrip', tail: 'loaf', sink: 1 },
-  ];
+  return { shadow: 'w12', body: 'stand', paws: 'none', tail: 'up', ...over };
+}
+
+function buildActionSpecs(sp: MascotSpecies, action: MascotAction): PoseSpec[] {
+  const b = (over: Partial<PoseSpec> & Pick<PoseSpec, 'eyes'>): PoseSpec => makeBase(sp, over);
+  const isC = sp === 'c';
+  const isK = sp === 'k';
+
+  switch (action) {
+    case 'idle':
+      return isC
+        ? [
+            b({ eyes: 'open' }),
+            b({ shadow: 'w14', legs: 'crouch', eyes: 'open', sink: 1 }),
+            b({ eyes: 'openL', clawR: 'open' }),
+            b({ eyes: 'openR' }),
+            b({ shadow: 'w14', legs: 'crouch', eyes: 'open', sink: 1 }),
+            b({ eyes: 'blink' }),
+          ]
+        : isK
+          ? [
+              b({ eyes: 'open' }),
+              b({ shadow: 'w14', legs: 'crouch', eyes: 'open', tail: 'sway', sink: 1 }),
+              b({ eyes: 'openL', ears: 'twitchL', tail: 'curl' }),
+              b({ eyes: 'openR', ears: 'twitchR', tail: 'sway' }),
+              b({ shadow: 'w14', legs: 'crouch', eyes: 'open', tail: 'up', sink: 1 }),
+              b({ eyes: 'blink', tail: 'curl' }),
+            ]
+          : [
+              b({ eyes: 'open' }),
+              b({ shadow: 'w14', body: 'squash', eyes: 'open', tail: 'sway' }),
+              b({ eyes: 'openL', paws: 'flap', tail: 'puff' }),
+              b({ eyes: 'openR', tail: 'curl' }),
+              b({ shadow: 'w14', body: 'squash', eyes: 'open', paws: 'flap', tail: 'sway' }),
+              b({ eyes: 'blink' }),
+            ];
+
+    case 'walk':
+      return isC
+        ? [
+            b({ body: 'turnR', legs: 'walkA', eyes: 'openR', clawL: 'front', clawR: 'stub' }),
+            b({ body: 'leanR', legs: 'stand', eyes: 'openR' }),
+            b({ body: 'turnL', legs: 'walkB', eyes: 'openR', clawL: 'stub', clawR: 'front' }),
+            b({ body: 'leanL', legs: 'stand', eyes: 'openR' }),
+          ]
+        : isK
+          ? [
+              b({ body: 'turnR', legs: 'walkA', ears: 'stand', eyes: 'openR', tail: 'sway' }),
+              b({ body: 'leanR', legs: 'stand', ears: 'twitchR', eyes: 'openR', tail: 'up' }),
+              b({ body: 'turnL', legs: 'walkB', ears: 'stand', eyes: 'openR', tail: 'curl' }),
+              b({ body: 'leanL', legs: 'stand', ears: 'twitchL', eyes: 'openR', tail: 'puff' }),
+            ]
+          : [
+              b({ body: 'leanR', eyes: 'openR', paws: 'flap', tail: 'puff' }),
+              b({ body: 'stand', eyes: 'openR', paws: 'none', tail: 'sway' }),
+              b({ body: 'leanR', eyes: 'openR', paws: 'flap', tail: 'up' }),
+              b({ body: 'stretch', eyes: 'openR', paws: 'none', tail: 'puff' }),
+            ];
+
+    case 'hop':
+      return isC
+        ? [
+            b({ shadow: 'w14', legs: 'crouch', eyes: 'half', sink: 1 }),
+            b({ shadow: 'w10', body: 'tall', legs: 'tuck', eyes: 'wide', clawL: 'up', clawR: 'up' }),
+            b({ shadow: 'w10', body: 'stand', legs: 'tuck', eyes: 'happy', clawL: 'up', clawR: 'up' }),
+            b({ shadow: 'w14', body: 'squash', legs: 'crouch', eyes: 'half' }),
+          ]
+        : isK
+          ? [
+              b({ shadow: 'w14', legs: 'crouch', ears: 'airplane', eyes: 'half', tail: 'curl', sink: 1 }),
+              b({ shadow: 'w10', body: 'stretch', legs: 'tuck', ears: 'stand', eyes: 'wide', paws: 'up', tail: 'puff' }),
+              b({ shadow: 'w10', body: 'stand', legs: 'tuck', ears: 'stand', eyes: 'happy', paws: 'cheer', tail: 'up' }),
+              b({ shadow: 'w14', body: 'squash', legs: 'crouch', ears: 'nod', eyes: 'half', tail: 'curl' }),
+            ]
+          : [
+              b({ shadow: 'w14', body: 'squash', eyes: 'half', paws: 'tuck', tail: 'curl' }),
+              b({ shadow: 'w10', body: 'stretch', eyes: 'wide', paws: 'up', tail: 'puff' }),
+              b({ shadow: 'w10', body: 'stand', eyes: 'happy', paws: 'cheer', tail: 'up' }),
+              b({ shadow: 'w14', body: 'squash', eyes: 'half', paws: 'tuck', tail: 'curl' }),
+            ];
+
+    case 'work':
+      return isC
+        ? [
+            b({ legs: 'crouch', body: 'turnR', eyes: 'open', clawR: 'write1', prop1: 'sheet', prop2: 'quill1', sink: 1 }),
+            b({ legs: 'crouch', eyes: 'openR', clawR: 'write2', prop1: 'sheet', prop2: 'quill2', sink: 1 }),
+            b({ legs: 'crouch', body: 'turnR', eyes: 'open', clawR: 'write1', prop1: 'sheet', prop2: 'quill1', sink: 1 }),
+            b({ legs: 'crouch', eyes: 'half', clawR: 'write2', prop1: 'sheet', prop2: 'quill2', sink: 1 }),
+          ]
+        : isK
+          ? [
+              b({ legs: 'crouch', ears: 'nod', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1', sink: 1 }),
+              b({ legs: 'crouch', eyes: 'openR', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2', sink: 1 }),
+              b({ legs: 'crouch', ears: 'nod', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1', sink: 1 }),
+              b({ legs: 'crouch', eyes: 'half', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2', sink: 1 }),
+            ]
+          : [
+              b({ body: 'squash', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1' }),
+              b({ body: 'squash', eyes: 'openR', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2' }),
+              b({ body: 'squash', eyes: 'open', paws: 'write1', tail: 'sway', prop1: 'sheet', prop2: 'quill1' }),
+              b({ body: 'squash', eyes: 'half', paws: 'write2', tail: 'curl', prop1: 'sheet', prop2: 'quill2' }),
+            ];
+
+    case 'sleep':
+      return isC
+        ? [
+            b({ shadow: 'w14', legs: 'tuck', body: 'squash', eyes: 'shut', sym: 'dozeZ0' }),
+            b({ shadow: 'w14', legs: 'tuck', body: 'squash', eyes: 'shut', sym: 'dozeZ1' }),
+            b({ shadow: 'w14', legs: 'tuck', body: 'squash', eyes: 'shut', sym: 'dozeZ2' }),
+            b({ shadow: 'w14', legs: 'tuck', body: 'squash', eyes: 'shut', sym: 'dozeZ1' }),
+          ]
+        : isK
+          ? [
+              b({ shadow: 'w14', legs: null, body: 'loaf', ears: 'loaf', eyes: 'loafShut', tail: 'loaf', sym: 'dozeZ0' }),
+              b({ shadow: 'w14', legs: null, body: 'loaf', ears: 'loaf', eyes: 'loafShut', tail: 'loaf', sym: 'dozeZ1' }),
+              b({ shadow: 'w14', legs: null, body: 'loaf', ears: 'loaf', eyes: 'loafShut', tail: 'loaf', sym: 'dozeZ2' }),
+              b({ shadow: 'w14', legs: null, body: 'loaf', ears: 'loaf', eyes: 'loafShut', tail: 'loaf', sym: 'dozeZ1' }),
+            ]
+          : [
+              b({ shadow: 'w14', body: 'loaf', eyes: 'loafShut', paws: 'tuck', tail: 'loaf', sym: 'sleepBubble0' }),
+              b({ shadow: 'w14', body: 'loaf', eyes: 'loafShut', paws: 'tuck', tail: 'loaf', sym: 'sleepBubble1' }),
+              b({ shadow: 'w14', body: 'loaf', eyes: 'loafShut', paws: 'tuck', tail: 'loaf', sym: 'dozeZ0' }),
+              b({ shadow: 'w14', body: 'loaf', eyes: 'loafShut', paws: 'tuck', tail: 'loaf', sym: 'dozeZ1' }),
+            ];
+
+    case 'yawn':
+      return [
+        b({ legs: isC || isK ? 'crouch' : null, eyes: 'half', mouth: 'small', ears: isK ? 'airplane' : null, sink: 1 }),
+        b({ legs: isC || isK ? 'crouch' : null, eyes: 'shut', mouth: 'yawn', ears: isK ? 'nod' : null, sink: 1 }),
+        b({ legs: isC || isK ? 'crouch' : null, eyes: 'half', mouth: 'small', ears: isK ? 'stand' : null, sink: 1 }),
+      ];
+
+    case 'peek':
+      return isC
+        ? [
+            { legs: 'crouch', body: 'peek', eyes: 'peekOpen', clawL: 'peekGrip', clawR: 'peekGrip', sink: 1 },
+            { legs: 'crouch', body: 'peek', eyes: 'peekHalf', clawL: 'peekGrip', clawR: 'peekGrip', sink: 1 },
+          ]
+        : isK
+          ? [
+              { legs: 'crouch', body: 'peek', ears: 'peek', eyes: 'peekOpen', paws: 'peekGrip', tail: 'curl', sink: 1 },
+              { legs: 'crouch', body: 'peek', ears: 'peek', eyes: 'half', paws: 'peekGrip', tail: 'curl', sink: 1 },
+            ]
+          : [
+              { body: 'peek', eyes: 'peekOpen', paws: 'peekGrip', tail: 'loaf', sink: 1 },
+              { body: 'peek', eyes: 'loafHalf', paws: 'peekGrip', tail: 'loaf', sink: 1 },
+            ];
+
+    case 'pet':
+      return isC
+        ? [
+            b({ eyes: 'happy', clawL: 'up', clawR: 'up', sym: 'heart' }),
+            b({ shadow: 'w14', body: 'tall', eyes: 'happy', clawL: 'open', clawR: 'open', sym: 'spark' }),
+            b({ eyes: 'happy', clawL: 'up', clawR: 'up', sym: 'heart' }),
+            b({ shadow: 'w14', legs: 'crouch', eyes: 'happy', clawL: 'open', clawR: 'open', sym: 'spark', sink: 1 }),
+          ]
+        : isK
+          ? [
+              b({ eyes: 'happy', paws: 'cheer', tail: 'puff', sym: 'heart' }),
+              b({ shadow: 'w14', body: 'stretch', eyes: 'happy', paws: 'up', tail: 'up', sym: 'spark' }),
+              b({ eyes: 'happy', paws: 'cheer', tail: 'puff', sym: 'heart' }),
+              b({ shadow: 'w14', legs: 'crouch', ears: 'airplane', eyes: 'happy', paws: 'up', tail: 'sway', sym: 'spark', sink: 1 }),
+            ]
+          : [
+              b({ eyes: 'happy', paws: 'cheer', tail: 'puff', sym: 'heart' }),
+              b({ shadow: 'w14', body: 'stretch', eyes: 'happy', paws: 'up', tail: 'up', sym: 'spark' }),
+              b({ eyes: 'happy', paws: 'cheer', tail: 'puff', sym: 'heart' }),
+              b({ shadow: 'w14', body: 'squash', eyes: 'happy', paws: 'flap', tail: 'sway', sym: 'spark' }),
+            ];
+
+    case 'dangle':
+      return isC
+        ? [
+            { body: 'stand', legs: 'dangle', eyes: 'wide', clawL: 'up', clawR: 'up' },
+            { body: 'leanL', legs: 'flailA', eyes: 'wide', clawL: 'open', clawR: 'up' },
+            { body: 'stand', legs: 'dangle2', eyes: 'wide', clawL: 'up', clawR: 'open' },
+            { body: 'leanR', legs: 'flailB', eyes: 'wide', clawL: 'up', clawR: 'up' },
+          ]
+        : isK
+          ? [
+              { body: 'stand', legs: 'dangle', ears: 'airplane', eyes: 'wide', paws: 'up', tail: 'puff' },
+              { body: 'leanL', legs: 'flailA', ears: 'airplane', eyes: 'wide', paws: 'cheer', tail: 'sway' },
+              { body: 'stand', legs: 'dangle2', ears: 'airplane', eyes: 'wide', paws: 'up', tail: 'puff' },
+              { body: 'leanR', legs: 'flailB', ears: 'airplane', eyes: 'wide', paws: 'cheer', tail: 'curl' },
+            ]
+          : [
+              { body: 'stand', eyes: 'wide', paws: 'up', tail: 'puff' },
+              { body: 'leanL', eyes: 'wide', paws: 'flap', tail: 'sway' },
+              { body: 'stand', eyes: 'wide', paws: 'up', tail: 'puff' },
+              { body: 'leanR', eyes: 'wide', paws: 'cheer', tail: 'curl' },
+            ];
+
+    case 'land':
+      return isC
+        ? [b({ shadow: 'w14', legs: 'crouch', body: 'squash', eyes: 'half', clawL: 'stub', clawR: 'low' })]
+        : isK
+          ? [b({ shadow: 'w14', legs: 'crouch', body: 'squash', ears: 'airplane', eyes: 'half', tail: 'curl' })]
+          : [b({ shadow: 'w14', body: 'squash', eyes: 'loafHalf', paws: 'tuck', tail: 'curl' })];
+
+    case 'sip':
+      return [
+        b({ eyes: 'openR', clawR: isC ? 'front' : null, paws: isK ? 'groom1' : isC ? null : 'flap', prop1: 'hotCup0' }),
+        b({ eyes: 'half', clawR: isC ? 'front' : null, paws: isK ? 'groom2' : isC ? null : 'none', prop1: 'hotCup1' }),
+        b({ eyes: 'happy', clawR: isC ? 'front' : null, paws: isK ? 'groom1' : isC ? null : 'flap', prop1: 'hotCup0' }),
+        b({ eyes: 'open', clawR: isC ? 'stub' : null, prop1: 'hotCup1' }),
+      ];
+
+    case 'butterfly':
+      return [
+        b({ eyes: 'upL', ears: isK ? 'twitchL' : null, tail: isC ? null : 'up', prop1: 'bfUp' }),
+        b({ eyes: 'up', ears: isK ? 'stand' : null, tail: isC ? null : 'sway', prop1: 'bfDn' }),
+        b({ eyes: 'upR', ears: isK ? 'twitchR' : null, tail: isC ? null : 'puff', prop1: 'bfUp' }),
+        b({ eyes: 'up', ears: isK ? 'stand' : null, tail: isC ? null : 'curl', prop1: 'bfDn' }),
+      ];
+
+    case 'snack':
+      return isC
+        ? [
+            b({ eyes: 'openR', clawR: 'front', prop1: 'donut0' }),
+            b({ eyes: 'happy', clawR: 'front', prop1: 'donut0' }),
+            b({ eyes: 'openR', clawR: 'front', prop1: 'donut1' }),
+            b({ eyes: 'happy', clawR: 'stub', prop1: 'donut1', sym: 'spark' }),
+          ]
+        : isK
+          ? [
+              b({ eyes: 'openR', paws: 'groom1', tail: 'sway', prop1: 'fishDish' }),
+              b({ eyes: 'happy', paws: 'groom2', tail: 'puff', prop1: 'fishDish' }),
+              b({ eyes: 'openR', paws: 'groom1', tail: 'curl', prop1: 'fishBone' }),
+              b({ eyes: 'happy', paws: 'none', tail: 'up', prop1: 'fishBone', sym: 'spark' }),
+            ]
+          : [
+              b({ eyes: 'open', paws: 'flap', tail: 'sway', prop1: 'whaleSpout0' }),
+              b({ eyes: 'happy', paws: 'cheer', tail: 'puff', prop1: 'whaleSpout1' }),
+              b({ eyes: 'up', paws: 'up', tail: 'up', prop1: 'whaleSpout2' }),
+              b({ eyes: 'open', paws: 'flap', tail: 'curl', prop1: 'whaleSpout1' }),
+            ];
+
+    case 'mail':
+      return [
+        b({ eyes: 'openR', clawR: isC ? 'front' : null, prop1: 'envS' }),
+        b({ eyes: 'wide', clawR: isC ? 'open' : null, paws: isK ? 'groom1' : isC ? null : 'flap', prop1: 'envSOpen' }),
+        b({ eyes: 'openR', clawR: isC ? 'reach1' : null, paws: isK ? 'groom2' : isC ? null : 'upR', prop1: 'letter' }),
+        b({ eyes: 'happy', clawR: isC ? 'open' : null, prop1: 'letter', sym: 'spark' }),
+      ];
+
+    case 'wave':
+      return [
+        b({ eyes: 'happy', clawR: isC ? 'waveOut' : null, paws: isC ? null : 'upR', tail: isC ? null : 'puff' }),
+        b({ eyes: 'happy', clawR: isC ? 'open' : null, paws: isC ? null : 'cheer', tail: isC ? null : 'sway' }),
+        b({ eyes: 'happy', clawR: isC ? 'waveOut' : null, paws: isC ? null : 'upR', tail: isC ? null : 'puff' }),
+        b({ eyes: 'open', tail: isC ? null : 'up' }),
+      ];
+  }
 }
 
 const FRAME_CACHE = new Map<string, ReadonlyArray<ReadonlyArray<SpriteLayer>>>();
@@ -324,14 +523,14 @@ export function getPalette(species: MascotSpecies): Readonly<Record<string, stri
   return PALETTES[species];
 }
 
-export function composeStateFrames(
+export function composeActionFrames(
   species: MascotSpecies,
-  state: MascotState,
+  action: MascotAction,
 ): ReadonlyArray<ReadonlyArray<SpriteLayer>> {
-  const key = `${species}:${state}`;
+  const key = `${species}:${action}`;
   const cached = FRAME_CACHE.get(key);
   if (cached) return cached;
-  const frames = buildStateSpecs(species, state).map((spec) => buildLayers(species, spec));
+  const frames = buildActionSpecs(species, action).map((spec) => buildLayers(species, spec));
   FRAME_CACHE.set(key, frames);
   return frames;
 }

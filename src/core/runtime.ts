@@ -1,35 +1,57 @@
+import { createContextMenuModule } from '../features/context-menu';
+import { createExecVizModule } from '../features/exec-viz';
+import { createHomeStudioModule } from '../features/home-studio';
+import { createIconsModule } from '../features/icons';
 import { createMascotsModule } from '../features/mascots';
+import { createMdReaderModule } from '../features/md-reader';
 import { createMemoryModule } from '../features/memory';
 import { createPerfGuardModule } from '../features/perf-guard';
 import { createPulseModule } from '../features/pulse';
 import { createSettingsModule } from '../features/settings';
 import { createSidebarOverviewModule } from '../features/sidebar-overview';
+import { createWorkbenchModule } from '../features/workbench';
 import { mergeConfig, sanitizeConfig, type SlateConfig } from '../shared/config';
+import { resolveLanguage } from '../shared/i18n';
 import { RUNTIME_GLOBAL } from '../shared/protocol';
 import hostChromeCss from '../styles/host-chrome.css';
+import hostFeaturesCss from '../styles/host-features.css';
+import hostOverlaysCss from '../styles/host-overlays.css';
 import tokensCss from '../tokens/tokens.css';
 import { createPortal, type OverlayId } from '../ui/portal';
 import primitivesCss from '../ui/primitives.css';
 import { createBridgeClient } from './bridge-client';
 import { detectHostLightTheme, isAllowedHostUrl, isAntigravityHostPage } from './host-dom';
-import { ModuleRegistry, type RuntimeContext } from './module';
+import { ModuleRegistry, type RuntimeContext, type RuntimeEventBus, type RuntimeEventName } from './module';
+import { createPulseStore } from './pulse-store';
 import { createDomScheduler } from './scheduler';
 
 const TOKENS_STYLE_ID = 'slate-v2-tokens';
 const CHROME_STYLE_ID = 'slate-v2-chrome';
+const OVERLAYS_STYLE_ID = 'slate-v2-overlays';
+const FEATURES_STYLE_ID = 'slate-v2-features';
 
 const ROOT_ATTRS = [
   'data-slate-v2',
   'data-slate-v2-theme',
   'data-slate-v2-density',
+  'data-slate-v2-corners',
   'data-slate-v2-serif',
   'data-slate-v2-sidebar',
+  'data-slate-v2-sb-compact',
   'data-slate-v2-overview',
+  'data-slate-v2-unfold',
   'data-slate-v2-focus',
   'data-slate-v2-tables',
+  'data-slate-v2-composer',
   'data-slate-v2-pulse',
+  'data-slate-v2-home',
   'data-slate-v2-perf',
+  'data-slate-v2-win-blur',
+  'data-slate-v2-ov-stealth',
+  'data-slate-v2-chat-veil',
 ] as const;
+
+const THEME_ATTR_FILTER = ['class', 'style', 'data-theme', 'data-agy-theme'];
 
 interface SlateInitPayload {
   config?: Partial<SlateConfig>;
@@ -82,21 +104,31 @@ function readWindowActive(): boolean {
   return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
 }
 
-function syncRootAttrs(config: SlateConfig, isLight: boolean): void {
+function syncRootAttrs(config: SlateConfig, isLight: boolean, windowActive: boolean): void {
   const root = document.documentElement;
   root.setAttribute('data-slate-v2', '1');
   root.setAttribute('data-slate-v2-theme', isLight ? 'light' : 'dark');
   root.setAttribute('data-slate-v2-density', config.density);
+  root.setAttribute('data-slate-v2-corners', config.cornerStyle);
   root.setAttribute('data-slate-v2-serif', config.chatFont === 'serif' ? '1' : '0');
   root.setAttribute('data-slate-v2-sidebar', config.sidebarPolish ? '1' : '0');
+  root.setAttribute('data-slate-v2-sb-compact', config.sidebarCompact ? '1' : '0');
   root.setAttribute('data-slate-v2-overview', config.flatOverview ? '1' : '0');
+  root.setAttribute('data-slate-v2-unfold', config.alwaysOpenChat ? '1' : '0');
   root.setAttribute('data-slate-v2-focus', config.suppressFocusRing ? '1' : '0');
   root.setAttribute('data-slate-v2-tables', config.cleanTables ? '1' : '0');
+  root.setAttribute('data-slate-v2-composer', config.claudeComposer ? '1' : '0');
   root.setAttribute('data-slate-v2-pulse', config.pulse ? '1' : '0');
+  root.setAttribute('data-slate-v2-home', config.homeLayout);
   if (config.perfGuard) {
     root.setAttribute('data-slate-v2-perf', '1');
   } else {
     root.removeAttribute('data-slate-v2-perf');
+  }
+  if (!windowActive) {
+    root.setAttribute('data-slate-v2-win-blur', '1');
+  } else {
+    root.removeAttribute('data-slate-v2-win-blur');
   }
 }
 
@@ -105,6 +137,41 @@ function clearRootAttrs(): void {
   for (const attr of ROOT_ATTRS) {
     root.removeAttribute(attr);
   }
+}
+
+function createEventBus(): { bus: RuntimeEventBus; clear(): void } {
+  const listeners = new Map<RuntimeEventName, Set<(detail?: unknown) => void>>();
+  const bus: RuntimeEventBus = {
+    emit(name, detail) {
+      const set = listeners.get(name);
+      if (!set) return;
+      for (const cb of Array.from(set)) {
+        try {
+          cb(detail);
+        } catch {
+          void 0;
+        }
+      }
+    },
+    on(name, cb) {
+      let set = listeners.get(name);
+      if (!set) {
+        set = new Set();
+        listeners.set(name, set);
+      }
+      set.add(cb);
+      return () => {
+        set?.delete(cb);
+        if (set && set.size === 0) listeners.delete(name);
+      };
+    },
+  };
+  return {
+    bus,
+    clear: () => {
+      listeners.clear();
+    },
+  };
 }
 
 export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string): SlateRuntimeHandle | null {
@@ -140,33 +207,52 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   const configListeners = new Set<(cfg: SlateConfig) => void>();
   const themeListeners = new Set<(light: boolean) => void>();
   const activeListeners = new Set<(active: boolean) => void>();
+  const eventBus = createEventBus();
 
   const tokensStyle = injectStyle(TOKENS_STYLE_ID, tokensCss);
   const chromeStyle = injectStyle(CHROME_STYLE_ID, hostChromeCss);
-  syncRootAttrs(config, isLight);
+  const overlaysStyle = injectStyle(OVERLAYS_STYLE_ID, hostOverlaysCss);
+  const featuresStyle = injectStyle(FEATURES_STYLE_ID, hostFeaturesCss);
+  syncRootAttrs(config, isLight, windowActive);
 
   const scheduler = createDomScheduler();
   const bridge = createBridgeClient();
   const portal = createPortal(tokensCss, primitivesCss);
-  portal.syncHostState(isLight, config.density);
+  portal.syncHostState(isLight, config.density, config.cornerStyle);
+
+  const subscribeWindowActive = (cb: (active: boolean) => void): (() => void) => {
+    activeListeners.add(cb);
+    return () => {
+      activeListeners.delete(cb);
+    };
+  };
+
+  const pulseStore = createPulseStore(scheduler, () => windowActive, subscribeWindowActive);
 
   const registry = new ModuleRegistry();
   registry.register(createPerfGuardModule());
   registry.register(createSidebarOverviewModule());
+  registry.register(createIconsModule());
   registry.register(createPulseModule());
   registry.register(createMemoryModule());
   registry.register(createSettingsModule());
+  registry.register(createWorkbenchModule());
+  registry.register(createExecVizModule());
+  registry.register(createContextMenuModule());
+  registry.register(createHomeStudioModule());
+  registry.register(createMdReaderModule());
   registry.register(createMascotsModule());
 
   const applyConfig = (patch: Partial<SlateConfig>): SlateConfig => {
     if (destroyed) return config;
     const prevDensity = config.density;
+    const prevCorners = config.cornerStyle;
     localWriteSeq += 1;
     config = mergeConfig(config, patch);
-    syncRootAttrs(config, isLight);
-    portal.syncHostState(isLight, config.density);
+    syncRootAttrs(config, isLight, windowActive);
+    portal.syncHostState(isLight, config.density, config.cornerStyle);
     registry.sync(config, ctx);
-    if (config.density !== prevDensity) {
+    if (config.density !== prevDensity || config.cornerStyle !== prevCorners) {
       window.dispatchEvent(new Event('resize'));
     }
     for (const cb of Array.from(configListeners)) {
@@ -201,6 +287,12 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
     scheduler,
     bridge,
     portal,
+    pulseStore,
+    events: eventBus.bus,
+    getLanguage: () => resolveLanguage(config.language),
+    showToast: (message, tone) => {
+      if (!destroyed) portal.showToast(message, tone);
+    },
     isLightTheme: () => isLight,
     subscribeTheme: (cb) => {
       themeListeners.add(cb);
@@ -209,32 +301,34 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       };
     },
     isWindowActive: () => windowActive,
-    subscribeWindowActive: (cb) => {
-      activeListeners.add(cb);
-      return () => {
-        activeListeners.delete(cb);
-      };
-    },
+    subscribeWindowActive,
   };
 
-  const syncTheme = (): void => {
-    const next = detectHostLightTheme();
-    if (next === isLight) return;
-    isLight = next;
-    syncRootAttrs(config, isLight);
-    portal.syncHostState(isLight, config.density);
-    for (const cb of Array.from(themeListeners)) {
-      try {
-        cb(isLight);
-      } catch {
-        void 0;
-      }
-    }
+  const scheduleThemeSync = (): void => {
+    if (destroyed) return;
+    scheduler.schedule<boolean>({
+      id: 'core:theme',
+      read: detectHostLightTheme,
+      write: (next) => {
+        if (destroyed || next === isLight) return;
+        isLight = next;
+        syncRootAttrs(config, isLight, windowActive);
+        portal.syncHostState(isLight, config.density, config.cornerStyle);
+        for (const cb of Array.from(themeListeners)) {
+          try {
+            cb(isLight);
+          } catch {
+            void 0;
+          }
+        }
+      },
+    });
   };
 
   const setWindowActive = (next: boolean): void => {
     if (next === windowActive) return;
     windowActive = next;
+    syncRootAttrs(config, isLight, windowActive);
     for (const cb of Array.from(activeListeners)) {
       try {
         cb(windowActive);
@@ -260,8 +354,17 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
 
+  const themeObserver = new MutationObserver(scheduleThemeSync);
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: THEME_ATTR_FILTER,
+  });
+  themeObserver.observe(document.body, {
+    attributes: true,
+    attributeFilter: THEME_ATTR_FILTER,
+  });
+
   scheduler.start();
-  scheduler.onMutation('core:theme', syncTheme);
   registry.sync(config, ctx);
 
   const initSeq = localWriteSeq;
@@ -283,15 +386,21 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       if (destroyed) return;
       destroyed = true;
       cancelPendingBoot();
+      themeObserver.disconnect();
+      scheduler.cancel('core:theme');
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
       registry.destroyAll();
+      pulseStore.destroy();
       scheduler.stop();
       portal.destroy();
       bridge.destroy();
+      eventBus.clear();
       tokensStyle.remove();
       chromeStyle.remove();
+      overlaysStyle.remove();
+      featuresStyle.remove();
       clearRootAttrs();
       configListeners.clear();
       themeListeners.clear();

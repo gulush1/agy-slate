@@ -1,0 +1,772 @@
+import { HOST_SEL, isHostStreaming } from '../../core/host-dom';
+import type { RuntimeContext, SlateModule } from '../../core/module';
+import type { CornerStyle, DensityScale, SlateConfig } from '../../shared/config';
+import type { ResolvedLang } from '../../shared/i18n';
+import { t } from '../../shared/i18n';
+
+const JOB_SIDECAR = 'workbench:sidecar';
+const JOB_CODE = 'workbench:code';
+const JOB_PERMS = 'workbench:perms';
+const MUTATION_ID = 'workbench:mut';
+const ROUTE_ID = 'workbench:route';
+
+const SIDECAR_IFRAME_SEL =
+  'iframe[data-testid="sidecar-iframe"], [data-testid="sidecar-iframe-slot"] iframe';
+const CODE_SCOPE_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}, [data-testid="artifact-view"]`;
+const STREAM_CODE_SCOPE_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}`;
+const CODE_FOLD_BTN_CLASS = 'sv2-code-fold-btn';
+const ATTR_CODE_STICKY = 'data-slate-v2-code-sticky';
+const ATTR_CODE_FOLDED = 'data-slate-v2-code-folded';
+const ATTR_SONAR = 'data-slate-v2-sonar';
+const ATTR_QUEUED_ACT = 'data-slate-v2-queued-act';
+const ATTR_PERM_SELECTED = 'data-slate-v2-perm-selected';
+const PERM_OPTION_SEL = '[data-testid^="permissions-preset-option-"]';
+const TURN_PRIMARY_SEL = '[data-testid="user-input-step"]';
+const SCROLL_BOTTOM_SEL = '.agy-scroll-bottom';
+const QUEUED_BTN_SEL = '[data-testid="queued-messages-card"] button';
+
+const MIN_FOLD_LINES = 48;
+const SONAR_DURATION_MS = 700;
+const QUEUED_FLASH_MS = 220;
+const GLIDE_DURATION_MS = 140;
+const GLIDE_JUMP_FACTOR = 2.2;
+const GLIDE_LAND_OFFSET_FACTOR = 1.1;
+
+const SIDECAR_CSS_VARS: readonly string[] = [
+  '--background',
+  '--content',
+  '--shell',
+  '--body-background',
+  '--sidebar',
+  '--sidebar-muted',
+  '--sidebar-secondary',
+  '--card',
+  '--card-border',
+  '--border',
+  '--secondary',
+  '--secondary-foreground',
+  '--muted',
+  '--muted-foreground',
+  '--foreground',
+  '--placeholder',
+  '--primary',
+  '--primary-foreground',
+  '--accent',
+  '--link',
+  '--error',
+  '--warning',
+  '--success',
+  '--scrim',
+  '--font-sans',
+  '--sl-r-sm',
+  '--sl-r-md',
+  '--sl-r-lg',
+  '--sl-r-xl',
+  '--sl-s-1',
+  '--sl-s-2',
+  '--sl-s-3',
+];
+
+interface CodeFoldCandidate {
+  pre: HTMLElement;
+  card: HTMLElement;
+  header: HTMLElement;
+  lineCount: number;
+}
+
+interface FoldRecord {
+  btn: HTMLButtonElement;
+  card: HTMLElement;
+  header: HTMLElement;
+  lineCount: number;
+}
+
+interface SidecarSnapshot {
+  iframes: HTMLIFrameElement[];
+  isLight: boolean;
+  cssVariables: Record<string, string>;
+  sig: string;
+}
+
+function foldLabel(lang: ResolvedLang, expanded: boolean, lineCount: number): string {
+  return t(lang, expanded ? 'wb.fold' : 'wb.expand', { n: lineCount });
+}
+
+function resolveSidecarTargetOrigin(iframe: HTMLIFrameElement): string | null {
+  const raw = (iframe.getAttribute('src') ?? iframe.src ?? '').trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw, location.href);
+    if (u.protocol === 'plugin:' || u.protocol === 'vscode-webview:') {
+      return '*';
+    }
+    if (
+      (u.protocol === 'http:' || u.protocol === 'https:') &&
+      (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
+    ) {
+      return u.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target instanceof Element ? target : document.activeElement;
+  if (!(el instanceof Element)) return false;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+    return true;
+  }
+  return el.closest('[contenteditable="true"], [contenteditable=""], .monaco-editor') !== null;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function findCodeParts(pre: HTMLElement): { card: HTMLElement; header: HTMLElement; body: HTMLElement } | null {
+  const card = pre.querySelector<HTMLElement>(':scope > div');
+  if (!card || card.children.length < 2) return null;
+  const header = card.firstElementChild;
+  const body = header?.nextElementSibling ?? null;
+  if (!(header instanceof HTMLElement) || !(body instanceof HTMLElement)) return null;
+  const isHeader =
+    header.classList.contains('border-b') ||
+    (header.classList.contains('justify-between') && header.querySelector('button') !== null);
+  if (!isHeader) return null;
+  return { card, header, body };
+}
+
+function countCodeLines(body: HTMLElement): number {
+  const lines = body.querySelectorAll('.code-line');
+  if (lines.length > 0) return lines.length;
+  const text = body.textContent ?? '';
+  if (!text) return 0;
+  let count = 1;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) count += 1;
+  }
+  if (text.endsWith('\n')) count -= 1;
+  return count;
+}
+
+function findStreamingTailPre(): HTMLElement | null {
+  const root = document.querySelector(HOST_SEL.conversationView) ?? document;
+  const containers = root.querySelectorAll<HTMLElement>(STREAM_CODE_SCOPE_SEL);
+  for (let i = containers.length - 1; i >= 0; i -= 1) {
+    const container = containers[i];
+    if (!container) continue;
+    const pres = container.querySelectorAll<HTMLElement>('pre');
+    const last = pres[pres.length - 1];
+    if (last) return last;
+  }
+  return null;
+}
+
+function isOnlyFoldButtonNodes(nodes: NodeList): boolean {
+  if (nodes.length === 0) return false;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (!(n instanceof Element) || !n.classList.contains(CODE_FOLD_BTN_CLASS)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function nodeTouches(node: Node, selector: string): boolean {
+  if (!(node instanceof Element)) return false;
+  return node.matches(selector) || node.closest(selector) !== null || node.querySelector(selector) !== null;
+}
+
+export function createWorkbenchModule(): SlateModule {
+  let ctx: RuntimeContext | null = null;
+  let mounted = false;
+  let lastDensity: DensityScale | null = null;
+  let lastCornerStyle: CornerStyle | null = null;
+  let lastLang: ResolvedLang | null = null;
+
+  let unsubMutation: (() => void) | null = null;
+  let unsubRoute: (() => void) | null = null;
+  let unsubTheme: (() => void) | null = null;
+  let unsubConfig: (() => void) | null = null;
+
+  let iframeSigs = new WeakMap<HTMLIFrameElement, string>();
+  const iframeListeners = new Map<HTMLIFrameElement, () => void>();
+  let processedPres = new WeakSet<HTMLElement>();
+  const foldRecords = new Set<FoldRecord>();
+  const queuedTimers = new Map<Element, ReturnType<typeof setTimeout>>();
+
+  let activeSonarEl: HTMLElement | null = null;
+  let sonarTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let glideRaf = 0;
+  let glideAbortListening = false;
+
+  const stopGlide = (): void => {
+    if (glideRaf !== 0) {
+      cancelAnimationFrame(glideRaf);
+      glideRaf = 0;
+    }
+    if (glideAbortListening) {
+      window.removeEventListener('wheel', stopGlide, true);
+      window.removeEventListener('pointerdown', stopGlide, true);
+      window.removeEventListener('touchstart', stopGlide, true);
+      window.removeEventListener('keydown', stopGlide, true);
+      glideAbortListening = false;
+    }
+  };
+
+  const startGlideAbortListeners = (): void => {
+    if (glideAbortListening) return;
+    glideAbortListening = true;
+    window.addEventListener('wheel', stopGlide, { capture: true, passive: true });
+    window.addEventListener('pointerdown', stopGlide, { capture: true, passive: true });
+    window.addEventListener('touchstart', stopGlide, { capture: true, passive: true });
+    window.addEventListener('keydown', stopGlide, { capture: true, passive: true });
+  };
+
+  const readSidecarSnapshot = (): SidecarSnapshot | null => {
+    if (!ctx || !mounted) return null;
+    const iframes = Array.from(document.querySelectorAll<HTMLIFrameElement>(SIDECAR_IFRAME_SEL));
+    const isLight = ctx.isLightTheme();
+    const cssVariables: Record<string, string> = {};
+    const computed = getComputedStyle(document.documentElement);
+    const sigParts: string[] = [isLight ? 'L' : 'D'];
+    for (let i = 0; i < SIDECAR_CSS_VARS.length; i += 1) {
+      const name = SIDECAR_CSS_VARS[i];
+      if (!name) continue;
+      const val = computed.getPropertyValue(name).trim();
+      if (val) {
+        cssVariables[name] = val;
+        sigParts.push(`${name}:${val}`);
+      }
+    }
+    return {
+      iframes,
+      isLight,
+      cssVariables,
+      sig: sigParts.join(';'),
+    };
+  };
+
+  const postThemeToIframe = (
+    iframe: HTMLIFrameElement,
+    snap: SidecarSnapshot,
+    force: boolean,
+  ): void => {
+    if (!iframe.isConnected) return;
+    if (!force && iframeSigs.get(iframe) === snap.sig) return;
+    const targetOrigin = resolveSidecarTargetOrigin(iframe);
+    if (!targetOrigin) return;
+    const win = iframe.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(
+        {
+          type: 'theme-change',
+          payload: {
+            theme: snap.isLight ? 'Slate Light' : 'Slate Dark',
+            themeType: snap.isLight ? 'light' : 'dark',
+            cssVariables: snap.cssVariables,
+          },
+        },
+        targetOrigin,
+      );
+      iframeSigs.set(iframe, snap.sig);
+    } catch {
+      void 0;
+    }
+  };
+
+  const pruneIframeListeners = (): void => {
+    for (const [iframe, onLoad] of Array.from(iframeListeners.entries())) {
+      if (!iframe.isConnected) {
+        iframe.removeEventListener('load', onLoad);
+        iframeListeners.delete(iframe);
+      }
+    }
+  };
+
+  const scheduleSidecarSync = (force: boolean = false): void => {
+    if (!ctx || !mounted) return;
+    ctx.scheduler.schedule<SidecarSnapshot | null>({
+      id: JOB_SIDECAR,
+      read: readSidecarSnapshot,
+      write: (snap) => {
+        if (!mounted || !snap) return;
+        pruneIframeListeners();
+        for (let i = 0; i < snap.iframes.length; i += 1) {
+          const iframe = snap.iframes[i];
+          if (!iframe) continue;
+          if (!iframeListeners.has(iframe)) {
+            const onLoad = (): void => {
+              const latest = readSidecarSnapshot();
+              if (latest && mounted) {
+                postThemeToIframe(iframe, latest, true);
+              }
+            };
+            iframe.addEventListener('load', onLoad);
+            iframeListeners.set(iframe, onLoad);
+          }
+          postThemeToIframe(iframe, snap, force);
+        }
+      },
+    });
+  };
+
+  const readCodeFoldCandidates = (): CodeFoldCandidate[] => {
+    if (!mounted) return [];
+    const streaming = isHostStreaming();
+    const tailPre = streaming ? findStreamingTailPre() : null;
+    const scopes = document.querySelectorAll<HTMLElement>(CODE_SCOPE_SEL);
+    const out: CodeFoldCandidate[] = [];
+    for (let i = 0; i < scopes.length; i += 1) {
+      const scope = scopes[i];
+      if (!scope) continue;
+      const pres = scope.querySelectorAll<HTMLElement>('pre');
+      for (let j = 0; j < pres.length; j += 1) {
+        const pre = pres[j];
+        if (!pre || processedPres.has(pre)) continue;
+        if (streaming && pre === tailPre) continue;
+        const parts = findCodeParts(pre);
+        if (!parts) continue;
+        const lineCount = countCodeLines(parts.body);
+        processedPres.add(pre);
+        if (lineCount >= MIN_FOLD_LINES) {
+          out.push({
+            pre,
+            card: parts.card,
+            header: parts.header,
+            lineCount,
+          });
+        }
+      }
+    }
+    return out;
+  };
+
+  const applyFoldCandidates = (items: CodeFoldCandidate[]): void => {
+    if (!ctx || !mounted) return;
+    for (const rec of Array.from(foldRecords)) {
+      if (!rec.btn.isConnected || !rec.card.isConnected) {
+        foldRecords.delete(rec);
+      }
+    }
+    if (items.length === 0) return;
+    const activeCtx = ctx;
+    const lang = activeCtx.getLanguage();
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (!item || !item.card.isConnected || !item.header.isConnected) continue;
+      if (item.header.querySelector(`.${CODE_FOLD_BTN_CLASS}`)) continue;
+      item.header.setAttribute(ATTR_CODE_STICKY, '1');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = CODE_FOLD_BTN_CLASS;
+      btn.setAttribute('aria-expanded', 'true');
+      btn.textContent = foldLabel(lang, true, item.lineCount);
+      const onClick = (ev: MouseEvent): void => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!ctx) return;
+        const isFolded = item.card.getAttribute(ATTR_CODE_FOLDED) === '1';
+        const nextFolded = !isFolded;
+        if (nextFolded) {
+          const vp = document.querySelector<HTMLElement>(HOST_SEL.autoscrollViewport);
+          const vpTopBefore = vp ? vp.getBoundingClientRect().top : 0;
+          const cardTopBefore = item.card.getBoundingClientRect().top;
+          const scrollTopBefore = vp ? vp.scrollTop : 0;
+          item.card.setAttribute(ATTR_CODE_FOLDED, '1');
+          btn.setAttribute('aria-expanded', 'false');
+          btn.textContent = foldLabel(ctx.getLanguage(), false, item.lineCount);
+          if (vp && cardTopBefore < vpTopBefore) {
+            vp.scrollTop = Math.max(0, scrollTopBefore + (cardTopBefore - vpTopBefore));
+          }
+        } else {
+          item.card.removeAttribute(ATTR_CODE_FOLDED);
+          btn.setAttribute('aria-expanded', 'true');
+          btn.textContent = foldLabel(ctx.getLanguage(), true, item.lineCount);
+        }
+      };
+      btn.addEventListener('click', onClick);
+      const existingBtnParent = item.header.querySelector('button')?.parentElement ?? null;
+      if (existingBtnParent && existingBtnParent !== item.header) {
+        existingBtnParent.insertBefore(btn, existingBtnParent.firstChild);
+      } else {
+        item.header.appendChild(btn);
+      }
+      foldRecords.add({
+        btn,
+        card: item.card,
+        header: item.header,
+        lineCount: item.lineCount,
+      });
+    }
+  };
+
+  const scheduleCodeFoldScan = (): void => {
+    if (!ctx || !mounted) return;
+    ctx.scheduler.schedule<CodeFoldCandidate[]>({
+      id: JOB_CODE,
+      read: readCodeFoldCandidates,
+      write: applyFoldCandidates,
+    });
+  };
+
+  const syncFoldLabels = (): void => {
+    if (!ctx || !mounted) return;
+    const lang = ctx.getLanguage();
+    if (lang === lastLang) return;
+    lastLang = lang;
+    for (const rec of foldRecords) {
+      if (!rec.btn.isConnected) continue;
+      const expanded = rec.card.getAttribute(ATTR_CODE_FOLDED) !== '1';
+      rec.btn.textContent = foldLabel(lang, expanded, rec.lineCount);
+    }
+  };
+
+  const schedulePermissionsSync = (): void => {
+    if (!ctx || !mounted) return;
+    ctx.scheduler.schedule({
+      id: JOB_PERMS,
+      write: () => {
+        if (!mounted) return;
+        const menu = document.querySelector<HTMLElement>(HOST_SEL.permissionsMenu);
+        if (!menu) return;
+        const options = menu.querySelectorAll<HTMLElement>(PERM_OPTION_SEL);
+        for (let i = 0; i < options.length; i += 1) {
+          const opt = options[i];
+          if (!opt) continue;
+          const selected =
+            opt.getAttribute('aria-checked') === 'true' ||
+            opt.getAttribute('aria-selected') === 'true' ||
+            opt.getAttribute('data-selected') === 'true';
+          if (selected) {
+            if (opt.getAttribute(ATTR_PERM_SELECTED) !== '1') {
+              opt.setAttribute(ATTR_PERM_SELECTED, '1');
+            }
+          } else if (opt.hasAttribute(ATTR_PERM_SELECTED)) {
+            opt.removeAttribute(ATTR_PERM_SELECTED);
+          }
+        }
+      },
+    });
+  };
+
+  const clearSonar = (): void => {
+    if (sonarTimer !== null) {
+      clearTimeout(sonarTimer);
+      sonarTimer = null;
+    }
+    if (activeSonarEl) {
+      activeSonarEl.removeAttribute(ATTR_SONAR);
+      activeSonarEl = null;
+    }
+  };
+
+  const pulseSonar = (el: HTMLElement): void => {
+    clearSonar();
+    activeSonarEl = el;
+    el.setAttribute(ATTR_SONAR, '1');
+    sonarTimer = setTimeout(() => {
+      if (activeSonarEl === el) {
+        el.removeAttribute(ATTR_SONAR);
+        activeSonarEl = null;
+      }
+      sonarTimer = null;
+    }, SONAR_DURATION_MS);
+  };
+
+  const handleTurnJump = (direction: 'up' | 'down'): boolean => {
+    const vp = document.querySelector<HTMLElement>(HOST_SEL.autoscrollViewport);
+    if (!vp) return false;
+    let turns = Array.from(vp.querySelectorAll<HTMLElement>(TURN_PRIMARY_SEL));
+    if (turns.length === 0) {
+      turns = Array.from(vp.querySelectorAll<HTMLElement>(HOST_SEL.userBubble));
+    }
+    if (turns.length === 0) return false;
+    const vpRect = vp.getBoundingClientRect();
+    let target: HTMLElement | null = null;
+    if (direction === 'up') {
+      for (let i = turns.length - 1; i >= 0; i -= 1) {
+        const turn = turns[i];
+        if (!turn) continue;
+        if (turn.getBoundingClientRect().top < vpRect.top - 8) {
+          target = turn;
+          break;
+        }
+      }
+    } else {
+      for (let i = 0; i < turns.length; i += 1) {
+        const turn = turns[i];
+        if (!turn) continue;
+        if (turn.getBoundingClientRect().top > vpRect.top + 32) {
+          target = turn;
+          break;
+        }
+      }
+    }
+    if (!target) return false;
+    const targetRect = target.getBoundingClientRect();
+    const top = Math.max(0, vp.scrollTop + (targetRect.top - vpRect.top) - 16);
+    vp.scrollTo({
+      top,
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+    pulseSonar(target);
+    return true;
+  };
+
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (!mounted) return;
+    if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+    if (isEditableTarget(ev.target)) return;
+    const jumped = handleTurnJump(ev.key === 'ArrowUp' ? 'up' : 'down');
+    if (jumped) {
+      ev.preventDefault();
+    }
+  };
+
+  const startFastScrollBottom = (vp: HTMLElement): void => {
+    stopGlide();
+    const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    const dist = maxScroll - vp.scrollTop;
+    if (dist <= 1) return;
+    if (prefersReducedMotion()) {
+      vp.scrollTop = maxScroll;
+      return;
+    }
+    if (dist > vp.clientHeight * GLIDE_JUMP_FACTOR) {
+      vp.scrollTop = Math.max(vp.scrollTop, maxScroll - vp.clientHeight * GLIDE_LAND_OFFSET_FACTOR);
+    }
+    const startTop = vp.scrollTop;
+    const startTime = performance.now();
+    startGlideAbortListeners();
+    const step = (now: number): void => {
+      if (!mounted || !vp.isConnected) {
+        stopGlide();
+        return;
+      }
+      const p = Math.min(1, (now - startTime) / GLIDE_DURATION_MS);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const targetMax = Math.max(0, vp.scrollHeight - vp.clientHeight);
+      vp.scrollTop = startTop + (targetMax - startTop) * eased;
+      if (p < 1) {
+        glideRaf = requestAnimationFrame(step);
+      } else {
+        vp.scrollTop = targetMax;
+        stopGlide();
+      }
+    };
+    glideRaf = requestAnimationFrame(step);
+  };
+
+  const onCaptureClick = (ev: MouseEvent): void => {
+    if (!mounted || !(ev.target instanceof Element)) return;
+    const scrollBtn = ev.target.closest(SCROLL_BOTTOM_SEL);
+    if (scrollBtn) {
+      const vp = document.querySelector<HTMLElement>(HOST_SEL.autoscrollViewport);
+      if (vp) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        startFastScrollBottom(vp);
+      }
+      return;
+    }
+    const queuedBtn = ev.target.closest(QUEUED_BTN_SEL);
+    if (queuedBtn) {
+      const existing = queuedTimers.get(queuedBtn);
+      if (existing !== undefined) {
+        clearTimeout(existing);
+      }
+      queuedBtn.setAttribute(ATTR_QUEUED_ACT, '1');
+      const timer = setTimeout(() => {
+        queuedBtn.removeAttribute(ATTR_QUEUED_ACT);
+        queuedTimers.delete(queuedBtn);
+      }, QUEUED_FLASH_MS);
+      queuedTimers.set(queuedBtn, timer);
+    }
+  };
+
+  const handleMutations = (records: readonly MutationRecord[]): void => {
+    if (!mounted) return;
+    let shouldSidecar = false;
+    let shouldCode = false;
+    let shouldPerms = false;
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (!rec) continue;
+      if (rec.type === 'attributes') {
+        const target = rec.target instanceof Element ? rec.target : null;
+        if (!target) continue;
+        if (target === document.documentElement) {
+          shouldSidecar = true;
+        }
+        if (
+          rec.attributeName === 'data-popup-open' ||
+          rec.attributeName === 'aria-expanded' ||
+          nodeTouches(target, HOST_SEL.permissionsMenu)
+        ) {
+          shouldPerms = true;
+        }
+        if (target.matches(HOST_SEL.inputCancelButton) || target.matches(HOST_SEL.stopButton)) {
+          shouldCode = true;
+        }
+        continue;
+      }
+      if (rec.type === 'childList') {
+        if (rec.removedNodes.length === 0 && isOnlyFoldButtonNodes(rec.addedNodes)) {
+          continue;
+        }
+        const target = rec.target instanceof Element ? rec.target : null;
+        if (target && nodeTouches(target, CODE_SCOPE_SEL)) {
+          shouldCode = true;
+        }
+        for (let j = 0; j < rec.addedNodes.length; j += 1) {
+          const n = rec.addedNodes[j];
+          if (!n) continue;
+          if (!shouldSidecar && nodeTouches(n, SIDECAR_IFRAME_SEL)) shouldSidecar = true;
+          if (!shouldCode && (nodeTouches(n, CODE_SCOPE_SEL) || nodeTouches(n, HOST_SEL.conversationView))) {
+            shouldCode = true;
+          }
+          if (!shouldPerms && nodeTouches(n, HOST_SEL.permissionsMenu)) shouldPerms = true;
+        }
+        for (let j = 0; j < rec.removedNodes.length; j += 1) {
+          const n = rec.removedNodes[j];
+          if (!n) continue;
+          if (
+            !shouldCode &&
+            (nodeTouches(n, HOST_SEL.inputCancelButton) || nodeTouches(n, HOST_SEL.stopButton))
+          ) {
+            shouldCode = true;
+          }
+        }
+      }
+    }
+    if (shouldSidecar) scheduleSidecarSync(false);
+    if (shouldCode) scheduleCodeFoldScan();
+    if (shouldPerms) schedulePermissionsSync();
+  };
+
+  const handleRouteChange = (): void => {
+    scheduleSidecarSync(false);
+    scheduleCodeFoldScan();
+    schedulePermissionsSync();
+  };
+
+  return {
+    id: 'workbench',
+
+    isEnabled(config: SlateConfig): boolean {
+      return config.workbench;
+    },
+
+    mount(nextCtx: RuntimeContext): void {
+      if (mounted) return;
+      ctx = nextCtx;
+      mounted = true;
+      const cfg = nextCtx.getConfig();
+      lastDensity = cfg.density;
+      lastCornerStyle = cfg.cornerStyle;
+      lastLang = nextCtx.getLanguage();
+      scheduleSidecarSync(true);
+      scheduleCodeFoldScan();
+      schedulePermissionsSync();
+      unsubMutation = nextCtx.scheduler.onMutation(MUTATION_ID, handleMutations);
+      unsubRoute = nextCtx.scheduler.onRouteChange(ROUTE_ID, handleRouteChange);
+      unsubTheme = nextCtx.subscribeTheme(() => {
+        scheduleSidecarSync(false);
+      });
+      unsubConfig = nextCtx.subscribeConfig((nextCfg) => {
+        const densityChanged = nextCfg.density !== lastDensity;
+        const cornerChanged = nextCfg.cornerStyle !== lastCornerStyle;
+        if (densityChanged || cornerChanged) {
+          lastDensity = nextCfg.density;
+          lastCornerStyle = nextCfg.cornerStyle;
+          scheduleSidecarSync(false);
+        }
+        syncFoldLabels();
+      });
+      window.addEventListener('keydown', onKeyDown);
+      document.addEventListener('click', onCaptureClick, true);
+    },
+
+    update(config: SlateConfig): void {
+      if (!mounted) return;
+      if (config.density !== lastDensity || config.cornerStyle !== lastCornerStyle) {
+        lastDensity = config.density;
+        lastCornerStyle = config.cornerStyle;
+        scheduleSidecarSync(false);
+      }
+      syncFoldLabels();
+    },
+
+    destroy(): void {
+      if (!mounted) return;
+      mounted = false;
+      unsubMutation?.();
+      unsubMutation = null;
+      unsubRoute?.();
+      unsubRoute = null;
+      unsubTheme?.();
+      unsubTheme = null;
+      unsubConfig?.();
+      unsubConfig = null;
+      ctx?.scheduler.cancel(JOB_SIDECAR);
+      ctx?.scheduler.cancel(JOB_CODE);
+      ctx?.scheduler.cancel(JOB_PERMS);
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('click', onCaptureClick, true);
+      stopGlide();
+      clearSonar();
+      for (const [el, timer] of Array.from(queuedTimers.entries())) {
+        clearTimeout(timer);
+        el.removeAttribute(ATTR_QUEUED_ACT);
+      }
+      queuedTimers.clear();
+      for (const [iframe, onLoad] of Array.from(iframeListeners.entries())) {
+        iframe.removeEventListener('load', onLoad);
+      }
+      iframeListeners.clear();
+      iframeSigs = new WeakMap<HTMLIFrameElement, string>();
+      for (const rec of Array.from(foldRecords)) {
+        rec.btn.remove();
+        rec.header.removeAttribute(ATTR_CODE_STICKY);
+        rec.card.removeAttribute(ATTR_CODE_FOLDED);
+      }
+      foldRecords.clear();
+      const leftoverBtns = document.querySelectorAll(`.${CODE_FOLD_BTN_CLASS}`);
+      for (let i = 0; i < leftoverBtns.length; i += 1) {
+        leftoverBtns[i]?.remove();
+      }
+      const leftoverSticky = document.querySelectorAll(`[${ATTR_CODE_STICKY}]`);
+      for (let i = 0; i < leftoverSticky.length; i += 1) {
+        leftoverSticky[i]?.removeAttribute(ATTR_CODE_STICKY);
+      }
+      const leftoverFolded = document.querySelectorAll(`[${ATTR_CODE_FOLDED}]`);
+      for (let i = 0; i < leftoverFolded.length; i += 1) {
+        leftoverFolded[i]?.removeAttribute(ATTR_CODE_FOLDED);
+      }
+      const leftoverPerm = document.querySelectorAll(`[${ATTR_PERM_SELECTED}]`);
+      for (let i = 0; i < leftoverPerm.length; i += 1) {
+        leftoverPerm[i]?.removeAttribute(ATTR_PERM_SELECTED);
+      }
+      const leftoverQueued = document.querySelectorAll(`[${ATTR_QUEUED_ACT}]`);
+      for (let i = 0; i < leftoverQueued.length; i += 1) {
+        leftoverQueued[i]?.removeAttribute(ATTR_QUEUED_ACT);
+      }
+      const leftoverSonar = document.querySelectorAll(`[${ATTR_SONAR}]`);
+      for (let i = 0; i < leftoverSonar.length; i += 1) {
+        leftoverSonar[i]?.removeAttribute(ATTR_SONAR);
+      }
+      processedPres = new WeakSet<HTMLElement>();
+      lastDensity = null;
+      lastCornerStyle = null;
+      lastLang = null;
+      ctx = null;
+    },
+  };
+}

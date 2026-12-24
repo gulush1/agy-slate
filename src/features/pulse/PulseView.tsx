@@ -1,40 +1,38 @@
+import { formatTokenCount } from '../../core/host-dom';
+import { t, type ResolvedLang } from '../../shared/i18n';
 import { clamp } from '../../shared/math';
-import type { PulseBreakdownItem, PulseQuotaPool, PulseQuotaWindow, PulseSnapshot } from '../../shared/protocol';
-import {
-  Badge,
-  Button,
-  Card,
-  Divider,
-  Dot,
-  EmptyState,
-  Popover,
-  ProgressBar,
-  Row,
-  Section,
-  Stack,
-} from '../../ui/kit';
+import type {
+  PulseBreakdownItem,
+  PulseQuotaPool,
+  PulseQuotaWindow,
+  PulseSnapshot,
+} from '../../shared/protocol';
+import { Button, Divider, MetaText, Popover, ProgressBar } from '../../ui/kit';
 import type { Tone } from '../../ui/kit';
-import { formatResetRelative, formatTokens } from './collector';
+import { formatResetRelative } from './collector';
 
 export interface PulsePopoverViewProps {
   snapshot: PulseSnapshot | null;
   loading: boolean;
+  lang: ResolvedLang;
   compactNotice?: string | null;
   onCompact: () => void;
   onClose: () => void;
   anchor: DOMRect | null;
 }
 
-const COMPACT_SHOW_THRESHOLD = 0.8;
-const CTX_WARN_THRESHOLD = 0.8;
-const CTX_DANGER_THRESHOLD = 0.85;
+const POPOVER_WIDTH = 296;
+const COMPACT_SHOW_THRESHOLD = 0.75;
 const QUOTA_WARN_THRESHOLD = 0.25;
 const QUOTA_DANGER_THRESHOLD = 0.1;
 
-function contextTone(fraction: number): Tone {
-  if (fraction >= CTX_DANGER_THRESHOLD) return 'danger';
-  if (fraction >= CTX_WARN_THRESHOLD) return 'warning';
-  return 'accent';
+type SegKind = 'messages' | 'tools' | 'system' | 'free';
+
+interface LegendRow {
+  id: SegKind;
+  label: string;
+  tokens: number;
+  pct: number;
 }
 
 function quotaTone(remaining: number | null): Tone {
@@ -56,54 +54,102 @@ function formatPct(value: number | null): string {
   return `${Math.round(value * 100)}%`;
 }
 
-function formatWindowPart(prefix: string, win: PulseQuotaWindow | null): string | null {
-  const rem = effectiveRemaining(win);
-  if (rem === null && (!win || !win.available || win.disabled)) return null;
+function formatWindowStats(win: PulseQuotaWindow | null, rem: number | null): string {
   const pct = formatPct(rem);
   const reset = win && !win.expired ? formatResetRelative(win.resetAt) : '';
-  return reset ? `${prefix} ${pct} · ${reset}` : `${prefix} ${pct}`;
+  return reset ? `${pct} · ${reset}` : pct;
 }
 
-function breakdownTone(item: PulseBreakdownItem): Tone {
-  if (item.id === 'system') return 'neutral';
-  if (item.id === 'tools') return 'accent';
-  return 'neutral';
+function formatWindowTitle(lang: ResolvedLang, win: PulseQuotaWindow | null): string | undefined {
+  if (!win || win.expired) return undefined;
+  const reset = formatResetRelative(win.resetAt);
+  return reset ? t(lang, 'overview.resetIn', { time: reset }) : undefined;
 }
 
-function renderQuotaPool(pool: PulseQuotaPool) {
+function buildLegendRows(
+  items: PulseBreakdownItem[],
+  usedTokens: number,
+  maxTokens: number,
+  lang: ResolvedLang,
+): LegendRow[] {
+  let msgTokens = 0;
+  let toolTokens = 0;
+  let sysTokens = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (!item || !Number.isFinite(item.tokens)) continue;
+    const tokens = Math.max(0, item.tokens);
+    if (item.id === 'tools') {
+      toolTokens += tokens;
+    } else if (item.id === 'system') {
+      sysTokens += tokens;
+    } else {
+      msgTokens += tokens;
+    }
+  }
+  if (msgTokens + toolTokens + sysTokens <= 0 && usedTokens > 0) {
+    msgTokens = usedTokens;
+  }
+  const safeMax = Math.max(0, maxTokens);
+  const freeTokens = Math.max(0, safeMax - (msgTokens + toolTokens + sysTokens));
+  const toPct = (tokens: number): number =>
+    safeMax > 0 ? clamp((tokens / safeMax) * 100, 0, 100) : 0;
+
+  return [
+    { id: 'messages', label: t(lang, 'overview.messages'), tokens: msgTokens, pct: toPct(msgTokens) },
+    { id: 'tools', label: t(lang, 'overview.tools'), tokens: toolTokens, pct: toPct(toolTokens) },
+    { id: 'system', label: t(lang, 'overview.system'), tokens: sysTokens, pct: toPct(sysTokens) },
+    { id: 'free', label: t(lang, 'overview.free'), tokens: freeTokens, pct: toPct(freeTokens) },
+  ];
+}
+
+function renderQuotaPool(pool: PulseQuotaPool, lang: ResolvedLang) {
   const fiveRem = effectiveRemaining(pool.fiveHour);
   const weekRem = effectiveRemaining(pool.weekly);
-  const primaryBarRem = weekRem ?? fiveRem;
+  const hasFive = fiveRem !== null;
+  const hasWeek = weekRem !== null;
+  const barRem = fiveRem ?? weekRem;
   const worstRem =
-    fiveRem !== null && weekRem !== null ? Math.min(fiveRem, weekRem) : fiveRem ?? weekRem;
-  const parts = [
-    formatWindowPart('5h', pool.fiveHour),
-    formatWindowPart('Wk', pool.weekly),
-  ].filter((part): part is string => part !== null);
-  const description = parts.length > 0 ? parts.join('   ') : 'No active window';
-  const trailingText = weekRem !== null ? `Wk ${formatPct(weekRem)}` : fiveRem !== null ? `5h ${formatPct(fiveRem)}` : '—';
-  const trailingTone = quotaTone(weekRem ?? fiveRem);
+    hasFive && hasWeek ? Math.min(fiveRem, weekRem) : fiveRem ?? weekRem;
+  const fiveHourLabel = t(lang, 'overview.fiveHour');
+  const weeklyLabel = t(lang, 'overview.weekly');
+  const topRight = hasFive
+    ? `${fiveHourLabel} ${formatWindowStats(pool.fiveHour, fiveRem)}`
+    : hasWeek
+      ? `${weeklyLabel} ${formatWindowStats(pool.weekly, weekRem)}`
+      : '—';
+  const topTitle = hasFive
+    ? formatWindowTitle(lang, pool.fiveHour)
+    : hasWeek
+      ? formatWindowTitle(lang, pool.weekly)
+      : undefined;
 
   return (
-    <Card key={pool.id}>
-      <Stack gap="xs">
-        <Row
-          leading={<Dot tone={quotaTone(worstRem)} />}
-          label={pool.name}
-          description={description}
-          trailing={<Badge tone={trailingTone}>{trailingText}</Badge>}
-        />
-        {primaryBarRem !== null ? (
-          <ProgressBar value={primaryBarRem * 100} tone={quotaTone(primaryBarRem)} />
-        ) : null}
-      </Stack>
-    </Card>
+    <div key={pool.id} class="sl-ctx-q-row">
+      <div class="sl-ctx-q-top">
+        <span class="sl-ctx-q-name-wrap">
+          <span class="sl-ctx-dot" data-tone={quotaTone(worstRem)} aria-hidden="true" />
+          <span class="sl-ctx-q-name">{pool.name}</span>
+        </span>
+        <span class="sl-ctx-q-meta" title={topTitle}>{topRight}</span>
+      </div>
+      {hasFive && hasWeek ? (
+        <div class="sl-ctx-q-sub" title={formatWindowTitle(lang, pool.weekly)}>
+          <span>{weeklyLabel}</span>
+          <span>{formatWindowStats(pool.weekly, weekRem)}</span>
+        </div>
+      ) : null}
+      {barRem !== null ? (
+        <ProgressBar value={barRem * 100} tone={quotaTone(barRem)} />
+      ) : null}
+    </div>
   );
 }
 
 export function PulsePopoverView({
   snapshot,
   loading,
+  lang,
   compactNotice,
   onCompact,
   onClose,
@@ -114,70 +160,81 @@ export function PulsePopoverView({
   const fraction = ctx ? clamp(ctx.fraction, 0, 1) : 0;
   const ctxPct = Math.round(fraction * 100);
   const showCompact = ctx !== null && fraction >= COMPACT_SHOW_THRESHOLD;
-  const ctxSummary = ctx
-    ? `${formatTokens(ctx.usedTokens)} / ${formatTokens(ctx.maxTokens)} · ${ctxPct}%`
-    : '';
-  const ctxTone = contextTone(fraction);
+  const rows = ctx ? buildLegendRows(ctx.breakdown, ctx.usedTokens, ctx.maxTokens, lang) : [];
+  const barSegments = rows.slice(0, 3);
 
   return (
-    <Popover anchor={anchor} width={360} onClose={onClose}>
-      <Section
-        title="Context Window"
-        action={
-          showCompact ? (
-            <Button variant="primary" size="sm" onClick={onCompact}>
-              /compact
-            </Button>
-          ) : undefined
-        }
-      >
-        {ctx ? (
-          <Card>
-            <Stack gap="xs">
-              <Row
-                leading={<Dot tone={ctxTone} />}
-                label={ctx.model ?? 'Active model'}
-                description={ctxSummary}
-                trailing={<Badge tone={ctxTone}>{ctxPct}%</Badge>}
-              />
-              <ProgressBar value={fraction * 100} tone={ctxTone} />
-              {ctx.breakdown.length > 0 ? (
-                <Row
-                  label="Breakdown"
-                  trailing={
-                    <>
-                      {ctx.breakdown.map((item) => (
-                        <Badge key={item.id} tone={breakdownTone(item)}>
-                          {`${item.label} ${formatTokens(item.tokens)}`}
-                        </Badge>
-                      ))}
-                    </>
-                  }
-                />
+    <Popover anchor={anchor} width={POPOVER_WIDTH} onClose={onClose}>
+      <div class="sl-ctx-popover">
+        <div class="sl-ctx-section">
+          <div class="sl-ctx-head">
+            <span class="sl-ctx-title">{t(lang, 'overview.context')}</span>
+            {ctx ? (
+              <span class="sl-ctx-summary">
+                {`${formatTokenCount(ctx.usedTokens, { lower: true })} / ${formatTokenCount(ctx.maxTokens, { lower: true })} (${ctxPct}%)`}
+              </span>
+            ) : null}
+          </div>
+          {ctx?.model ? <div class="sl-ctx-sub">{ctx.model}</div> : null}
+          {ctx ? (
+            <>
+              <div
+                class="sl-ctx-bar"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={ctxPct}
+              >
+                {barSegments.map((item) =>
+                  item.pct > 0 ? (
+                    <span
+                      key={item.id}
+                      class="sl-ctx-seg"
+                      data-seg={item.id}
+                      style={{ width: `${item.pct}%` }}
+                    />
+                  ) : null,
+                )}
+              </div>
+              <div class="sl-ctx-legend">
+                {rows.map((item) => (
+                  <div key={item.id} class="sl-ctx-legend-row">
+                    <span class="sl-ctx-legend-label">
+                      <span class="sl-ctx-dot" data-seg={item.id} aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </span>
+                    <span class="sl-ctx-legend-vals">
+                      <span>{formatTokenCount(item.tokens, { lower: true })}</span>
+                      <span class="sl-ctx-pct">{`${Math.round(item.pct)}%`}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {showCompact ? (
+                <div class="sl-ctx-compact">
+                  <Button variant="secondary" size="sm" onClick={onCompact}>
+                    {t(lang, 'overview.compact')}
+                  </Button>
+                  {compactNotice ? <MetaText>{compactNotice}</MetaText> : null}
+                </div>
               ) : null}
-              {compactNotice ? <Badge tone="warning">{compactNotice}</Badge> : null}
-            </Stack>
-          </Card>
-        ) : (
-          <EmptyState
-            title={loading ? 'Reading context...' : 'No active conversation'}
-            description="Open a conversation to inspect live context window usage."
-          />
-        )}
-      </Section>
+            </>
+          ) : (
+            <MetaText>{t(lang, loading ? 'overview.readingContext' : 'overview.noActiveChat')}</MetaText>
+          )}
+        </div>
 
-      <Divider />
+        <Divider />
 
-      <Section title="Model Quotas">
-        {quotas.length > 0 ? (
-          quotas.map(renderQuotaPool)
-        ) : (
-          <EmptyState
-            title={loading ? 'Loading quotas...' : 'Quotas unavailable'}
-            description="Account quota windows will appear once Antigravity reports them."
-          />
-        )}
-      </Section>
+        <div class="sl-ctx-quotas">
+          <div class="sl-ctx-section-label">{t(lang, 'overview.quotas')}</div>
+          {quotas.length > 0 ? (
+            quotas.map((pool) => renderQuotaPool(pool, lang))
+          ) : (
+            <MetaText>{t(lang, 'overview.quotasUnavailable')}</MetaText>
+          )}
+        </div>
+      </div>
     </Popover>
   );
 }

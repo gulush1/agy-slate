@@ -3,7 +3,14 @@ export const BRIDGE_RESOLVE_FN = '__slateV2Resolve' as const;
 export const RUNTIME_GLOBAL = '__slateV2' as const;
 export const PORTAL_ID = 'slate-v2-portal' as const;
 
-export type BridgeMethod = 'config:get' | 'config:set' | 'memory:request' | 'daemon:ping';
+export type BridgeMethod =
+  | 'config:get'
+  | 'config:set'
+  | 'memory:request'
+  | 'daemon:ping'
+  | 'overview:swarm'
+  | 'usage:rollup'
+  | 'file:read';
 
 export interface BridgeRequest {
   id: string;
@@ -183,4 +190,88 @@ export interface PulseSnapshot {
   context: PulseContextSnapshot | null;
   quotas: PulseQuotaPool[];
   updatedAt: number;
+}
+
+export interface SwarmWorkerSummary {
+  name: string;
+  model: string;
+  state: 'working' | 'waiting' | 'stopped' | 'error' | 'done';
+  summary: string;
+}
+
+export interface SwarmGroupSummary {
+  id: string;
+  title: string;
+  done: number;
+  total: number;
+}
+
+export interface SwarmOverviewSnapshot {
+  conversationId: string;
+  title: string;
+  liveCount: number;
+  doneTasks: number;
+  totalTasks: number;
+  workers: SwarmWorkerSummary[];
+  groups: SwarmGroupSummary[];
+  updatedAt: number;
+}
+
+export interface SwarmOverviewPayload {
+  conversationId: string;
+  etag?: string;
+}
+
+export interface SwarmOverviewResponse {
+  swarm: SwarmOverviewSnapshot | null;
+  etag: string;
+  unchanged?: boolean;
+}
+
+export interface HomeModelUsage {
+  name: string;
+  brand: 'gemini' | 'claude' | 'openai' | 'antigravity';
+  tokens: number;
+  sessions: number;
+  share: number;
+}
+
+export interface HomeDailyBucket {
+  date: string;
+  messages: number;
+  tokens: number;
+  sessions: number;
+}
+
+export interface HomeUsageRollup {
+  sessions: number;
+  messages: number;
+  totalTokens: number;
+  activeDays: number;
+  currentStreak: number;
+  longestStreak: number;
+  peakHour: number | null;
+  favoriteModel: string | null;
+  daily: HomeDailyBucket[];
+  models: HomeModelUsage[];
+  updatedAt: number;
+}
+
+export interface UsageRollupPayload {
+  rangeDays?: number;
+}
+
+export interface FileReadPayload {
+  path: string;
+  encoding?: 'utf8' | 'base64';
+}
+
+export interface FileReadResult {
+  path: string;
+  name: string;
+  ext: string;
+  mime: string;
+  size: number;
+  encoding: 'utf8' | 'base64';
+  content: string;
 }

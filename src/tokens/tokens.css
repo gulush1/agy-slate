@@ -3,14 +3,16 @@
   --sl-bg: var(--background, #0d0e11);
   --sl-sidebar: var(--sidebar, var(--sl-bg));
   --sl-fg: var(--foreground, #e6e8ec);
-  --sl-fg-2: var(--secondary-foreground, color-mix(in srgb, var(--sl-fg) 72%, transparent));
-  --sl-fg-muted: var(--muted-foreground, color-mix(in srgb, var(--sl-fg) 66%, transparent));
+  --sl-fg-2: var(--secondary-foreground, color-mix(in srgb, var(--sl-fg) 74%, transparent));
+  --sl-fg-muted: var(--muted-foreground, color-mix(in srgb, var(--sl-fg) 64%, transparent));
   --sl-fg-subtle: color-mix(in srgb, var(--sl-fg) 42%, transparent);
 
   --sl-surface: var(--card, color-mix(in srgb, var(--sl-fg) 4%, var(--sl-bg)));
   --sl-surface-2: var(--secondary, color-mix(in srgb, var(--sl-fg) 7%, var(--sl-bg)));
+  --sl-popup-bg: color-mix(in srgb, var(--sl-fg) 6%, var(--sl-bg));
+  --sl-tooltip-bg: color-mix(in srgb, var(--sl-fg) 10%, var(--sl-bg));
   --sl-surface-hover: color-mix(in srgb, var(--sl-fg) 6%, transparent);
-  --sl-surface-active: color-mix(in srgb, var(--sl-fg) 10%, transparent);
+  --sl-surface-active: color-mix(in srgb, var(--sl-fg) 11%, transparent);
   --sl-surface-solid-hover: color-mix(in srgb, var(--sl-fg) 5%, var(--sl-sidebar));
   --sl-bg-input: color-mix(in srgb, var(--sl-fg) 3%, var(--sl-bg));
   --sl-muted-bg: var(--muted, color-mix(in srgb, var(--sl-fg) 5%, transparent));
@@ -22,6 +24,7 @@
 
   --sl-accent: var(--primary, #669df6);
   --sl-accent-fg: var(--primary-foreground, #0b0d12);
+  --sl-accent-hover: color-mix(in srgb, var(--sl-accent) 88%, var(--sl-fg));
   --sl-accent-soft: color-mix(in srgb, var(--sl-accent) 14%, transparent);
   --sl-accent-bd: color-mix(in srgb, var(--sl-accent) 32%, transparent);
   --sl-link: var(--link, var(--sl-accent));
@@ -35,14 +38,58 @@
   --sl-warning-bd: color-mix(in srgb, var(--sl-warning) 32%, transparent);
 
   --sl-danger: var(--error, #ef4444);
-  --sl-danger-fg: var(--sl-accent-fg);
+  --sl-danger-fg: #ffffff;
   --sl-danger-soft: color-mix(in srgb, var(--sl-danger) 14%, transparent);
   --sl-danger-bd: color-mix(in srgb, var(--sl-danger) 32%, transparent);
 
-  --sl-knob: var(--sl-surface);
-  --sl-knob-checked: var(--sl-accent-fg);
-  --sl-shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --sl-info: #38bdf8;
+  --sl-info-soft: color-mix(in srgb, var(--sl-info) 14%, transparent);
+  --sl-info-bd: color-mix(in srgb, var(--sl-info) 32%, transparent);
+
+  --sl-purple: #a78bfa;
+  --sl-purple-soft: color-mix(in srgb, var(--sl-purple) 14%, transparent);
+  --sl-purple-bd: color-mix(in srgb, var(--sl-purple) 32%, transparent);
+
+  --sl-switch-w: 34px;
+  --sl-switch-h: 20px;
+  --sl-switch-thumb: 14px;
+  --sl-switch-off: color-mix(in srgb, var(--sl-fg) 14%, var(--sl-bg));
+  --sl-knob: #f3f4f6;
+  --sl-knob-checked: #ffffff;
+  --sl-shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.28);
   --sl-selection: var(--bg-selection, color-mix(in srgb, var(--sl-accent) 24%, transparent));
+
+  --sl-ctx-msg: var(--sl-accent);
+  --sl-ctx-tools: var(--sl-warning);
+  --sl-ctx-sys: var(--sl-fg-muted);
+  --sl-ctx-free: color-mix(in srgb, var(--sl-fg) 18%, transparent);
+
+  --sl-diff-add: var(--sl-success);
+  --sl-diff-add-bg: var(--sl-success-soft);
+  --sl-diff-del: var(--sl-danger);
+  --sl-diff-del-bg: var(--sl-danger-soft);
+
+  --sl-brand-gemini: var(--sl-accent);
+  --sl-brand-claude: #d97757;
+  --sl-brand-openai: var(--sl-success);
+  --sl-brand-agy: var(--sl-purple);
+
+  --sl-heat-0: color-mix(in srgb, var(--sl-fg) 6%, transparent);
+  --sl-heat-1: color-mix(in srgb, var(--sl-accent) 26%, var(--sl-surface-2));
+  --sl-heat-2: color-mix(in srgb, var(--sl-accent) 46%, var(--sl-surface-2));
+  --sl-heat-3: color-mix(in srgb, var(--sl-accent) 68%, var(--sl-surface-2));
+  --sl-heat-4: color-mix(in srgb, var(--sl-accent) 86%, var(--sl-surface-2));
+  --sl-heat-5: var(--sl-accent);
+
+  --sl-syn-kw: var(--sl-purple);
+  --sl-syn-str: var(--sl-success);
+  --sl-syn-num: var(--sl-warning);
+  --sl-syn-fn: var(--sl-accent);
+  --sl-syn-type: var(--sl-info);
+  --sl-syn-cm: var(--sl-fg-subtle);
+  --sl-syn-op: var(--sl-fg-2);
+  --sl-syn-tag: var(--sl-danger);
+  --sl-syn-attr: var(--sl-warning);
 
   --sl-s-1: 4px;
   --sl-s-2: 8px;
@@ -51,7 +98,7 @@
   --sl-s-5: 20px;
   --sl-s-6: 24px;
 
-  --sl-chat-max-w: 48rem;
+  --sl-chat-max-w: var(--max-conversation-width, 60rem);
   --sl-chat-px: 20px;
   --sl-chat-gap: 16px;
   --sl-row-h: 32px;
@@ -70,16 +117,22 @@
   --sl-sb-row-pr: var(--sl-row-px);
   --sl-sb-dot-sz: 8px;
 
+  --sl-r-2xs: 3px;
   --sl-r-xs: 4px;
   --sl-r-sm: 6px;
   --sl-r-md: 8px;
   --sl-r-lg: 12px;
+  --sl-r-xl: 16px;
   --sl-r-pill: 999px;
+  --sl-r-menu-item: calc(var(--sl-r-lg) - var(--sl-s-1));
+  --sl-r-seg-item: calc(var(--sl-r-md) - 2px);
+  --sl-r-tooltip: var(--sl-r-sm);
 
   --sl-z-sticky: 20;
   --sl-z-dropdown: 100;
   --sl-z-panel: 200;
   --sl-z-modal: 500;
+  --sl-z-lightbox: 550;
   --sl-z-toast: 600;
 
   --sl-dur-fast: 100ms;
@@ -108,20 +161,48 @@
 :host([data-slate-v2-theme="light"]) {
   --sl-bg: var(--background, #f7f8fa);
   --sl-fg: var(--foreground, #14171f);
+  --sl-popup-bg: color-mix(in srgb, var(--sl-bg) 24%, #ffffff);
+  --sl-tooltip-bg: color-mix(in srgb, var(--sl-bg) 12%, #ffffff);
   --sl-accent: var(--primary, #2563eb);
   --sl-accent-fg: var(--primary-foreground, #ffffff);
   --sl-success: var(--success, #16a34a);
   --sl-warning: var(--warning, #d97706);
   --sl-danger: var(--error, #dc2626);
+  --sl-info: #0284c7;
+  --sl-purple: #7c3aed;
+  --sl-brand-claude: #c25d3c;
   --sl-scrim: rgba(15, 23, 42, 0.28);
   --sl-surface-hover: color-mix(in srgb, var(--sl-fg) 5%, transparent);
   --sl-surface-active: color-mix(in srgb, var(--sl-fg) 9%, transparent);
   --sl-bd-subtle: color-mix(in srgb, var(--sl-fg) 8%, transparent);
-  --sl-bd-strong: color-mix(in srgb, var(--sl-fg) 18%, transparent);
-  --sl-shadow-knob: 0 1px 2px rgba(15, 23, 42, 0.14);
+  --sl-bd-strong: color-mix(in srgb, var(--sl-fg) 16%, transparent);
+  --sl-switch-off: color-mix(in srgb, var(--sl-fg) 16%, var(--sl-bg));
+  --sl-knob: #ffffff;
+  --sl-knob-checked: #ffffff;
+  --sl-shadow-knob: 0 1px 3px rgba(15, 23, 42, 0.18);
   --sl-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--sl-bd);
   --sl-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
   --sl-shadow-lg: 0 18px 44px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-slate-v2-corners="sharp"],
+:host([data-slate-v2-corners="sharp"]) {
+  --sl-r-2xs: 2px;
+  --sl-r-xs: 2px;
+  --sl-r-sm: 4px;
+  --sl-r-md: 6px;
+  --sl-r-lg: 8px;
+  --sl-r-xl: 10px;
+}
+
+:root[data-slate-v2-corners="soft"],
+:host([data-slate-v2-corners="soft"]) {
+  --sl-r-2xs: 4px;
+  --sl-r-xs: 6px;
+  --sl-r-sm: 8px;
+  --sl-r-md: 12px;
+  --sl-r-lg: 16px;
+  --sl-r-xl: 20px;
 }
 
 :root[data-slate-v2-density="compact"],

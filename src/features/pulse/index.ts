@@ -1,20 +1,31 @@
 import { h } from 'preact';
-import { HOST_SEL, findComposerFooterAnchor, insertSlashCommand } from '../../core/host-dom';
+import {
+  HOST_SEL,
+  findComposerFooterAnchor,
+  insertSlashCommand,
+  isHostStreaming,
+} from '../../core/host-dom';
 import type { RuntimeContext, SlateModule } from '../../core/module';
+import { t } from '../../shared/i18n';
 import { clamp } from '../../shared/math';
 import type { PulseSnapshot } from '../../shared/protocol';
-import { createPulseCollector, formatTokens } from './collector';
+import { formatTokens } from './collector';
 import { PulsePopoverView } from './PulseView';
 
+const RING_CLASS = 'sv2-ctx-ring';
 const CHIP_CLASS = HOST_SEL.pulseChip.slice(1);
+const STALE_RING_SEL = `.${RING_CLASS}, .${CHIP_CLASS}`;
 const MOUNT_JOB_ID = 'pulse:mount';
 const ANCHOR_JOB_ID = 'pulse:popover-anchor';
 const MUTATION_ID = 'pulse:mutation';
 const ROUTE_ID = 'pulse:route';
-const OPEN_POLL_MS = 4000;
-const CLOSED_POLL_MS = 15000;
-const WARN_THRESHOLD = 0.8;
-const CRIT_THRESHOLD = 0.85;
+const WARN_THRESHOLD = 0.75;
+const CRIT_THRESHOLD = 0.88;
+const CONTEXT_HIGH_COOLDOWN_MS = 600_000;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const RING_RADIUS = 6.8;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const RING_DASH = RING_CIRCUMFERENCE.toFixed(2);
 
 type ChipTone = 'neutral' | 'warning' | 'danger';
 
@@ -29,63 +40,67 @@ function chipToneFromFraction(fraction: number): ChipTone {
   return 'neutral';
 }
 
-function createChipElements(): {
+function createRingElements(title: string): {
   button: HTMLButtonElement;
-  label: HTMLSpanElement;
-  bar: HTMLSpanElement;
-  fill: HTMLSpanElement;
+  arc: SVGCircleElement;
 } {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = CHIP_CLASS;
+  button.className = `${RING_CLASS} ${CHIP_CLASS}`;
+  button.setAttribute('data-slate-v2-pulse-ring', '1');
   button.setAttribute('data-tone', 'neutral');
+  button.setAttribute('aria-label', title);
   button.setAttribute('aria-expanded', 'false');
-  button.setAttribute('aria-label', 'Context window and model quotas');
-  button.setAttribute('title', 'Pulse — Context & Quotas');
+  button.setAttribute('title', title);
 
-  const label = document.createElement('span');
-  label.className = 'sv2-pulse-label';
-  label.textContent = 'Pulse';
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'sv2-ctx-ring-svg');
+  svg.setAttribute('viewBox', '0 0 18 18');
+  svg.setAttribute('aria-hidden', 'true');
 
-  const bar = document.createElement('span');
-  bar.className = 'sv2-pulse-bar';
-  bar.hidden = true;
-  bar.setAttribute('aria-hidden', 'true');
+  const track = document.createElementNS(SVG_NS, 'circle');
+  track.setAttribute('class', 'sv2-ctx-ring-track');
+  track.setAttribute('cx', '9');
+  track.setAttribute('cy', '9');
+  track.setAttribute('r', String(RING_RADIUS));
 
-  const fill = document.createElement('span');
-  fill.className = 'sv2-pulse-bar-fill';
-  bar.appendChild(fill);
+  const arc = document.createElementNS(SVG_NS, 'circle');
+  arc.setAttribute('class', 'sv2-ctx-ring-arc');
+  arc.setAttribute('cx', '9');
+  arc.setAttribute('cy', '9');
+  arc.setAttribute('r', String(RING_RADIUS));
+  arc.setAttribute('stroke-dasharray', RING_DASH);
+  arc.setAttribute('stroke-dashoffset', RING_DASH);
 
-  button.appendChild(label);
-  button.appendChild(bar);
-  return { button, label, bar, fill };
+  svg.appendChild(track);
+  svg.appendChild(arc);
+  button.appendChild(svg);
+  return { button, arc };
 }
 
 export function createPulseModule(): SlateModule {
-  const collector = createPulseCollector();
   let ctxRef: RuntimeContext | null = null;
   let chip: HTMLButtonElement | null = null;
-  let chipLabel: HTMLSpanElement | null = null;
-  let chipBar: HTMLSpanElement | null = null;
-  let chipFill: HTMLSpanElement | null = null;
+  let chipArc: SVGCircleElement | null = null;
   let snapshot: PulseSnapshot | null = null;
   let loading = false;
   let compactNotice: string | null = null;
   let lastAnchor: DOMRect | null = null;
-  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastContextHighEmitAt = 0;
+
+  let releasePulse: (() => void) | null = null;
+  let unsubPulse: (() => void) | null = null;
   let unsubMutation: (() => void) | null = null;
   let unsubRoute: (() => void) | null = null;
-  let unsubActive: (() => void) | null = null;
+  let unsubConfig: (() => void) | null = null;
   let unsubPortalActive: (() => void) | null = null;
-  let generation = 0;
-  let collectSeq = 0;
   let destroyed = true;
 
-  const clearTimer = (): void => {
-    if (pollTimer !== null) {
-      clearTimeout(pollTimer);
-      pollTimer = null;
-    }
+  const getDefaultTitle = (): string => {
+    const ctx = ctxRef;
+    if (!ctx) return 'Context & Quotas';
+    const lang = ctx.getLanguage();
+    return `${t(lang, 'overview.context')} & ${t(lang, 'overview.quotas')}`;
   };
 
   const syncChipActiveState = (isActive: boolean): void => {
@@ -108,39 +123,38 @@ export function createPulseModule(): SlateModule {
   };
 
   const updateChipVisual = (): void => {
-    if (!chip || !chipLabel || !chipBar || !chipFill) return;
+    if (!chip || !chipArc) return;
+    const defaultTitle = getDefaultTitle();
+    if (chip.getAttribute('aria-label') !== defaultTitle) {
+      chip.setAttribute('aria-label', defaultTitle);
+    }
     const ctxSnap = snapshot?.context ?? null;
     if (!ctxSnap) {
       if (chip.getAttribute('data-tone') !== 'neutral') {
         chip.setAttribute('data-tone', 'neutral');
       }
-      if (!chipBar.hidden) {
-        chipBar.hidden = true;
+      if (chipArc.getAttribute('stroke-dashoffset') !== RING_DASH) {
+        chipArc.setAttribute('stroke-dashoffset', RING_DASH);
       }
-      if (chipLabel.textContent !== 'Pulse') {
-        chipLabel.textContent = 'Pulse';
-      }
-      if (chipFill.style.width !== '0%') {
-        chipFill.style.width = '0%';
+      if (chip.getAttribute('title') !== defaultTitle) {
+        chip.setAttribute('title', defaultTitle);
       }
       return;
     }
     const clamped = clamp(ctxSnap.fraction, 0, 1);
     const pct = Math.round(clamped * 100);
     const tone = chipToneFromFraction(clamped);
-    const nextText = `${pct}% · ${formatTokens(ctxSnap.usedTokens)}`;
-    const nextWidth = `${pct}%`;
-    if (chipBar.hidden) {
-      chipBar.hidden = false;
-    }
+    const nextOffset = (RING_CIRCUMFERENCE * (1 - clamped)).toFixed(2);
+    const summary = `${pct}% · ${formatTokens(ctxSnap.usedTokens)} / ${formatTokens(ctxSnap.maxTokens)}`;
+    const nextTitle = ctxSnap.model ? `${summary} · ${ctxSnap.model}` : summary;
     if (chip.getAttribute('data-tone') !== tone) {
       chip.setAttribute('data-tone', tone);
     }
-    if (chipLabel.textContent !== nextText) {
-      chipLabel.textContent = nextText;
+    if (chipArc.getAttribute('stroke-dashoffset') !== nextOffset) {
+      chipArc.setAttribute('stroke-dashoffset', nextOffset);
     }
-    if (chipFill.style.width !== nextWidth) {
-      chipFill.style.width = nextWidth;
+    if (chip.getAttribute('title') !== nextTitle) {
+      chip.setAttribute('title', nextTitle);
     }
   };
 
@@ -160,46 +174,33 @@ export function createPulseModule(): SlateModule {
     });
   };
 
-  const scheduleNextPoll = (): void => {
-    clearTimer();
+  const maybeEmitContextHigh = (next: PulseSnapshot): void => {
     const ctx = ctxRef;
-    if (!ctx || destroyed || !ctx.isWindowActive()) return;
-    const delay = ctx.portal.getActive() === 'pulse' ? OPEN_POLL_MS : CLOSED_POLL_MS;
-    pollTimer = setTimeout(() => {
-      pollTimer = null;
-      if (!chip || !chip.isConnected) {
-        scheduleMount();
-      }
-      void refresh(false);
-    }, delay);
+    if (!ctx || !next.context) return;
+    const fraction = clamp(next.context.fraction, 0, 1);
+    if (fraction < WARN_THRESHOLD) return;
+    const now = Date.now();
+    if (now - lastContextHighEmitAt < CONTEXT_HIGH_COOLDOWN_MS) return;
+    lastContextHighEmitAt = now;
+    ctx.events.emit('context-high', { fraction });
   };
 
-  const refresh = async (forceQuota: boolean): Promise<void> => {
-    const ctx = ctxRef;
-    if (!ctx || destroyed || !ctx.isWindowActive()) return;
-    if (!chip || !chip.isConnected) {
-      scheduleMount();
+  const applySnapshot = (next: PulseSnapshot): void => {
+    snapshot = next;
+    loading = next.updatedAt === 0;
+    updateChipVisual();
+    maybeEmitContextHigh(next);
+    syncOpenPopover();
+  };
+
+  const copyCompactFallback = (ctx: RuntimeContext): void => {
+    const msg = t(ctx.getLanguage(), 'overview.compact.copied');
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText('/compact').catch(() => void 0);
     }
-    const reqGen = generation;
-    const seq = ++collectSeq;
-    if (forceQuota || snapshot === null) {
-      loading = true;
-      syncOpenPopover();
-    }
-    try {
-      const next = await collector.collect(forceQuota);
-      if (destroyed || reqGen !== generation || seq !== collectSeq) return;
-      snapshot = next;
-    } catch {
-      if (destroyed || reqGen !== generation || seq !== collectSeq) return;
-    } finally {
-      if (!destroyed && reqGen === generation && seq === collectSeq) {
-        loading = false;
-        updateChipVisual();
-        syncOpenPopover();
-        scheduleNextPoll();
-      }
-    }
+    compactNotice = msg;
+    ctx.showToast(msg, 'warning');
+    syncOpenPopover();
   };
 
   const onChipClick = (event: MouseEvent): void => {
@@ -212,36 +213,43 @@ export function createPulseModule(): SlateModule {
     compactNotice = null;
     ctx.portal.toggle('pulse', rect);
     if (ctx.portal.getActive() === 'pulse') {
-      clearTimer();
-      void refresh(true);
-    } else {
-      scheduleNextPoll();
+      loading = true;
+      syncOpenPopover();
+      void ctx.pulseStore.refresh(true).finally(() => {
+        if (destroyed) return;
+        loading = false;
+        syncOpenPopover();
+      });
     }
   };
 
   const onCompact = (): void => {
-    const inserted = insertSlashCommand('/compact');
-    if (inserted) {
-      compactNotice = null;
-      ctxRef?.portal.close();
-    } else {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText('/compact').catch(() => void 0);
+    void (async () => {
+      const ctx = ctxRef;
+      if (!ctx || destroyed) return;
+      if (isHostStreaming()) {
+        copyCompactFallback(ctx);
+        return;
       }
-      compactNotice = 'Draft kept or editor unavailable — /compact copied';
-      syncOpenPopover();
-    }
-    scheduleNextPoll();
+      const inserted = await insertSlashCommand('/compact', { autoSubmit: true });
+      if (destroyed) return;
+      if (inserted) {
+        compactNotice = null;
+        if (ctx.portal.getActive() === 'pulse') {
+          ctx.portal.close();
+        }
+      } else {
+        copyCompactFallback(ctx);
+      }
+    })();
   };
 
   const ensureChipCreated = (): HTMLButtonElement => {
     if (chip) return chip;
-    const created = createChipElements();
+    const created = createRingElements(getDefaultTitle());
     created.button.addEventListener('click', onChipClick);
     chip = created.button;
-    chipLabel = created.label;
-    chipBar = created.bar;
-    chipFill = created.fill;
+    chipArc = created.arc;
     return created.button;
   };
 
@@ -252,7 +260,7 @@ export function createPulseModule(): SlateModule {
       id: MOUNT_JOB_ID,
       read: () => ({
         anchor: findComposerFooterAnchor(),
-        staleChips: Array.from(document.querySelectorAll(`.${CHIP_CLASS}`)),
+        staleChips: Array.from(document.querySelectorAll(STALE_RING_SEL)),
       }),
       write: ({ anchor, staleChips }) => {
         if (destroyed) return;
@@ -265,11 +273,7 @@ export function createPulseModule(): SlateModule {
           if (el !== currentChip) el.remove();
         }
         if (currentChip.parentElement !== anchor) {
-          if (anchor.matches(HOST_SEL.composerFooter) && anchor.children.length >= 2) {
-            anchor.insertBefore(currentChip, anchor.lastElementChild);
-          } else {
-            anchor.appendChild(currentChip);
-          }
+          anchor.appendChild(currentChip);
         }
         updateChipVisual();
         syncChipActiveState(ctxRef?.portal.getActive() === 'pulse');
@@ -280,23 +284,29 @@ export function createPulseModule(): SlateModule {
   const mount = (ctx: RuntimeContext): void => {
     if (!destroyed) return;
     destroyed = false;
-    generation += 1;
     ctxRef = ctx;
 
     ctx.portal.registerView('pulse', ({ onClose, anchor }) =>
       h(PulsePopoverView, {
         snapshot,
         loading,
+        lang: ctx.getLanguage(),
         compactNotice,
         onCompact,
         onClose: () => {
           compactNotice = null;
           onClose();
-          scheduleNextPoll();
         },
         anchor: anchor ?? lastAnchor,
       }),
     );
+
+    releasePulse = ctx.pulseStore.retain();
+    applySnapshot(ctx.pulseStore.getSnapshot());
+    unsubPulse = ctx.pulseStore.subscribe((next) => {
+      if (destroyed) return;
+      applySnapshot(next);
+    });
 
     unsubPortalActive = ctx.portal.subscribeActive((active) => {
       if (destroyed) return;
@@ -304,10 +314,15 @@ export function createPulseModule(): SlateModule {
       syncChipActiveState(isPulseActive);
       if (!isPulseActive) {
         compactNotice = null;
-        scheduleNextPoll();
       }
     });
     syncChipActiveState(ctx.portal.getActive() === 'pulse');
+
+    unsubConfig = ctx.subscribeConfig(() => {
+      if (destroyed) return;
+      updateChipVisual();
+      syncOpenPopover();
+    });
 
     scheduleMount();
 
@@ -321,32 +336,12 @@ export function createPulseModule(): SlateModule {
     unsubRoute = ctx.scheduler.onRouteChange(ROUTE_ID, () => {
       if (destroyed) return;
       scheduleMount();
-      if (ctx.isWindowActive()) {
-        clearTimer();
-        void refresh(false);
-      }
     });
-
-    unsubActive = ctx.subscribeWindowActive((active) => {
-      if (destroyed) return;
-      if (active) {
-        scheduleMount();
-        void refresh(false);
-      } else {
-        clearTimer();
-      }
-    });
-
-    if (ctx.isWindowActive()) {
-      void refresh(false);
-    }
   };
 
   const destroy = (): void => {
     if (destroyed) return;
     destroyed = true;
-    generation += 1;
-    clearTimer();
 
     const ctx = ctxRef;
     ctxRef = null;
@@ -359,12 +354,16 @@ export function createPulseModule(): SlateModule {
       ctx.portal.unregisterView('pulse');
     }
 
+    unsubPulse?.();
+    unsubPulse = null;
+    releasePulse?.();
+    releasePulse = null;
     unsubMutation?.();
     unsubMutation = null;
     unsubRoute?.();
     unsubRoute = null;
-    unsubActive?.();
-    unsubActive = null;
+    unsubConfig?.();
+    unsubConfig = null;
     unsubPortalActive?.();
     unsubPortalActive = null;
 
@@ -374,15 +373,12 @@ export function createPulseModule(): SlateModule {
       chip.removeEventListener('click', onChipClick);
       chip.remove();
       chip = null;
-      chipLabel = null;
-      chipBar = null;
-      chipFill = null;
+      chipArc = null;
     }
-    for (const el of Array.from(document.querySelectorAll(`.${CHIP_CLASS}`))) {
+    for (const el of Array.from(document.querySelectorAll(STALE_RING_SEL))) {
       el.remove();
     }
 
-    collector.resetCache();
     snapshot = null;
     loading = false;
     compactNotice = null;

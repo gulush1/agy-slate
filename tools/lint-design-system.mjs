@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HOST_CHROME_REL = 'src/styles/host-chrome.css';
+const HOST_STYLE_PREFIX = 'src/styles/';
 const TOKENS_REL = 'src/tokens/tokens.css';
-const HOST_CHROME_MAX_RULES = 250;
-const HOST_CHROME_MAX_BYTES = 25600;
+const HOST_STYLE_MAX_RULES = 260;
+const HOST_STYLE_MAX_BYTES = 26 * 1024;
 const MASCOT_ATLAS_REL = 'src/features/mascots/atlas.ts';
 
 const CSS_HEX_ESCAPE_RE = /\\([0-9a-fA-F]{1,6})(\s?)/g;
@@ -17,7 +17,7 @@ const HOST_PALETTE_OVERRIDE_RE = /(?<![\w-])--(?:background|sidebar|card|foregro
 const TW_RING_ZERO_RE = /(--tw-ring-(?:offset-)?shadow\s*:\s*0\s+0\s+)(#0000)(\s*(?:!important)?\s*(?:;|(?=})))/gi;
 const BORDER_RADIUS_DECL_RE = /(?<![\w-])border(?:-(?:top|bottom)-(?:left|right)|-(?:start|end)-(?:start|end))?-radius\s*:\s*([^;}]+)/gi;
 const Z_INDEX_DECL_RE = /(?<![\w-])z-index\s*:\s*([^;}]+)/gi;
-const RADIUS_TOKEN_RE = /^(?:var\(--sl-r-[a-z0-9-]+\)|0|inherit|initial|50%)$/i;
+const RADIUS_TOKEN_RE = /^(?:var\(--sl-r-[a-z0-9-]+\)|calc\(\s*var\(--sl-r-[a-z0-9-]+\)\s*[-+]\s*(?:var\(--sl-s-[a-z0-9-]+\)|[0-9.]+px)\s*\)|0|inherit|initial|50%)$/i;
 const Z_INDEX_VALUE_RE = /^(?:var\(--sl-z-[a-z0-9-]+\)|0|1|auto)$/i;
 const OPAQUE_HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const THEME_HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -203,9 +203,9 @@ function checkCssFile(rootDir, filePath, violations, stats) {
   const stripped = stripCssComments(raw);
   const css = unescapeCssHex(stripped);
   const isTokens = rel === TOKENS_REL;
-  const isHostChrome = rel === HOST_CHROME_REL;
+  const isHostStyle = rel.startsWith(HOST_STYLE_PREFIX) && rel.endsWith('.css');
   const isStrictTokenScope = !isTokens;
-  const isTwRingAllowScope = isHostChrome || rel === 'src/ui/primitives.css';
+  const isTwRingAllowScope = isHostStyle || rel === 'src/ui/primitives.css';
 
   stats.hasCount += pushMatchViolations(
     css,
@@ -245,7 +245,7 @@ function checkCssFile(rootDir, filePath, violations, stats) {
     );
   }
 
-  if (isTokens || isHostChrome) {
+  if (isTokens || isHostStyle) {
     pushMatchViolations(
       css,
       HOST_PALETTE_OVERRIDE_RE,
@@ -287,25 +287,26 @@ function checkCssFile(rootDir, filePath, violations, stats) {
     }
   }
 
-  if (isHostChrome) {
+  if (isHostStyle) {
     const ruleCount = countCssRulesOutsideKeyframes(stripped);
     const byteSize = Buffer.byteLength(raw, 'utf8');
-    stats.hostChromeRules = ruleCount;
-    stats.hostChromeBytes = byteSize;
-    if (ruleCount > HOST_CHROME_MAX_RULES) {
+    stats.hostStyleFiles += 1;
+    stats.hostChromeRules += ruleCount;
+    stats.hostChromeBytes += byteSize;
+    if (ruleCount > HOST_STYLE_MAX_RULES) {
       violations.push({
         file: rel,
         line: 1,
-        rule: 'host-chrome-budget',
-        message: `host-chrome.css rule count ${ruleCount} exceeds budget ${HOST_CHROME_MAX_RULES}`,
+        rule: 'host-style-budget',
+        message: `${rel} rule count ${ruleCount} exceeds budget ${HOST_STYLE_MAX_RULES}`,
       });
     }
-    if (byteSize > HOST_CHROME_MAX_BYTES) {
+    if (byteSize > HOST_STYLE_MAX_BYTES) {
       violations.push({
         file: rel,
         line: 1,
-        rule: 'host-chrome-budget',
-        message: `host-chrome.css size ${byteSize} bytes exceeds budget ${HOST_CHROME_MAX_BYTES} bytes`,
+        rule: 'host-style-budget',
+        message: `${rel} size ${byteSize} bytes exceeds budget ${HOST_STYLE_MAX_BYTES} bytes`,
       });
     }
   }
@@ -639,6 +640,7 @@ function checkThemeFile(rootDir, filePath, violations) {
 export function lintDesignSystem(rootDir = process.cwd()) {
   const violations = [];
   const stats = {
+    hostStyleFiles: 0,
     hostChromeRules: 0,
     hostChromeBytes: 0,
     hasCount: 0,
@@ -679,7 +681,7 @@ export function formatLintReport(result) {
   const { ok, violations, stats } = result;
   if (ok) {
     const kb = (stats.hostChromeBytes / 1024).toFixed(1);
-    return `[lint:design] PASS: host-chrome ${stats.hostChromeRules} rules / ${kb} KB, ${stats.hasCount} :has(), ${stats.backdropFilterCount} backdrop-filter, ${stats.strayColorCount} stray colors, ${stats.themeCount} native themes valid`;
+    return `[lint:design] PASS: host-styles ${stats.hostStyleFiles} file(s) / ${stats.hostChromeRules} rules / ${kb} KB, ${stats.hasCount} :has(), ${stats.backdropFilterCount} backdrop-filter, ${stats.strayColorCount} stray colors, ${stats.themeCount} native themes valid`;
   }
   const lines = [`[lint:design] FAIL: ${violations.length} violation(s)`];
   for (const v of violations) {

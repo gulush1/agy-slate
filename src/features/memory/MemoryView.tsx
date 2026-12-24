@@ -33,10 +33,12 @@ import {
   TextArea,
 } from '../../ui/kit';
 import type { SegmentedOption, TabItem, Tone } from '../../ui/kit';
+import type { ToastTone } from '../../ui/portal';
 
 export interface MemoryModalViewProps {
   bridge: BridgeClient;
   onClose: () => void;
+  onToast?: (message: string, tone?: ToastTone) => void;
 }
 
 type MemoryTab = 'scopes' | 'search' | 'add' | 'jobs';
@@ -153,7 +155,7 @@ function groupDocsByTier(docs: ReadonlyArray<MemoryDoc>): Array<{ tier: MemoryDo
   return result;
 }
 
-export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
+export function MemoryModalView({ bridge, onClose, onToast }: MemoryModalViewProps) {
   const [tab, setTab] = useState<MemoryTab>('scopes');
   const [overview, setOverview] = useState<MemoryOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -417,6 +419,7 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
     if (!selectedScopeId || !activeDoc || isArchiveDoc || docBusy) return;
     if (isMemoryDoc && !draftContent.trim()) {
       setDocNotice({ tone: 'danger', text: 'MEMORY.md cannot be empty.' });
+      onToast?.('MEMORY.md cannot be empty.', 'danger');
       return;
     }
     setDocBusy('save');
@@ -435,15 +438,20 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
       if (res.status === 503) {
         setOffline(true);
         setDocBusy(null);
+        onToast?.('Memory daemon offline', 'danger');
         return;
       }
       if (!res.ok) {
-        setDocNotice({ tone: 'danger', text: res.error || 'Failed to save document.' });
+        const message = res.error || 'Failed to save document.';
+        setDocNotice({ tone: 'danger', text: message });
+        onToast?.(message, 'danger');
         setDocBusy(null);
         return;
       }
+      const message = `Saved ${activeDoc.relPath}`;
       setPendingSwitch(null);
-      setDocNotice({ tone: 'success', text: `Saved ${activeDoc.relPath}` });
+      setDocNotice({ tone: 'success', text: message });
+      onToast?.(message, 'success');
       setDocBusy(null);
       await loadScope(
         selectedScopeId,
@@ -453,7 +461,9 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
       void loadOverview(true);
     } catch (err) {
       if (!aliveRef.current) return;
-      setDocNotice({ tone: 'danger', text: err instanceof Error ? err.message : 'Save failed.' });
+      const message = err instanceof Error ? err.message : 'Save failed.';
+      setDocNotice({ tone: 'danger', text: message });
+      onToast?.(message, 'danger');
       setDocBusy(null);
     }
   };
@@ -480,21 +490,28 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
       if (res.status === 503) {
         setOffline(true);
         setDocBusy(null);
+        onToast?.('Memory daemon offline', 'danger');
         return;
       }
       if (!res.ok) {
-        setDocNotice({ tone: 'danger', text: res.error || 'Failed to delete document.' });
+        const message = res.error || 'Failed to delete document.';
+        setDocNotice({ tone: 'danger', text: message });
+        onToast?.(message, 'danger');
         setDocBusy(null);
         return;
       }
+      const message = `Deleted ${activeDoc.relPath}`;
       setPendingSwitch(null);
-      setDocNotice({ tone: 'success', text: `Deleted ${activeDoc.relPath}` });
+      setDocNotice({ tone: 'success', text: message });
+      onToast?.(message, 'success');
       setDocBusy(null);
       await loadScope(selectedScopeId, undefined, { preserveNotice: true });
       void loadOverview(true);
     } catch (err) {
       if (!aliveRef.current) return;
-      setDocNotice({ tone: 'danger', text: err instanceof Error ? err.message : 'Delete failed.' });
+      const message = err instanceof Error ? err.message : 'Delete failed.';
+      setDocNotice({ tone: 'danger', text: message });
+      onToast?.(message, 'danger');
       setDocBusy(null);
     }
   };
@@ -517,10 +534,13 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
       if (res.status === 503) {
         setOffline(true);
         setJobBusy(null);
+        onToast?.('Memory daemon offline', 'danger');
         return;
       }
       if (!res.ok) {
-        setJobNotice({ tone: 'danger', text: res.error || `Failed to trigger ${action}.` });
+        const message = res.error || `Failed to trigger ${action}.`;
+        setJobNotice({ tone: 'danger', text: message });
+        onToast?.(message, 'danger');
         setJobBusy(null);
         return;
       }
@@ -530,11 +550,14 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
           ? 'Reindex complete'
           : 'Extraction queued';
       setJobNotice({ tone: 'success', text: label });
+      onToast?.(label, 'success');
       setJobBusy(null);
       await loadOverview(true);
     } catch (err) {
       if (!aliveRef.current) return;
-      setJobNotice({ tone: 'danger', text: err instanceof Error ? err.message : 'Job trigger failed.' });
+      const message = err instanceof Error ? err.message : 'Job trigger failed.';
+      setJobNotice({ tone: 'danger', text: message });
+      onToast?.(message, 'danger');
       setJobBusy(null);
     }
   };
@@ -562,15 +585,20 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
       if (res.status === 503) {
         setOffline(true);
         setFactSaving(false);
+        onToast?.('Memory daemon offline', 'danger');
         return;
       }
       if (!res.ok) {
-        setFactNotice({ tone: 'danger', text: res.error || 'Failed to save fact.' });
+        const message = res.error || 'Failed to save fact.';
+        setFactNotice({ tone: 'danger', text: message });
+        onToast?.(message, 'danger');
         setFactSaving(false);
         return;
       }
       const savedTarget = res.data?.relPath ?? res.data?.scopeId ?? scope;
-      setFactNotice({ tone: 'success', text: `Saved to ${savedTarget}` });
+      const message = `Saved to ${savedTarget}`;
+      setFactNotice({ tone: 'success', text: message });
+      onToast?.(message, 'success');
       setFactTitle('');
       setFactBody('');
       setFactWhy('');
@@ -581,7 +609,9 @@ export function MemoryModalView({ bridge, onClose }: MemoryModalViewProps) {
       }
     } catch (err) {
       if (!aliveRef.current) return;
-      setFactNotice({ tone: 'danger', text: err instanceof Error ? err.message : 'Save fact failed.' });
+      const message = err instanceof Error ? err.message : 'Save fact failed.';
+      setFactNotice({ tone: 'danger', text: message });
+      onToast?.(message, 'danger');
       setFactSaving(false);
     }
   };

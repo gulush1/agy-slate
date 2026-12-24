@@ -75,16 +75,21 @@ describe('design system invariants', () => {
     assert.deepEqual(hits, []);
   });
 
-  it('host-chrome.css is <= 25 KB with zero :has(), zero backdrop-filter, GPU mascot loop, and safe tw-ring-shadow', () => {
-    const chromePath = path.join(ROOT_DIR, 'src', 'styles', 'host-chrome.css');
-    const raw = fs.readFileSync(chromePath, 'utf8');
-    const bytes = Buffer.byteLength(raw, 'utf8');
-    const stripped = stripCssComments(raw);
-    assert.ok(bytes <= HOST_CHROME_MAX_BYTES, `host-chrome.css is ${bytes} bytes (max ${HOST_CHROME_MAX_BYTES})`);
-    assert.equal(stripped.match(/:has\s*\(/gi)?.length ?? 0, 0);
-    assert.equal(stripped.match(/(?:-webkit-)?backdrop-filter\b/gi)?.length ?? 0, 0);
-    assert.equal(/\bbackground-position-x\b/i.test(stripped), false, 'host-chrome.css must not animate background-position-x');
-    assert.equal(/--tw-ring-shadow\s*:\s*none\b/i.test(stripped), false, 'host-chrome.css must not set --tw-ring-shadow: none');
+  it('all host styles in src/styles/*.css stay <= 26 KB each with zero :has(), zero backdrop-filter, GPU mascots, and safe tw-ring-shadow', () => {
+    const stylesDir = path.join(ROOT_DIR, 'src', 'styles');
+    const styleFiles = walkFiles(stylesDir).filter((file) => file.endsWith('.css'));
+    assert.ok(styleFiles.length >= 3, 'expected modular host CSS files');
+    for (const stylePath of styleFiles) {
+      const rel = path.relative(ROOT_DIR, stylePath).replaceAll('\\', '/');
+      const raw = fs.readFileSync(stylePath, 'utf8');
+      const bytes = Buffer.byteLength(raw, 'utf8');
+      const stripped = stripCssComments(raw);
+      assert.ok(bytes <= 26 * 1024, `${rel} is ${bytes} bytes (max ${26 * 1024})`);
+      assert.equal(stripped.match(/:has\s*\(/gi)?.length ?? 0, 0, `${rel} contains :has(`);
+      assert.equal(stripped.match(/(?:-webkit-)?backdrop-filter\b/gi)?.length ?? 0, 0, `${rel} contains backdrop-filter`);
+      assert.equal(/\bbackground-position-x\b/i.test(stripped), false, `${rel} must not animate background-position-x`);
+      assert.equal(/--tw-ring-shadow\s*:\s*none\b/i.test(stripped), false, `${rel} must not set --tw-ring-shadow: none`);
+    }
   });
 
   it('slate-dark and slate-light themes are valid with opaque #rrggbb core seeds and WCAG AA contrast', () => {

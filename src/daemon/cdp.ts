@@ -18,12 +18,10 @@ const TARGET_LIST_TIMEOUT_MS = 4000;
 const CONNECT_TIMEOUT_MS = 5000;
 const DEFAULT_SEND_TIMEOUT_MS = 10000;
 const MAX_CDP_MESSAGE_BYTES = 16 * 1024 * 1024;
-const REJECTED_SCHEME_RE = /^(?:devtools|data|about|chrome|chrome-extension|edge|blob|plugin):/i;
+const REJECTED_SCHEME_RE = /^(?:file|devtools|data|about|chrome|chrome-extension|edge|blob|plugin):/i;
 const REJECTED_TITLE_RE = /^(?:untitled|launchpad)$/i;
 const LAUNCHPAD_URL_RE = /\/launchpad(?:\.html)?(?:[?#]|$)/i;
 const APP_SCHEME_RE = /^(?:vscode-file|app):\/\//i;
-const FILE_HOST_RE = /^file:\/\//i;
-const FILE_ALLOW_RE = /(?:workbench|antigravity)/i;
 const LOOPBACK_HTTP_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i;
 const EXCLUDED_HTTP_PATH_RE = /^\/(?:viewer|sandbox|stream|api)(?:\/|$)/i;
 const ANTIGRAVITY_TITLE_RE = /\bantigravity\b/i;
@@ -68,7 +66,6 @@ export function isEligibleTarget(target: Partial<CdpTargetInfo>): boolean {
   const title = typeof target.title === 'string' ? target.title.trim() : '';
   if (!url || REJECTED_SCHEME_RE.test(url) || REJECTED_TITLE_RE.test(title) || LAUNCHPAD_URL_RE.test(url)) return false;
   if (APP_SCHEME_RE.test(url)) return true;
-  if (FILE_HOST_RE.test(url)) return FILE_ALLOW_RE.test(url);
   if (!LOOPBACK_HTTP_RE.test(url)) return false;
   try {
     const parsed = new URL(url);

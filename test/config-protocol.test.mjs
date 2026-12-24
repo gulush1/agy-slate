@@ -5,6 +5,10 @@ import { loadTs } from './_load-ts.mjs';
 const { DEFAULT_CONFIG, sanitizeConfig, sanitizeConfigPatch, mergeConfig } = await loadTs('src/shared/config.ts');
 const { isEligibleTarget } = await loadTs('src/daemon/cdp.ts');
 const { ALLOWED_MEMORY_ROUTES, isAllowedMemoryRoute, redactSecrets } = await loadTs('src/daemon/memory-client.ts');
+const { readLocalFileSafe, isSensitiveFilePath } = await loadTs('src/daemon/file-reader.ts');
+const { createSwarmReader } = await loadTs('src/daemon/swarm-reader.ts');
+const { parseMarkdown, sanitizeMarkdownUrl } = await loadTs('src/features/md-reader/parser.ts');
+const { parseModelLabelInfo } = await loadTs('src/core/model-meta.ts');
 
 describe('config schema sanitization', () => {
   it('deduplicates mascots, caps at 3, and rejects unknown species', () => {
@@ -166,5 +170,71 @@ describe('memory bridge routes and secret redaction', () => {
     assert.equal(redactedBeforeSlice.includes(boundaryToken), false);
     assert.equal(redactedBeforeSlice.includes('mem_boundary_'), false);
     assert.ok(redactedBeforeSlice.endsWith('[REDACTED]'));
+  });
+});
+
+describe('new v2 config, file-reader security, swarm-reader, model-meta & md-reader XSS safety', () => {
+  it('migrates legacy autoUnfoldWorkedFor -> alwaysOpenChat and validates new enum keys', () => {
+    assert.equal(sanitizeConfigPatch({ autoUnfoldWorkedFor: false }).alwaysOpenChat, false);
+    assert.equal(sanitizeConfigPatch({ autoUnfoldWorkedFor: false, alwaysOpenChat: true }).alwaysOpenChat, true);
+    assert.equal(sanitizeConfigPatch({ cornerStyle: 'sharp', homeLayout: 'classic', language: 'ru', linkTarget: 'external' }).cornerStyle, 'sharp');
+    assert.equal(sanitizeConfigPatch({ cornerStyle: 'round', homeLayout: 'bad', language: 'de', linkTarget: 'tab' }).cornerStyle, undefined);
+  });
+
+  it('file-reader blocks UNC, device paths, sensitive secrets, and non-allowlisted extensions', () => {
+    assert.equal(readLocalFileSafe({ path: '\\\\server\\share\\file.md' }).ok, false);
+    assert.equal(readLocalFileSafe({ path: 'file://evilhost/share/doc.md' }).ok, false);
+    assert.equal(readLocalFileSafe({ path: 'C:\\Users\\vital\\.env' }).ok, false);
+    assert.equal(readLocalFileSafe({ path: 'C:\\Users\\vital\\.ssh\\id_rsa' }).ok, false);
+    assert.equal(readLocalFileSafe({ path: 'C:\\Windows\\System32\\cmd.exe' }).ok, false);
+    assert.equal(isSensitiveFilePath('C:/Users/vital/.gemini/config/plugins/memory/data/api.json'), true);
+    assert.equal(isSensitiveFilePath('C:/Users/vital/.gemini/config/plugins/tg-drop/state/config.json'), true);
+    assert.equal(isSensitiveFilePath('C:/Users/vital/.config/gcloud/application_default_credentials.json'), true);
+    assert.equal(isSensitiveFilePath('C:/Users/vital/.docker/config.json'), true);
+    assert.equal(isSensitiveFilePath('C:/Users/vital/.config/gh/hosts.yml'), true);
+    assert.equal(isSensitiveFilePath('C:/Users/vital/.gemini/config/plugins/memory/mcp_config.json'), true);
+    assert.equal(isEligibleTarget({ type: 'page', title: 'Antigravity', url: 'file:///C:/Users/vital/.gemini/antigravity/brain/test.svg', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }), false);
+  });
+
+  it('swarm-reader rejects traversal/invalid conversation IDs cleanly', () => {
+    const reader = createSwarmReader();
+    assert.equal(reader.read({ conversationId: '../etc/passwd' }).swarm, null);
+    assert.equal(reader.read({ conversationId: 'short' }).swarm, null);
+  });
+
+  it('model-meta classifies brands cleanly without effort slider hacks', () => {
+    assert.equal(parseModelLabelInfo('Gemini 4 Neon Extra High').brand, 'gemini');
+    assert.equal(parseModelLabelInfo('Claude Sonnet 4').brand, 'claude');
+    assert.equal(parseModelLabelInfo('GPT-5 Codex').brand, 'openai');
+    assert.equal(parseModelLabelInfo('Orchestrator (Carbon)').brand, 'antigravity');
+  });
+
+  it('md-reader sanitizes dangerous URLs, parses blocks, and stays linear O(N) on pathological inputs', () => {
+    assert.equal(sanitizeMarkdownUrl('javascript:alert(1)', false), null);
+    assert.equal(sanitizeMarkdownUrl('data:text/html,<script>1</script>', false), null);
+    assert.equal(sanitizeMarkdownUrl('data:image/svg+xml;base64,PHN2Zz4=', true), null);
+    assert.equal(sanitizeMarkdownUrl('//evil.example/x.png', true), null);
+    assert.equal(sanitizeMarkdownUrl('https://example.com/docs', false), 'https://example.com/docs');
+
+    const doc = parseMarkdown('---\ntitle: Demo\n---\n# Heading\n\n> [!NOTE]\n> Watch `#da6c48`.\n\n| A | B |\n| - | - |\n| 1 | 2 |\n');
+    assert.equal(doc.frontmatter.length, 1);
+    assert.equal(doc.headings.length, 1);
+    assert.ok(doc.blocks.some((b) => b.type === 'alert' && b.kind === 'note'));
+    assert.ok(doc.blocks.some((b) => b.type === 'table'));
+
+    const start = performance.now();
+    const evil = `# ${'a '.repeat(8000)}x\n\n${'['.repeat(12000)} ${'*a '.repeat(8000)}\n\n<details>\n${'<summary '.repeat(25000)}\n</details>`;
+    const parsed = parseMarkdown(evil);
+    assert.equal(parsed.headings.length, 1);
+    assert.ok(performance.now() - start < 250, 'pathological markdown parse took too long');
+
+    const badgeDoc = parseMarkdown('[![Build](https://example.com/badge.png)](https://example.com)\n\n[outer [doc](./readme.md)](foo bar)');
+    const p0 = badgeDoc.blocks[0];
+    assert.equal(p0?.type, 'paragraph');
+    assert.equal(p0.inlines[0]?.type, 'link');
+    assert.equal(p0.inlines[0].children[0]?.type, 'image');
+    const p1 = badgeDoc.blocks[1];
+    assert.equal(p1?.type, 'paragraph');
+    assert.ok(p1.inlines.some((n) => n.type === 'link' && n.href === './readme.md'));
   });
 });

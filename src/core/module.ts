@@ -1,7 +1,16 @@
 import type { SlateConfig } from '../shared/config';
-import type { PortalController } from '../ui/portal';
+import type { ResolvedLang } from '../shared/i18n';
+import type { PortalController, ToastTone } from '../ui/portal';
 import type { BridgeClient } from './bridge-client';
+import type { PulseStore } from './pulse-store';
 import type { DomScheduler } from './scheduler';
+
+export type RuntimeEventName = 'files-changed' | 'stream-done' | 'context-high';
+
+export interface RuntimeEventBus {
+  emit(name: RuntimeEventName, detail?: unknown): void;
+  on(name: RuntimeEventName, cb: (detail?: unknown) => void): () => void;
+}
 
 export interface RuntimeContext {
   getConfig(): SlateConfig;
@@ -10,6 +19,10 @@ export interface RuntimeContext {
   scheduler: DomScheduler;
   bridge: BridgeClient;
   portal: PortalController;
+  pulseStore: PulseStore;
+  events: RuntimeEventBus;
+  getLanguage(): ResolvedLang;
+  showToast(message: string, tone?: ToastTone): void;
   isLightTheme(): boolean;
   subscribeTheme(cb: (isLight: boolean) => void): () => void;
   isWindowActive(): boolean;

@@ -28,6 +28,7 @@ const OBSERVED_ATTRS = [
 const ROOT_OBSERVED_ATTRS = ['class', 'style', 'data-agy-theme', 'data-theme'];
 
 const IGNORED_ROOT_SEL = '#slate-v2-portal, .sv2-mascot-stage';
+const IGNORED_EDITOR_SEL = `${HOST_SEL.lexicalEditor}, .monaco-editor, [data-testid="side-question-panel"], [data-side-panel-focus-scope="true"]`;
 const PULSE_ANCHOR_SEL = `${HOST_SEL.pulseChip}, ${HOST_SEL.composerFooter}, ${HOST_SEL.inputBottomToolbar}`;
 const PORTAL_HOST_SEL = `${HOST_SEL.baseUiPortal}, body > [role="presentation"]`;
 const INTERACTIVE_PORTAL_SEL = `[role="menu"], [role="dialog"], [role="listbox"], ${HOST_SEL.modelSelectorPanel}, ${HOST_SEL.popupOpen}`;
@@ -90,7 +91,7 @@ function shouldIgnoreMutation(record: MutationRecord): boolean {
   if (target.closest(IGNORED_ROOT_SEL)) return true;
   if (record.type === 'attributes' && record.attributeName?.startsWith('data-slate-v2')) return true;
   if (record.type === 'attributes' && record.attributeName === 'data-popup-open') return false;
-  if (target.closest(HOST_SEL.lexicalEditor)) return true;
+  if (target.closest(IGNORED_EDITOR_SEL)) return true;
   if (target.closest(HOST_SEL.agentInputBox)) return !touchesPulseAnchor(record);
   return isPureTooltipMutation(record, target);
 }

@@ -9,9 +9,9 @@ const WF_SEL = `${HOST_SEL.workedFor}:not(.hidden)`;
 const WF_DONE_ATTR = 'data-slate-v2-wf-done';
 const VEIL_ATTR = 'data-slate-v2-chat-veil';
 
-const WF_TAIL_COUNT = 3;
-const WF_MAX_CLICKS = 3;
-const WF_WINDOW_MS = 2000;
+const WF_BATCH_LIMIT = 4;
+const WF_BATCH_COOLDOWN_MS = 120;
+const WF_CLICK_COOLDOWN_MS = 1500;
 const VEIL_SETTLE_MS = 80;
 const VEIL_MAX_MS = 320;
 
@@ -36,9 +36,9 @@ interface RulePatch {
   replaced: boolean;
 }
 
-interface WfAttempt {
-  count: number;
-  since: number;
+interface UnfoldMeasure {
+  candidates: HTMLElement[];
+  toStamp: HTMLElement[];
 }
 
 export function rewriteHostHasSelector(css: string): string {
@@ -104,10 +104,11 @@ export function createPerfGuardModule(): SlateModule {
   const inlineAlertPatches = new Map<HTMLStyleElement, string>();
   const pendingPoHosts = new Set<HTMLElement>();
   const activePoHosts = new Set<HTMLElement>();
-  let wfState = new WeakMap<Element, WfAttempt>();
+  let wfLastClick = new WeakMap<Element, number>();
 
   let lastSheetCount = -1;
   let lastAdoptedCount = -1;
+  let wfBatchTimer = 0;
   let veilSettleTimer = 0;
   let veilMaxTimer = 0;
 
@@ -331,8 +332,16 @@ export function createPerfGuardModule(): SlateModule {
     }
   };
 
+  const clearWfBatchTimer = (): void => {
+    if (wfBatchTimer !== 0) {
+      window.clearTimeout(wfBatchTimer);
+      wfBatchTimer = 0;
+    }
+  };
+
   const clearWfAttrs = (): void => {
-    wfState = new WeakMap<Element, WfAttempt>();
+    clearWfBatchTimer();
+    wfLastClick = new WeakMap<Element, number>();
     const marked = document.querySelectorAll(`[${WF_DONE_ATTR}]`);
     for (let i = 0; i < marked.length; i += 1) {
       marked[i]?.removeAttribute(WF_DONE_ATTR);
@@ -347,46 +356,83 @@ export function createPerfGuardModule(): SlateModule {
     });
   };
 
+  const scheduleUnfoldCooldown = (): void => {
+    if (wfBatchTimer !== 0 || !mounted || !config?.alwaysOpenChat) return;
+    wfBatchTimer = window.setTimeout(() => {
+      wfBatchTimer = 0;
+      scheduleUnfold();
+    }, WF_BATCH_COOLDOWN_MS);
+  };
+
   const scheduleUnfold = (): void => {
-    if (!ctx || !mounted || !config?.autoUnfoldWorkedFor) return;
-    ctx.scheduler.schedule({
+    if (!ctx || !mounted || !config?.alwaysOpenChat) return;
+    ctx.scheduler.schedule<UnfoldMeasure>({
       id: JOB_UNFOLD,
       read: () => {
-        const cv = document.querySelector(HOST_SEL.conversationView);
-        if (!cv) return [] as HTMLElement[];
-        const nodes = cv.querySelectorAll<HTMLElement>(WF_SEL);
-        const start = Math.max(0, nodes.length - WF_TAIL_COUNT);
+        const viewports = document.querySelectorAll(HOST_SEL.autoscrollViewport);
         const candidates: HTMLElement[] = [];
-        for (let i = start; i < nodes.length; i += 1) {
-          const btn = nodes[i];
-          if (!btn) continue;
-          if (btn.getAttribute('aria-expanded') !== 'false') continue;
-          if (btn.getAttribute(WF_DONE_ATTR) === '1') continue;
-          candidates.push(btn);
-        }
-        return candidates;
-      },
-      write: (candidates) => {
-        if (!mounted || !config?.autoUnfoldWorkedFor || candidates.length === 0) return;
+        const toStamp: HTMLElement[] = [];
         const now = Date.now();
-        for (const btn of candidates) {
-          if (!btn.isConnected || btn.getAttribute('aria-expanded') !== 'false') continue;
-          const prev = wfState.get(btn);
-          if (prev && prev.count >= WF_MAX_CLICKS && now - prev.since <= WF_WINDOW_MS) {
+        for (let v = 0; v < viewports.length; v += 1) {
+          const vp = viewports[v];
+          if (!vp) continue;
+          const nodes = vp.querySelectorAll<HTMLElement>(WF_SEL);
+          for (let i = 0; i < nodes.length; i += 1) {
+            const btn = nodes[i];
+            if (!btn) continue;
+            const expanded = btn.getAttribute('aria-expanded');
+            if (expanded === 'true') {
+              if (btn.getAttribute(WF_DONE_ATTR) !== '1') {
+                toStamp.push(btn);
+              }
+              continue;
+            }
+            if (expanded !== 'false') continue;
+            if (btn.getAttribute(WF_DONE_ATTR) === '1') continue;
+            const last = wfLastClick.get(btn) ?? 0;
+            if (now - last < WF_CLICK_COOLDOWN_MS) continue;
+            candidates.push(btn);
+          }
+        }
+        return { candidates, toStamp };
+      },
+      write: ({ candidates, toStamp }) => {
+        if (!mounted || !config?.alwaysOpenChat) return;
+        for (const btn of toStamp) {
+          if (btn.isConnected && btn.getAttribute('aria-expanded') === 'true') {
+            btn.setAttribute(WF_DONE_ATTR, '1');
+          }
+        }
+        if (candidates.length === 0) return;
+        const now = Date.now();
+        let clicked = 0;
+        let hasMore = false;
+        for (let i = 0; i < candidates.length; i += 1) {
+          const btn = candidates[i];
+          if (!btn || !btn.isConnected) continue;
+          const expanded = btn.getAttribute('aria-expanded');
+          if (expanded === 'true') {
             btn.setAttribute(WF_DONE_ATTR, '1');
             continue;
           }
-          const withinWindow = prev !== undefined && now - prev.since <= WF_WINDOW_MS;
-          wfState.set(btn, {
-            count: withinWindow ? prev.count + 1 : 1,
-            since: withinWindow ? prev.since : now,
-          });
+          if (expanded !== 'false' || btn.getAttribute(WF_DONE_ATTR) === '1') continue;
+          const last = wfLastClick.get(btn) ?? 0;
+          if (now - last < WF_CLICK_COOLDOWN_MS) continue;
+          if (clicked >= WF_BATCH_LIMIT) {
+            hasMore = true;
+            break;
+          }
+          wfLastClick.set(btn, now);
+          clicked += 1;
           if (typeof btn.click === 'function') {
             btn.click();
           }
           if (btn.getAttribute('aria-expanded') === 'true') {
             btn.setAttribute(WF_DONE_ATTR, '1');
           }
+        }
+        if (hasMore) {
+          scheduleUnfoldCooldown();
         }
       },
     });
@@ -443,11 +489,11 @@ export function createPerfGuardModule(): SlateModule {
         }
         continue;
       }
-      if (config.autoUnfoldWorkedFor && record.type === 'attributes' && record.attributeName === 'aria-expanded') {
+      if (config.alwaysOpenChat && record.type === 'attributes' && record.attributeName === 'aria-expanded') {
         const target = record.target instanceof Element ? record.target : null;
         if (target && target.matches(HOST_SEL.workedFor)) {
           const expanded = target.getAttribute('aria-expanded');
-          if (expanded === 'true' && wfState.has(target)) {
+          if (expanded === 'true') {
             target.setAttribute(WF_DONE_ATTR, '1');
           } else if (expanded === 'false' && target.getAttribute(WF_DONE_ATTR) !== '1') {
             needUnfold = true;
@@ -485,7 +531,7 @@ export function createPerfGuardModule(): SlateModule {
             }
           }
         }
-        if (config.autoUnfoldWorkedFor && !needUnfold && record.addedNodes.length > 0) {
+        if (config.alwaysOpenChat && !needUnfold && record.addedNodes.length > 0) {
           for (let j = 0; j < record.addedNodes.length; j += 1) {
             const node = record.addedNodes[j];
             if (
@@ -514,7 +560,7 @@ export function createPerfGuardModule(): SlateModule {
       if (config.perfGuard) {
         armChatVeil();
       }
-      if (config.autoUnfoldWorkedFor) {
+      if (config.alwaysOpenChat) {
         scheduleUnfold();
       }
     } else {
@@ -526,7 +572,7 @@ export function createPerfGuardModule(): SlateModule {
     id: 'perf-guard',
 
     isEnabled(nextConfig: SlateConfig): boolean {
-      return nextConfig.perfGuard || nextConfig.autoUnfoldWorkedFor;
+      return nextConfig.perfGuard || nextConfig.alwaysOpenChat;
     },
 
     mount(nextCtx: RuntimeContext): void {
@@ -538,7 +584,7 @@ export function createPerfGuardModule(): SlateModule {
       if (config.perfGuard) {
         syncHostStyles(true);
       }
-      if (config.autoUnfoldWorkedFor) {
+      if (config.alwaysOpenChat) {
         scheduleUnfold();
       }
 
@@ -560,9 +606,9 @@ export function createPerfGuardModule(): SlateModule {
         restoreCssPatches();
       }
 
-      if (!prev.autoUnfoldWorkedFor && nextConfig.autoUnfoldWorkedFor) {
+      if (!prev.alwaysOpenChat && nextConfig.alwaysOpenChat) {
         scheduleUnfold();
-      } else if (prev.autoUnfoldWorkedFor && !nextConfig.autoUnfoldWorkedFor) {
+      } else if (prev.alwaysOpenChat && !nextConfig.alwaysOpenChat) {
         ctx?.scheduler.cancel(JOB_UNFOLD);
         clearWfAttrs();
       }

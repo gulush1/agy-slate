@@ -5,7 +5,13 @@ import {
   type BridgeMethod,
   type BridgeRequest,
   type BridgeResponse,
+  type FileReadPayload,
+  type FileReadResult,
+  type HomeUsageRollup,
   type MemoryProxyPayload,
+  type SwarmOverviewPayload,
+  type SwarmOverviewResponse,
+  type UsageRollupPayload,
 } from '../shared/protocol';
 
 export interface BridgeClient {
@@ -13,6 +19,9 @@ export interface BridgeClient {
   getConfig(): Promise<BridgeResponse<SlateConfig>>;
   setConfig(patch: Partial<SlateConfig>): Promise<BridgeResponse<SlateConfig>>;
   memoryRequest<T = unknown>(req: MemoryProxyPayload): Promise<BridgeResponse<T>>;
+  readSwarmOverview(payload: SwarmOverviewPayload): Promise<BridgeResponse<SwarmOverviewResponse>>;
+  readUsageRollup(payload?: UsageRollupPayload): Promise<BridgeResponse<HomeUsageRollup>>;
+  readLocalFile(payload: FileReadPayload): Promise<BridgeResponse<FileReadResult>>;
   destroy(): void;
 }
 
@@ -97,6 +106,18 @@ export function createBridgeClient(): BridgeClient {
   const memoryRequest = <T = unknown>(req: MemoryProxyPayload): Promise<BridgeResponse<T>> =>
     call<T>('memory:request', req, req.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
+  const readSwarmOverview = (
+    payload: SwarmOverviewPayload,
+  ): Promise<BridgeResponse<SwarmOverviewResponse>> =>
+    call<SwarmOverviewResponse>('overview:swarm', payload);
+
+  const readUsageRollup = (
+    payload?: UsageRollupPayload,
+  ): Promise<BridgeResponse<HomeUsageRollup>> => call<HomeUsageRollup>('usage:rollup', payload);
+
+  const readLocalFile = (payload: FileReadPayload): Promise<BridgeResponse<FileReadResult>> =>
+    call<FileReadResult>('file:read', payload);
+
   const destroy = (): void => {
     if (destroyed) return;
     destroyed = true;
@@ -110,5 +131,14 @@ export function createBridgeClient(): BridgeClient {
     }
   };
 
-  return { call, getConfig, setConfig, memoryRequest, destroy };
+  return {
+    call,
+    getConfig,
+    setConfig,
+    memoryRequest,
+    readSwarmOverview,
+    readUsageRollup,
+    readLocalFile,
+    destroy,
+  };
 }

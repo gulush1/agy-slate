@@ -3,10 +3,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SlateConfig } from '../shared/config';
-import { BRIDGE_BINDING, BRIDGE_RESOLVE_FN, RUNTIME_GLOBAL, type BridgeRequest, type BridgeResponse, type MemoryProxyPayload } from '../shared/protocol';
+import {
+  BRIDGE_BINDING,
+  BRIDGE_RESOLVE_FN,
+  RUNTIME_GLOBAL,
+  type BridgeRequest,
+  type BridgeResponse,
+  type FileReadPayload,
+  type MemoryProxyPayload,
+  type SwarmOverviewPayload,
+  type UsageRollupPayload,
+} from '../shared/protocol';
 import { CdpSession, discoverCdpPort, isEligibleTarget, listTargets, serializeJsonForEval, type CdpTargetInfo } from './cdp';
 import { createConfigStore } from './config-store';
+import { readLocalFileSafe } from './file-reader';
 import { createMemoryClient, redactSecrets } from './memory-client';
+import { createSwarmReader } from './swarm-reader';
+import { createUsageRollupReader } from './usage-rollup';
 
 const POLL_INTERVAL_MS = 4000;
 const RELOAD_DEBOUNCE_MS = 180;
@@ -211,6 +224,8 @@ async function runWatch(): Promise<void> {
   if (!acquirePidLock()) return;
   const configStore = createConfigStore(CONFIG_PATH);
   const memoryClient = createMemoryClient();
+  const swarmReader = createSwarmReader();
+  const usageRollup = createUsageRollupReader();
   const attached = new Map<string, AttachedTarget>();
   let currentBundle = loadRuntimeBundle();
   let shuttingDown = false;
@@ -264,6 +279,17 @@ async function runWatch(): Promise<void> {
       } else if (req.method === 'memory:request') {
         const res = await memoryClient.request(req.payload as MemoryProxyPayload);
         response = { id: req.id, ok: res.ok, status: res.status, data: res.data, error: res.error };
+      } else if (req.method === 'overview:swarm') {
+        const data = swarmReader.read((req.payload ?? { conversationId: '' }) as SwarmOverviewPayload);
+        response = { id: req.id, ok: true, status: 200, data };
+      } else if (req.method === 'usage:rollup') {
+        const data = await usageRollup.read(req.payload as UsageRollupPayload | undefined);
+        response = { id: req.id, ok: true, status: 200, data };
+      } else if (req.method === 'file:read') {
+        const res = readLocalFileSafe(req.payload as FileReadPayload);
+        response = res.ok
+          ? { id: req.id, ok: true, status: 200, data: res.data }
+          : { id: req.id, ok: false, status: res.status, error: redactSecrets(res.error) };
       } else if (req.method === 'daemon:ping') {
         response = { id: req.id, ok: true, status: 200, data: { version: currentBundle?.version ?? readBuildVersion(), codeHash: currentBundle?.codeHash ?? '', pid: process.pid, targets: attached.size } };
       } else {
@@ -317,8 +343,12 @@ async function runWatch(): Promise<void> {
         entry.mainExecutionContextId = null;
       }),
       session.onEvent('Page.frameNavigated', (params) => {
-        const frame = params.frame as { id?: unknown; parentId?: unknown } | undefined;
+        const frame = params.frame as { id?: unknown; parentId?: unknown; url?: unknown } | undefined;
         if (typeof frame?.id === 'string' && !frame.parentId) {
+          if (typeof frame.url === 'string' && /^(?:file|blob|data|about|devtools|chrome|chrome-extension|edge|plugin):/i.test(frame.url.trim())) {
+            detachTarget(target.id);
+            return;
+          }
           entry.mainFrameId = frame.id;
           entry.mainExecutionContextId = entry.defaultContexts.get(frame.id) ?? null;
         }

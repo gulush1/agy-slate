@@ -2,18 +2,33 @@ import { clamp } from './math';
 
 export type ChatFont = 'serif' | 'sans';
 export type DensityScale = 'compact' | 'comfortable' | 'spacious';
+export type CornerStyle = 'sharp' | 'balanced' | 'soft';
+export type HomeLayout = 'studio' | 'classic' | 'off';
+export type UiLanguage = 'auto' | 'en' | 'ru' | 'zh';
+export type LinkTarget = 'builtin' | 'external';
 export type MascotSpecies = 'c' | 'k' | 'w';
 
 export interface SlateConfig {
   chatFont: ChatFont;
   density: DensityScale;
+  cornerStyle: CornerStyle;
+  homeLayout: HomeLayout;
+  language: UiLanguage;
+  claudeComposer: boolean;
   flatOverview: boolean;
   sidebarPolish: boolean;
-  suppressFocusRing: boolean;
+  sidebarCompact: boolean;
+  alwaysOpenChat: boolean;
   cleanTables: boolean;
+  suppressFocusRing: boolean;
   perfGuard: boolean;
-  autoUnfoldWorkedFor: boolean;
+  icons: boolean;
   pulse: boolean;
+  contextMenu: boolean;
+  mdReader: boolean;
+  linkTarget: LinkTarget;
+  workbench: boolean;
+  execViz: boolean;
   memory: boolean;
   mascots: MascotSpecies[];
   mascotDozeMs: number;
@@ -21,44 +36,73 @@ export interface SlateConfig {
 
 const CHAT_FONTS = new Set<string>(['serif', 'sans']);
 const DENSITY_SCALES = new Set<string>(['compact', 'comfortable', 'spacious']);
+const CORNER_STYLES = new Set<string>(['sharp', 'balanced', 'soft']);
+const HOME_LAYOUTS = new Set<string>(['studio', 'classic', 'off']);
+const UI_LANGUAGES = new Set<string>(['auto', 'en', 'ru', 'zh']);
+const LINK_TARGETS = new Set<string>(['builtin', 'external']);
 const MASCOT_SPECIES = new Set<string>(['c', 'k', 'w']);
 const MAX_MASCOTS = 3;
 const MIN_DOZE_MS = 10000;
 const MAX_DOZE_MS = 600000;
 
-const BOOLEAN_KEYS: ReadonlyArray<
-  keyof Pick<
-    SlateConfig,
-    | 'flatOverview'
-    | 'sidebarPolish'
-    | 'suppressFocusRing'
-    | 'cleanTables'
-    | 'perfGuard'
-    | 'autoUnfoldWorkedFor'
-    | 'pulse'
-    | 'memory'
-  >
-> = [
+type BooleanConfigKey = keyof Pick<
+  SlateConfig,
+  | 'claudeComposer'
+  | 'flatOverview'
+  | 'sidebarPolish'
+  | 'sidebarCompact'
+  | 'alwaysOpenChat'
+  | 'cleanTables'
+  | 'suppressFocusRing'
+  | 'perfGuard'
+  | 'icons'
+  | 'pulse'
+  | 'contextMenu'
+  | 'mdReader'
+  | 'workbench'
+  | 'execViz'
+  | 'memory'
+>;
+
+const BOOLEAN_KEYS: ReadonlyArray<BooleanConfigKey> = [
+  'claudeComposer',
   'flatOverview',
   'sidebarPolish',
-  'suppressFocusRing',
+  'sidebarCompact',
+  'alwaysOpenChat',
   'cleanTables',
+  'suppressFocusRing',
   'perfGuard',
-  'autoUnfoldWorkedFor',
+  'icons',
   'pulse',
+  'contextMenu',
+  'mdReader',
+  'workbench',
+  'execViz',
   'memory',
 ];
 
 export const DEFAULT_CONFIG: Readonly<SlateConfig> = Object.freeze<SlateConfig>({
   chatFont: 'serif',
   density: 'comfortable',
+  cornerStyle: 'balanced',
+  homeLayout: 'studio',
+  language: 'auto',
+  claudeComposer: true,
   flatOverview: true,
   sidebarPolish: true,
-  suppressFocusRing: true,
+  sidebarCompact: false,
+  alwaysOpenChat: true,
   cleanTables: true,
+  suppressFocusRing: true,
   perfGuard: true,
-  autoUnfoldWorkedFor: true,
+  icons: true,
   pulse: true,
+  contextMenu: true,
+  mdReader: true,
+  linkTarget: 'builtin',
+  workbench: true,
+  execViz: true,
   memory: true,
   mascots: ['c', 'k'],
   mascotDozeMs: 45000,
@@ -74,9 +118,20 @@ export function sanitizeConfigPatch(raw: unknown): Partial<SlateConfig> {
   if (typeof rec.chatFont === 'string' && CHAT_FONTS.has(rec.chatFont)) {
     patch.chatFont = rec.chatFont as ChatFont;
   }
-
   if (typeof rec.density === 'string' && DENSITY_SCALES.has(rec.density)) {
     patch.density = rec.density as DensityScale;
+  }
+  if (typeof rec.cornerStyle === 'string' && CORNER_STYLES.has(rec.cornerStyle)) {
+    patch.cornerStyle = rec.cornerStyle as CornerStyle;
+  }
+  if (typeof rec.homeLayout === 'string' && HOME_LAYOUTS.has(rec.homeLayout)) {
+    patch.homeLayout = rec.homeLayout as HomeLayout;
+  }
+  if (typeof rec.language === 'string' && UI_LANGUAGES.has(rec.language)) {
+    patch.language = rec.language as UiLanguage;
+  }
+  if (typeof rec.linkTarget === 'string' && LINK_TARGETS.has(rec.linkTarget)) {
+    patch.linkTarget = rec.linkTarget as LinkTarget;
   }
 
   for (const key of BOOLEAN_KEYS) {
@@ -84,6 +139,10 @@ export function sanitizeConfigPatch(raw: unknown): Partial<SlateConfig> {
     if (typeof value === 'boolean') {
       patch[key] = value;
     }
+  }
+
+  if (patch.alwaysOpenChat === undefined && typeof rec.autoUnfoldWorkedFor === 'boolean') {
+    patch.alwaysOpenChat = rec.autoUnfoldWorkedFor;
   }
 
   if (Array.isArray(rec.mascots)) {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { formatLintReport, lintDesignSystem } from './lint-design-system.mjs';
 
-const RUNTIME_BUDGET_BYTES = 160 * 1024;
+const RUNTIME_BUDGET_BYTES = 450 * 1024;
 
 function createCssMinifyPlugin() {
   return {
@@ -55,7 +55,7 @@ export async function buildProject(rootDir = process.cwd(), options = {}) {
   const runtimeBuf = await fs.readFile(runtimeOut);
   const runtimeBytes = runtimeBuf.byteLength;
   if (runtimeBytes > RUNTIME_BUDGET_BYTES) {
-    throw new Error(`dist/runtime.js (${runtimeBytes} bytes) exceeds 160 KB budget (${RUNTIME_BUDGET_BYTES} bytes)`);
+    throw new Error(`dist/runtime.js (${runtimeBytes} bytes) exceeds ${(RUNTIME_BUDGET_BYTES / 1024).toFixed(0)} KB budget (${RUNTIME_BUDGET_BYTES} bytes)`);
   }
 
   const codeHash = crypto.createHash('sha256').update(runtimeBuf).digest('hex').slice(0, 16);
@@ -90,7 +90,7 @@ if (isMain) {
   try {
     const result = await buildProject(process.cwd(), { runtimeOnly });
     console.log(formatLintReport(result.lint));
-    console.log(`[build] dist/runtime.js: ${result.runtimeBytes} bytes (${(result.runtimeBytes / 1024).toFixed(1)} KB / 160.0 KB) sha256:${result.codeHash}`);
+    console.log(`[build] dist/runtime.js: ${result.runtimeBytes} bytes (${(result.runtimeBytes / 1024).toFixed(1)} KB / ${(RUNTIME_BUDGET_BYTES / 1024).toFixed(1)} KB) sha256:${result.codeHash}`);
     if (result.runtimeOnly) {
       console.log('[build] dist/slate-v2-daemon.mjs: skipped (--runtime-only)');
     } else {

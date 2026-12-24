@@ -32,12 +32,14 @@ export interface SwitchProps {
 export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
+  disabled?: boolean;
 }
 
 export interface SegmentedProps<T extends string> {
   value: T;
   options: ReadonlyArray<SegmentedOption<T>>;
   onChange: (value: T) => void;
+  disabled?: boolean;
 }
 
 export interface TabItem<T extends string> {
@@ -59,6 +61,7 @@ export interface InputProps {
   type?: 'text' | 'search' | 'password' | 'number';
   autoFocus?: boolean;
   ariaLabel?: string;
+  disabled?: boolean;
 }
 
 export interface TextAreaProps {
@@ -135,21 +138,33 @@ export function Switch({ checked, onChange, label, disabled = false }: SwitchPro
   );
 }
 
-export function Segmented<T extends string>({ value, options, onChange }: SegmentedProps<T>) {
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  disabled = false,
+}: SegmentedProps<T>) {
   return (
-    <div class="sl-segmented" role="radiogroup">
+    <div
+      class="sl-segmented"
+      role="radiogroup"
+      aria-disabled={disabled || undefined}
+      data-disabled={disabled ? '1' : undefined}
+    >
       {options.map((option) => {
         const isActive = option.value === value;
+        const isDisabled = disabled || Boolean(option.disabled);
         return (
           <button
             key={option.value}
             type="button"
             role="radio"
             aria-checked={isActive}
+            disabled={isDisabled}
             class="sl-seg-item"
             data-active={isActive ? '1' : undefined}
             onClick={() => {
-              if (!isActive) onChange(option.value);
+              if (!isDisabled && !isActive) onChange(option.value);
             }}
           >
             {option.label}
@@ -193,6 +208,7 @@ export function Input({
   type = 'text',
   autoFocus = false,
   ariaLabel,
+  disabled = false,
 }: InputProps) {
   return (
     <input
@@ -202,6 +218,7 @@ export function Input({
       placeholder={placeholder}
       autoFocus={autoFocus}
       aria-label={ariaLabel}
+      disabled={disabled}
       onInput={(event) => onInput(event.currentTarget.value)}
     />
   );
