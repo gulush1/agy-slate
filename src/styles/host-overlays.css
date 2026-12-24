@@ -212,9 +212,9 @@ html[data-slate-v2="1"] {
   & :is(button[aria-label="Scroll to Top"],.agy-scroll-bottom.top-4) { display:none!important; }
   & :is(.agy-scroll-bottom,button[aria-label="Scroll to Bottom"]) {
     border-radius:var(--sl-r-md)!important; background:var(--sl-popup-bg)!important; background-image:none!important;
-    border:1px solid var(--sl-bd-strong)!important; color:var(--sl-fg-2)!important; box-shadow:var(--sl-shadow-sm)!important; opacity:1!important;
+    border:1px solid var(--sl-bd-strong)!important; color:var(--sl-fg-2)!important; box-shadow:var(--sl-shadow-sm)!important;
     &::before,&::after { content:none!important; display:none!important; }
-    &:hover { opacity:1!important; background:var(--sl-popup-hover)!important; background-image:none!important; color:var(--sl-fg)!important; border-color:var(--sl-bd-strong)!important; }
+    &:hover { background:var(--sl-popup-hover)!important; background-image:none!important; color:var(--sl-fg)!important; border-color:var(--sl-bd-strong)!important; }
   }
 
   /* 6. Code blocks, inline pills, artifacts, diffs, ask-question options & keycaps */
