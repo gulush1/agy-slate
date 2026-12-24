@@ -1,0 +1,7 @@
+{
+  "name": "slate-v2",
+  "displayName": "Slate v2",
+  "description": "Clean native-theme UI polish, 300Hz perf guard, Pulse context/quota, Memory modal, Settings, and zero-jank mascots for Google Antigravity.",
+  "version": "2.0.0-alpha.1",
+  "logo": "assets/logo.svg"
+}
