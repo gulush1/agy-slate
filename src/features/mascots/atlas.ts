@@ -82,7 +82,6 @@ export interface ComposePoseOptions {
   readonly crystal?: boolean;
   readonly crystalBob?: boolean;
   readonly eyeScan?: -1 | 0 | 1;
-  readonly noShadow?: boolean;
   readonly dir?: 'left' | 'right';
 }
 
@@ -153,7 +152,7 @@ export function getPalette(species: MascotSpecies): Readonly<Record<string, stri
 }
 
 export const SPRITE_ATLAS_RAW =
-  'c.shadow!w12=2,10,g:12h;w14=1,10,g:14h;w10=3,10,g:10h|c.body!stand=2,0:12#*8;tall=2,-1:12#*9;squash=1,2:.12s./14#*6;squash2=1,4:.12s./14#*4;flat=2,7:12s/12#*2;turnL=2,0:11#s*8;turnR=~turnL;leanR=2,0:.12#*4/12#.*4;leanL=~leanR;peek=2,2:12#*6|c.eyes!open=4,2:o6.o*2;openL=@open,3,2;openR=@open,5,2;half=4,3:o6.o;shut=3,3:oo6.oo;happy=3,2:.o6.o./o.o4.o.o;squint=4,2:o6.o/.o4.o./o6.o;wide=3,2:oo6.oo*2;peekOpen=@open,4,4;peekHalf=@half,4,5;flatEyes=4,8:oo4.oo;blink=3,3:ss6.ss;upL=@open,3,1;up=@open,4,1;upR=@open,5,1|c.mouth!small=6,5:.ss.;yawn=6,5:4s/.ss.|c.legs!stand=2,8:.#.#4.#.#.*2;crouch=2,9:.#.#4.#.#.;tuck=2,8:..#.#..#.#..*2;walkA=2,8:.#.s4.#.s./.#6.#3.;walkB=~walkA;dangle=2,8:.#.#4.#.#./.#.#8.*2;dangle2=~dangle;flailA=2,8:#3.#..#3.#/#10.#;flailB=2,8:..#.#..#.#../4.#..#4.;flailC=2,8:#..#4.#..#/3.#4.#..#|c.clawL!stub=0,5:##*2;front=0,5:ss*2;up=0,-2:##*2/#.;peekGrip=1,7:ss;flatLeft=@peekGrip,0,8;open=0,4:##/.#/##|c.clawR!stub=14,5:##*2;front=14,5:ss*2;up=14,-2:##*2/.#;low=14,8:3#*2;reach1=14,4:3.##/5#;write1=@front,13,6;write2=@front;peekGrip=13,7:ss;flatRight=@peekGrip,14,8;open=14,4:##/#./##;waveOut=14,-1:.##*2/#..|k.ears!stand=2,-1:#10.#/##8.##;nod=@stand,2,0;loaf=@stand,2,2;airplane=0,0:##12.##/3#10.3#;peek=@stand,2,1;flat=1,6:#12.#;twitchL=2,-1:11.#/##8.##;twitchR=~twitchL|k.body!stand=2,1:12#*7;loaf=1,4:.12s./14#*5;stretch=2,0:s11#/12#*2/.11#*2/..10#/12#*2;turnL=2,1:11#s*7;turnR=~turnL;leanR=2,1:.12#*4/12#.*3;leanL=~leanR|k.eyes!loafShut=3,6:oo6.oo;loafHalf=4,6:o6.o|k.paws!none=0,0:;groom1=12,4:ss*2;groom2=@groom1,12,3;cheer=0,2:#14.#*2;up=0,-1:##12.##*2;peekGrip=1,7:ss10.ss;write1=@groom1,13,5;write2=@groom1,14,6;upR=14,0:##*2|' +
+  'c.body!stand=2,0:12#*8;tall=2,-1:12#*9;squash=1,2:.12s./14#*6;squash2=1,4:.12s./14#*4;flat=2,7:12s/12#*2;turnL=2,0:12#*8;turnR=~turnL;leanR=2,0:.12#*4/12#.*4;leanL=~leanR;peek=2,2:12#*6|c.eyes!open=4,2:o6.o*2;openL=@open,3,2;openR=@open,5,2;half=4,3:o6.o;shut=3,3:oo6.oo;happy=3,2:.o6.o./o.o4.o.o;squint=4,2:o6.o/.o4.o./o6.o;wide=3,2:oo6.oo*2;peekOpen=@open,4,4;peekHalf=@half,4,5;flatEyes=4,8:oo4.oo;blink=3,3:ss6.ss;upL=@open,3,1;up=@open,4,1;upR=@open,5,1|c.mouth!small=6,5:.ss.;yawn=6,5:4s/.ss.|c.legs!stand=2,8:.#.#4.#.#.*2;crouch=2,9:.#.#4.#.#.;tuck=2,8:..#.#..#.#..*2;walkA=2,8:.#.s4.#.s./.#6.#3.;walkB=~walkA;dangle=2,8:.#.#4.#.#./.#.#8.*2;dangle2=~dangle;flailA=2,8:#3.#..#3.#/#10.#;flailB=2,8:..#.#..#.#../4.#..#4.;flailC=2,8:#..#4.#..#/3.#4.#..#|c.clawL!stub=0,5:##*2;front=0,5:ss*2;up=0,-2:##*2/#.;peekGrip=1,7:ss;flatLeft=@peekGrip,0,8;open=0,4:##/.#/##|c.clawR!stub=14,5:##*2;front=14,5:ss*2;up=14,-2:##*2/.#;low=14,8:3#*2;reach1=14,4:3.##/5#;write1=@front,13,6;write2=@front;peekGrip=13,7:ss;flatRight=@peekGrip,14,8;open=14,4:##/#./##;waveOut=14,-1:.##*2/#..|k.ears!stand=2,-1:#10.#/##8.##;nod=@stand,2,0;loaf=@stand,2,2;airplane=0,0:##12.##/3#10.3#;peek=@stand,2,1;flat=1,6:#12.#;twitchL=2,-1:11.#/##8.##;twitchR=~twitchL|k.body!stand=2,1:12#*7;loaf=1,4:.12s./14#*5;stretch=2,0:s11#/12#*2/.11#*2/..10#/12#*2;turnL=2,1:11#s*7;turnR=~turnL;leanR=2,1:.12#*4/12#.*3;leanL=~leanR|k.eyes!loafShut=3,6:oo6.oo;loafHalf=4,6:o6.o|k.paws!none=0,0:;groom1=12,4:ss*2;groom2=@groom1,12,3;cheer=0,2:#14.#*2;up=0,-1:##12.##*2;peekGrip=1,7:ss10.ss;write1=@groom1,13,5;write2=@groom1,14,6;upR=14,0:##*2|' +
   'k.tail!up=14,3:.s/.#*2/##;sway=14,3:.#*2/s#/#.;curl=14,4:##/.#/s#;loaf=14,6:.#*2/s#;puff=14,2:.#/##*2/s#/#.|' +
   'w.body!stand=2,1:.10#./12#*4/##8U##/#10U#/.#8U#./..8T..;squash=1,3:..10s../.12#./14#*2/##10U##/.#10U#./..10T..;loaf=2,4:.10s./12#*2/##8U##/#10U#/.10T.;stretch=2,0:.s9#./12#*4/##8U##/#10U#/.#8U#./..8T..;flat=2,7:.10s./12#/#10U#;turnL=2,1:.9#s./11#s*4/#8U##s/10U#s/.8U#s./..8T..;turnR=~turnL;leanR=2,1:..10#/.12#*4/.##8U##/#10U#./.#8U#../..8T..;leanL=1,1:.10#../12#.*4/##8U##./.#10U#/..#8U#./..8T..;peek=2,2:.10#./12#*4/##8T##|' +
   'w.paws!none=0,6:.s/ss;flap=0,5:ss/.s;cheer=0,4:ss12.ss/.s12.s.;up=@cheer,0,2;upR=14,4:ss/.s;groom1=0,5:.s11.ss/ss11.ss;groom2=@groom1,0,4;write1=@groom1,0,5;write2=0,6:.s12.ss/ss12.ss;peekGrip=1,7:ss10.ss;tuck=1,7:s|' +
@@ -239,7 +238,6 @@ export function decodeSpriteAtlas(raw: string): DecodedAtlas {
 const ATLAS = decodeSpriteAtlas(SPRITE_ATLAS_RAW);
 export const CLAWD_PARTS: PartMap = ATLAS.c;
 export const CAT_PARTS: PartMap = {
-  shadow: CLAWD_PARTS.shadow ?? {},
   ...ATLAS.k,
   mouth: CLAWD_PARTS.mouth ?? {},
   legs: CLAWD_PARTS.legs ?? {},
@@ -259,7 +257,6 @@ if (CLAWD_PARTS.eyes && CAT_PARTS.eyes) {
 }
 
 export const WHALE_PARTS: PartMap = {
-  shadow: CLAWD_PARTS.shadow ?? {},
   ...ATLAS.w,
   ears: {},
   legs: {},
@@ -426,7 +423,6 @@ export function shiftFrame(fr: SpriteLayer | null | undefined, dx: number, dy: n
 
 interface MutablePoseState {
   backProp: string | SpriteLayer | null;
-  shadow: string | SpriteLayer | null;
   body: string | SpriteLayer | null;
   eyes: string | SpriteLayer | null;
   legs: string | SpriteLayer | null;
@@ -506,8 +502,8 @@ function pickStage(table: ReadonlyArray<readonly [number, string]>, value: numbe
 }
 
 const POSE_DSL_RAW =
-  'flat:sh=w14,b=flat,e=flatEyes,l=~,C:L=flatLeft,C:R=flatRight,K:a=flat,K:w=~,K:t=curl|' +
-  'dangle:sh=~,e=wide,l=dangle/flailA/dangle2/flailB~4,C:b=turnL/turnR~f,C:L=up,C:R=up,K:a=airplane,K:t=puff|' +
+  'flat:b=flat,e=flatEyes,l=~,C:L=flatLeft,C:R=flatRight,K:a=flat,K:w=~,K:t=curl|' +
+  'dangle:e=wide,l=dangle/flailA/dangle2/flailB~4,C:b=turnL/turnR~f,C:L=up,C:R=up,K:a=airplane,K:t=puff|' +
   'write:l=crouch,z=1,1=sheet,2=quill1/quill2~f,C:b=stand/turnR~f,C:R=write1/write2~f,K:a=stand/nod~f,K:w=write1/write2~f,K:t=sway/curl~f|' +
   'happy:e=happy,C:b=squash/stand~f,C:l=crouch/stand~f,C:L=up,C:R=up,K:a=nod/stand~f,K:w=cheer,K:t=up/puff~f|' +
   'pet:e=happy,C:b=squash/stand~f,C:l=crouch/stand~f,C:L=up,C:R=up,K:a=nod/stand~f,K:w=cheer,K:t=up/puff~f|' +
@@ -541,7 +537,6 @@ const POSE_DSL_RAW =
 
 const DSL_KEY_MAP: Readonly<Record<string, MutablePoseProp>> = {
   '0': 'backProp',
-  sh: 'shadow',
   b: 'body',
   e: 'eyes',
   l: 'legs',
@@ -661,7 +656,6 @@ function applyDslPose(s: MutablePoseState, rules: ReadonlyArray<DslRule>, c: Pos
 
 const loafRecipe: PoseRecipeFn = (s, { isCat, isWhale, poseKey, phase4, tickIdx }) => {
   const asleep = poseKey === 'sleep' || poseKey === 'doze';
-  s.shadow = 'w14';
   if (!isCat && !isWhale) {
     s.body = 'squash';
     s.legs = 'tuck';
@@ -680,7 +674,6 @@ const sleepRecipe: PoseRecipeFn = (s, c) => {
   if (c.isCat || c.isWhale) {
     loafRecipe(s, c);
   } else {
-    s.shadow = 'w14';
     s.body = 'squash';
     s.eyes = 'shut';
     s.legs = 'tuck';
@@ -704,7 +697,6 @@ const butterflyRecipe: PoseRecipeFn = (s, { isFelineRig, lt, clipMod, sym }) => 
 export const POSE_RECIPES: Record<string, PoseRecipeFn | null> = {
   idle: null,
   squash(s, { isFelineRig, isWhale, p }) {
-    s.shadow = 'w14';
     s.body = 'squash';
     s.legs = isWhale ? null : 'crouch';
     if (isFelineRig) {
@@ -719,7 +711,6 @@ export const POSE_RECIPES: Record<string, PoseRecipeFn | null> = {
   sleep: sleepRecipe,
   doze: sleepRecipe,
   peek(s, { isCat, isWhale, phase4 }) {
-    s.shadow = null;
     s.legs = null;
     s.body = 'peek';
     s.sink = 2;
@@ -855,7 +846,6 @@ export function composePoseLayers(
 
   const s: MutablePoseState = {
     backProp: null,
-    shadow: opts.noShadow ? null : 'w12',
     body: 'stand',
     eyes: opts.eyeScan === -1 ? 'openL' : opts.eyeScan === 1 ? 'openR' : 'open',
     legs: isWhale ? null : 'stand',
@@ -917,7 +907,6 @@ export function composePoseLayers(
     if (opts.breath) {
       s.sink = 1;
       if (!isWhale) s.legs = 'crouch';
-      if (s.shadow) s.shadow = 'w14';
     }
   }
 
@@ -927,7 +916,6 @@ export function composePoseLayers(
   }
 
   const backProp = resolvePart(PROPS, s.backProp);
-  const shadow = resolvePart(p.shadow, s.shadow);
   const legs = resolvePart(p.legs, s.legs);
   let body = resolvePart(p.body, s.body);
   let mouth = resolvePart(p.mouth, s.mouth);
@@ -963,7 +951,7 @@ export function composePoseLayers(
     if (opts.crystal && !CRYSTAL_HIDE_POSES.has(poseKey) && !(extraSym && !CRYSTAL_OK_SYMS.has(extraSym))) {
       crystal = (opts.crystalBob ? PROPS.iceCrystalHi : PROPS.iceCrystal) ?? null;
     }
-    return [backProp, shadow, legs, body, mouth, eyes, clawL, clawR, prop1, prop2, crystal, extraSym].filter(
+    return [backProp, legs, body, mouth, eyes, clawL, clawR, prop1, prop2, crystal, extraSym].filter(
       (layer): layer is SpriteLayer => layer !== null,
     );
   }
@@ -982,7 +970,7 @@ export function composePoseLayers(
     tail = shiftFrame(tail, 0, s.sink);
     mouth = shiftFrame(mouth, 0, s.sink);
   }
-  return [backProp, shadow, tail, legs, body, mouth, ears, eyes, paws, prop1, prop2, extraSym].filter(
+  return [backProp, tail, legs, body, mouth, ears, eyes, paws, prop1, prop2, extraSym].filter(
     (layer): layer is SpriteLayer => layer !== null,
   );
 }
@@ -1205,15 +1193,13 @@ export function renderPixelLayers(
   const sqH = Math.round(options.sqH ?? 0);
   const anchorX = (oxGrid + 8) * pxSize;
 
-  const contactShadows: SpriteLayer[] = [];
   const groundedProps: SpriteLayer[] = [];
   const bodyLayers: SpriteLayer[] = [];
   const rigidLayers: SpriteLayer[] = [];
 
   for (const layer of layers) {
     if (layer.grounded) {
-      if (RIGID_LAYERS.has(layer)) groundedProps.push(layer);
-      else contactShadows.push(layer);
+      groundedProps.push(layer);
     } else if (RIGID_LAYERS.has(layer)) {
       rigidLayers.push(layer);
     } else {
@@ -1246,9 +1232,6 @@ export function renderPixelLayers(
     ctx.clip();
   }
 
-  if (contactShadows.length > 0) {
-    drawLayerSet(ctx, oxGrid, oyGrid, pxSize, palette, contactShadows);
-  }
   if (groundedProps.length > 0) {
     ctx.save();
     if (mirror) {

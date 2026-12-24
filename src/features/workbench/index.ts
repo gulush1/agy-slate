@@ -21,7 +21,16 @@ const ATTR_SONAR = 'data-slate-v2-sonar';
 const ATTR_QUEUED_ACT = 'data-slate-v2-queued-act';
 const ATTR_PERM_SELECTED = 'data-slate-v2-perm-selected';
 const ATTR_HIDE_SEP = 'data-slate-v2-hide-sep';
+const ATTR_EFFORT = 'data-slate-v2-effort';
 const MODEL_VIEW_USAGE_SEL = '[data-testid="model-selector-view-usage"]';
+const MODEL_TRIGGER_EFFORT_SPAN_SEL =
+  '[data-testid="model-selector-trigger"] [data-testid="model-selector-trigger-label"] > span';
+const MODEL_POPUP_CLICK_SEL =
+  '[data-testid="model-selector-panel"], [data-testid="context-menu-submenu-popup"], [role="menu"], [role="listbox"]';
+const EFFORT_XHIGH_RE = /^(?:extra\s+high|xhigh|max)$/;
+const EFFORT_HIGH_RE = /^high$/;
+const EFFORT_MED_RE = /^medium$/;
+const EFFORT_LOW_RE = /^(?:low|minimal)$/;
 const PERM_OPTION_SEL = '[data-testid^="permissions-preset-option-"]';
 const TURN_PRIMARY_SEL = '[data-testid="user-input-step"]';
 const SCROLL_BOTTOM_SEL = '.agy-scroll-bottom';
@@ -88,6 +97,20 @@ interface SidecarSnapshot {
   isLight: boolean;
   cssVariables: Record<string, string>;
   sig: string;
+}
+
+interface EffortWrite {
+  el: HTMLElement;
+  tone: string;
+}
+
+interface PermsSyncPlan {
+  sepToClear: HTMLElement[];
+  sepToSet: HTMLElement[];
+  effortToClear: HTMLElement[];
+  effortToSet: EffortWrite[];
+  permToClear: HTMLElement[];
+  permToSet: HTMLElement[];
 }
 
 function foldLabel(lang: ResolvedLang, expanded: boolean, lineCount: number): string {
@@ -182,6 +205,20 @@ function nodeTouches(node: Node, selector: string): boolean {
   return node.matches(selector) || node.closest(selector) !== null || node.querySelector(selector) !== null;
 }
 
+function resolveEffortTone(raw: string): string | null {
+  const norm = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/^[·•\-–—/|(\s]+|[)\s]+$/g, '');
+  if (!norm) return null;
+  if (EFFORT_XHIGH_RE.test(norm)) return 'xhigh';
+  if (EFFORT_HIGH_RE.test(norm)) return 'high';
+  if (EFFORT_MED_RE.test(norm)) return 'med';
+  if (EFFORT_LOW_RE.test(norm)) return 'low';
+  return null;
+}
+
 export function createWorkbenchModule(): SlateModule {
   let ctx: RuntimeContext | null = null;
   let mounted = false;
@@ -202,6 +239,7 @@ export function createWorkbenchModule(): SlateModule {
 
   let activeSonarEl: HTMLElement | null = null;
   let sonarTimer: ReturnType<typeof setTimeout> | null = null;
+  let effortClickTimer: ReturnType<typeof setTimeout> | null = null;
 
   let glideRaf = 0;
   let glideAbortListening = false;
@@ -429,8 +467,16 @@ export function createWorkbenchModule(): SlateModule {
     }
   };
 
-  const syncModelSelectorSep = (): void => {
-    const stale = document.querySelectorAll<HTMLElement>(`[${ATTR_HIDE_SEP}]`);
+  const readPermissionsPlan = (): PermsSyncPlan | null => {
+    if (!mounted) return null;
+    const sepToClear: HTMLElement[] = [];
+    const sepToSet: HTMLElement[] = [];
+    const effortToClear: HTMLElement[] = [];
+    const effortToSet: EffortWrite[] = [];
+    const permToClear: HTMLElement[] = [];
+    const permToSet: HTMLElement[] = [];
+
+    const staleSep = document.querySelectorAll<HTMLElement>(`[${ATTR_HIDE_SEP}]`);
     const panel = document.querySelector<HTMLElement>(HOST_SEL.modelSelectorPanel);
     const usage = panel?.querySelector<HTMLElement>(MODEL_VIEW_USAGE_SEL) ?? null;
     const hideTargets = new Set<HTMLElement>();
@@ -446,45 +492,128 @@ export function createWorkbenchModule(): SlateModule {
       }
       cur = cur.parentElement;
     }
-    for (let i = 0; i < stale.length; i += 1) {
-      const el = stale[i];
+    if (panel) {
+      const seps = panel.querySelectorAll<HTMLElement>('[role="separator"]');
+      for (let i = 0; i < seps.length; i += 1) {
+        const sep = seps[i];
+        if (!sep || hideTargets.has(sep)) continue;
+        let hasVisibleNext = false;
+        let sib = sep.nextElementSibling;
+        while (sib) {
+          if (sib.matches('[role="separator"]')) break;
+          if (
+            (!(sib instanceof HTMLElement) || !hideTargets.has(sib)) &&
+            getComputedStyle(sib).display !== 'none' &&
+            sib.getBoundingClientRect().height > 0.5
+          ) {
+            hasVisibleNext = true;
+            break;
+          }
+          sib = sib.nextElementSibling;
+        }
+        if (!hasVisibleNext) {
+          hideTargets.add(sep);
+        }
+      }
+    }
+    for (let i = 0; i < staleSep.length; i += 1) {
+      const el = staleSep[i];
       if (el && !hideTargets.has(el)) {
-        el.removeAttribute(ATTR_HIDE_SEP);
+        sepToClear.push(el);
       }
     }
     for (const el of hideTargets) {
       if (el.getAttribute(ATTR_HIDE_SEP) !== '1') {
-        el.setAttribute(ATTR_HIDE_SEP, '1');
+        sepToSet.push(el);
       }
+    }
+
+    const spans = document.querySelectorAll<HTMLElement>(MODEL_TRIGGER_EFFORT_SPAN_SEL);
+    const activeEffort = new Set<HTMLElement>();
+    const clearedEffort = new Set<HTMLElement>();
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i];
+      if (!span) continue;
+      const tone = resolveEffortTone(span.textContent ?? '');
+      if (tone) {
+        activeEffort.add(span);
+        if (span.getAttribute(ATTR_EFFORT) !== tone) {
+          effortToSet.push({ el: span, tone });
+        }
+      } else if (span.hasAttribute(ATTR_EFFORT)) {
+        clearedEffort.add(span);
+        effortToClear.push(span);
+      }
+    }
+    const stampedEffort = document.querySelectorAll<HTMLElement>(`[${ATTR_EFFORT}]`);
+    for (let i = 0; i < stampedEffort.length; i += 1) {
+      const el = stampedEffort[i];
+      if (el && !activeEffort.has(el) && !clearedEffort.has(el)) {
+        effortToClear.push(el);
+      }
+    }
+
+    const menu = document.querySelector<HTMLElement>(HOST_SEL.permissionsMenu);
+    if (menu) {
+      const options = menu.querySelectorAll<HTMLElement>(PERM_OPTION_SEL);
+      for (let i = 0; i < options.length; i += 1) {
+        const opt = options[i];
+        if (!opt) continue;
+        const selected =
+          opt.getAttribute('aria-checked') === 'true' ||
+          opt.getAttribute('aria-selected') === 'true' ||
+          opt.getAttribute('data-selected') === 'true';
+        if (selected) {
+          if (opt.getAttribute(ATTR_PERM_SELECTED) !== '1') {
+            permToSet.push(opt);
+          }
+        } else if (opt.hasAttribute(ATTR_PERM_SELECTED)) {
+          permToClear.push(opt);
+        }
+      }
+    }
+
+    return {
+      sepToClear,
+      sepToSet,
+      effortToClear,
+      effortToSet,
+      permToClear,
+      permToSet,
+    };
+  };
+
+  const applyPermissionsPlan = (plan: PermsSyncPlan | null): void => {
+    if (!mounted || !plan) return;
+    for (let i = 0; i < plan.sepToClear.length; i += 1) {
+      plan.sepToClear[i]?.removeAttribute(ATTR_HIDE_SEP);
+    }
+    for (let i = 0; i < plan.sepToSet.length; i += 1) {
+      const el = plan.sepToSet[i];
+      if (el?.isConnected) el.setAttribute(ATTR_HIDE_SEP, '1');
+    }
+    for (let i = 0; i < plan.effortToClear.length; i += 1) {
+      plan.effortToClear[i]?.removeAttribute(ATTR_EFFORT);
+    }
+    for (let i = 0; i < plan.effortToSet.length; i += 1) {
+      const item = plan.effortToSet[i];
+      if (item && item.el.isConnected) item.el.setAttribute(ATTR_EFFORT, item.tone);
+    }
+    for (let i = 0; i < plan.permToClear.length; i += 1) {
+      plan.permToClear[i]?.removeAttribute(ATTR_PERM_SELECTED);
+    }
+    for (let i = 0; i < plan.permToSet.length; i += 1) {
+      const el = plan.permToSet[i];
+      if (el?.isConnected) el.setAttribute(ATTR_PERM_SELECTED, '1');
     }
   };
 
   const schedulePermissionsSync = (): void => {
     if (!ctx || !mounted) return;
-    ctx.scheduler.schedule({
+    ctx.scheduler.schedule<PermsSyncPlan | null>({
       id: JOB_PERMS,
-      write: () => {
-        if (!mounted) return;
-        syncModelSelectorSep();
-        const menu = document.querySelector<HTMLElement>(HOST_SEL.permissionsMenu);
-        if (!menu) return;
-        const options = menu.querySelectorAll<HTMLElement>(PERM_OPTION_SEL);
-        for (let i = 0; i < options.length; i += 1) {
-          const opt = options[i];
-          if (!opt) continue;
-          const selected =
-            opt.getAttribute('aria-checked') === 'true' ||
-            opt.getAttribute('aria-selected') === 'true' ||
-            opt.getAttribute('data-selected') === 'true';
-          if (selected) {
-            if (opt.getAttribute(ATTR_PERM_SELECTED) !== '1') {
-              opt.setAttribute(ATTR_PERM_SELECTED, '1');
-            }
-          } else if (opt.hasAttribute(ATTR_PERM_SELECTED)) {
-            opt.removeAttribute(ATTR_PERM_SELECTED);
-          }
-        }
-      },
+      read: readPermissionsPlan,
+      write: applyPermissionsPlan,
     });
   };
 
@@ -622,6 +751,15 @@ export function createWorkbenchModule(): SlateModule {
       }, QUEUED_FLASH_MS);
       queuedTimers.set(queuedBtn, timer);
     }
+    if (ev.target.closest(MODEL_POPUP_CLICK_SEL)) {
+      if (effortClickTimer !== null) {
+        clearTimeout(effortClickTimer);
+      }
+      effortClickTimer = setTimeout(() => {
+        effortClickTimer = null;
+        schedulePermissionsSync();
+      }, 0);
+    }
   };
 
   const handleMutations = (records: readonly MutationRecord[]): void => {
@@ -632,17 +770,36 @@ export function createWorkbenchModule(): SlateModule {
     for (let i = 0; i < records.length; i += 1) {
       const rec = records[i];
       if (!rec) continue;
+      if (rec.type === 'characterData') {
+        if (!shouldPerms) {
+          const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+          if (
+            target &&
+            target.closest(HOST_SEL.autoscrollViewport) === null &&
+            target.closest(HOST_SEL.modelSelectorTrigger) !== null
+          ) {
+            shouldPerms = true;
+          }
+        }
+        continue;
+      }
       if (rec.type === 'attributes') {
         const target = rec.target instanceof Element ? rec.target : null;
         if (!target) continue;
         if (target === document.documentElement) {
           shouldSidecar = true;
         }
+        const inViewport = target.closest(HOST_SEL.autoscrollViewport) !== null;
         if (
-          rec.attributeName === 'data-popup-open' ||
-          rec.attributeName === 'aria-expanded' ||
-          nodeTouches(target, HOST_SEL.permissionsMenu) ||
-          nodeTouches(target, HOST_SEL.modelSelectorPanel)
+          !shouldPerms &&
+          !inViewport &&
+          (rec.attributeName === 'data-popup-open' ||
+            rec.attributeName === 'aria-expanded' ||
+            rec.attributeName === 'data-cascade-id' ||
+            (rec.attributeName === 'data-selected' && target.matches(HOST_SEL.sidebarRow)) ||
+            nodeTouches(target, HOST_SEL.permissionsMenu) ||
+            nodeTouches(target, HOST_SEL.modelSelectorPanel) ||
+            nodeTouches(target, HOST_SEL.modelSelectorTrigger))
         ) {
           shouldPerms = true;
         }
@@ -656,8 +813,19 @@ export function createWorkbenchModule(): SlateModule {
           continue;
         }
         const target = rec.target instanceof Element ? rec.target : null;
+        const inViewport = target !== null && target.closest(HOST_SEL.autoscrollViewport) !== null;
         if (target && nodeTouches(target, CODE_SCOPE_SEL)) {
           shouldCode = true;
+        }
+        if (
+          !shouldPerms &&
+          !inViewport &&
+          target &&
+          (nodeTouches(target, HOST_SEL.modelSelectorTrigger) ||
+            nodeTouches(target, HOST_SEL.modelSelectorPanel) ||
+            nodeTouches(target, HOST_SEL.permissionsMenu))
+        ) {
+          shouldPerms = true;
         }
         for (let j = 0; j < rec.addedNodes.length; j += 1) {
           const n = rec.addedNodes[j];
@@ -666,7 +834,13 @@ export function createWorkbenchModule(): SlateModule {
           if (!shouldCode && (nodeTouches(n, CODE_SCOPE_SEL) || nodeTouches(n, HOST_SEL.conversationView))) {
             shouldCode = true;
           }
-          if (!shouldPerms && (nodeTouches(n, HOST_SEL.permissionsMenu) || nodeTouches(n, HOST_SEL.modelSelectorPanel))) {
+          if (
+            !shouldPerms &&
+            !inViewport &&
+            (nodeTouches(n, HOST_SEL.permissionsMenu) ||
+              nodeTouches(n, HOST_SEL.modelSelectorPanel) ||
+              nodeTouches(n, HOST_SEL.modelSelectorTrigger))
+          ) {
             shouldPerms = true;
           }
         }
@@ -678,6 +852,15 @@ export function createWorkbenchModule(): SlateModule {
             (nodeTouches(n, HOST_SEL.inputCancelButton) || nodeTouches(n, HOST_SEL.stopButton))
           ) {
             shouldCode = true;
+          }
+          if (
+            !shouldPerms &&
+            !inViewport &&
+            (nodeTouches(n, HOST_SEL.permissionsMenu) ||
+              nodeTouches(n, HOST_SEL.modelSelectorPanel) ||
+              nodeTouches(n, HOST_SEL.modelSelectorTrigger))
+          ) {
+            shouldPerms = true;
           }
         }
       }
@@ -758,6 +941,10 @@ export function createWorkbenchModule(): SlateModule {
       document.removeEventListener('click', onCaptureClick, true);
       stopGlide();
       clearSonar();
+      if (effortClickTimer !== null) {
+        clearTimeout(effortClickTimer);
+        effortClickTimer = null;
+      }
       for (const [el, timer] of Array.from(queuedTimers.entries())) {
         clearTimeout(timer);
         el.removeAttribute(ATTR_QUEUED_ACT);
@@ -793,6 +980,10 @@ export function createWorkbenchModule(): SlateModule {
       const leftoverSep = document.querySelectorAll(`[${ATTR_HIDE_SEP}]`);
       for (let i = 0; i < leftoverSep.length; i += 1) {
         leftoverSep[i]?.removeAttribute(ATTR_HIDE_SEP);
+      }
+      const leftoverEffort = document.querySelectorAll(`[${ATTR_EFFORT}]`);
+      for (let i = 0; i < leftoverEffort.length; i += 1) {
+        leftoverEffort[i]?.removeAttribute(ATTR_EFFORT);
       }
       const leftoverQueued = document.querySelectorAll(`[${ATTR_QUEUED_ACT}]`);
       for (let i = 0; i < leftoverQueued.length; i += 1) {

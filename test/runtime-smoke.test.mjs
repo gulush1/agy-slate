@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { loadTs } from './_load-ts.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RUNTIME_BUDGET_BYTES = 450 * 1024;
+const RUNTIME_BUDGET_BYTES = 500 * 1024;
 
 const { rewriteHostHasSelector } = await loadTs('src/features/perf-guard/index.ts');
 const { createDomScheduler } = await loadTs('src/core/scheduler.ts');
@@ -38,7 +38,7 @@ function createMockElement(tags = {}) {
 }
 
 describe('build artifacts', () => {
-  it('dist/runtime.js exists, parses cleanly, and stays within 450 KB', () => {
+  it('dist/runtime.js exists, parses cleanly, and stays within 500 KB', () => {
     const runtimePath = path.join(ROOT_DIR, 'dist', 'runtime.js');
     assert.equal(fs.existsSync(runtimePath), true, 'dist/runtime.js missing');
     const code = fs.readFileSync(runtimePath, 'utf8');

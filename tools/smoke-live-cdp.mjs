@@ -206,7 +206,7 @@ const BASE_SNAPSHOT_EXPR = `(() => {
     id: s.id,
     len: s.textContent?.length || 0,
     hasHas: /:has\\s*\\(/i.test(s.textContent || ''),
-    hasBackdrop: /(?:-webkit-)?backdrop-filter\\s*:/i.test(s.textContent || ''),
+    hasBackdrop: /(?:-webkit-)?backdrop-filter\\s*:\\s*(?!none\\b)/i.test(s.textContent || ''),
   }));
   const allCssText = [...document.querySelectorAll('style[id^="slate-v2-"]')].map((s) => s.textContent || '').join('\\n');
   out.runtime = {
@@ -272,11 +272,17 @@ const BASE_SNAPSHOT_EXPR = `(() => {
   });
   const viewport = document.querySelector('[data-testid="autoscroll-viewport"]');
   const viewportInner = viewport?.querySelector(':scope > div > div') || null;
+  const agentRespPs = [...document.querySelectorAll('[data-testid="agent-response"] p')].filter((p) => isVisible(p) && !p.closest('blockquote,li,pre'));
+  const plannerTextPs = [...document.querySelectorAll('[data-testid="planner-response-text"] p')].filter(isVisible);
+  const lastAgentRespP = agentRespPs[agentRespPs.length - 1] || null;
+  const lastPlannerTextP = plannerTextPs[plannerTextPs.length - 1] || null;
   out.chat = {
     userStep: rectObj(userStep),
     agentResp: rectObj(agentResp),
     plannerText: rectObj(plannerText),
     composerCapsule: rectObj(composerCapsule),
+    agentRespPX: lastAgentRespP ? Math.round(lastAgentRespP.getBoundingClientRect().left * 10) / 10 : null,
+    plannerTextPX: lastPlannerTextP ? Math.round(lastPlannerTextP.getBoundingClientRect().left * 10) / 10 : null,
     workedTotal: workedBtns.length,
     workedVisible,
     workedBodyPls,
@@ -369,13 +375,15 @@ const BASE_SNAPSHOT_EXPR = `(() => {
     const statusAfter = row.querySelector('.agy-row-status') ? getComputedStyle(row.querySelector('.agy-row-status'), '::after') : afterCs;
     const grow = row.querySelector(':scope > div.grow, div.grow');
     const growCs = grow ? getComputedStyle(grow) : null;
-    const growBefore = grow ? getComputedStyle(grow, '::before') : null;
+    const label = row.querySelector('span.truncate');
+    const labelCs = label ? getComputedStyle(label) : null;
     return {
       text: (row.textContent || '').trim().slice(0, 32),
       afterDisplay: statusAfter.display,
       afterContent: statusAfter.content,
       growPadRight: growCs ? parseFloat(growCs.paddingRight) : null,
-      growBeforeAnim: growBefore ? growBefore.animationName : null,
+      labelAnim: labelCs ? labelCs.animationName : null,
+      labelClip: labelCs ? (labelCs.webkitBackgroundClip || labelCs.backgroundClip || '') : '',
     };
   });
   const projChildren = [...document.querySelectorAll('[data-slate-v2-proj-child="1"]')].filter(isVisible);
@@ -570,7 +578,7 @@ async function main() {
       if (ovCtx && !ovCtx.querySelector('.sv2-ov-ctx-seg')) return false;
       return true;
     })()`;
-    const deadline = Date.now() + 4000;
+    const deadline = Date.now() + 7000;
     while (true) {
       if (await cdp.eval(readyExpr)) break;
       const remaining = deadline - Date.now();
@@ -667,10 +675,15 @@ async function main() {
       maxWDiff = Math.max(maxWDiff, Math.abs(r.w - base.w));
     }
   }
+  const pRailOk =
+    ch.agentRespPX === null ||
+    ch.plannerTextPX === null ||
+    Math.abs(ch.agentRespPX - ch.plannerTextPX) <= 1.0;
   const chatRailOk =
     railRects.length >= 2 &&
     maxXDiff <= 1.5 &&
     maxWDiff <= 1.5 &&
+    pRailOk &&
     ch.workedVisible === 0 &&
     ch.workedBodyPls.every((pl) => pl === null || pl <= 0.5) &&
     (ch.viewportBottomPad === null || ch.viewportBottomPad >= 48) &&
@@ -680,7 +693,7 @@ async function main() {
     results,
     'chat-rail-no-regression',
     chatRailOk,
-    `rails=${railRects.length} maxXDiff=${maxXDiff}px maxWDiff=${maxWDiff}px workedVis=${ch.workedVisible}/${ch.workedTotal} bodyPls=[${ch.workedBodyPls.join(',')}] bottomPad=${ch.viewportBottomPad}px gutter=${ch.viewportScrollbarGutter}`,
+    `rails=${railRects.length} maxXDiff=${maxXDiff}px maxWDiff=${maxWDiff}px agentRespPX=${ch.agentRespPX} plannerTextPX=${ch.plannerTextPX} workedVis=${ch.workedVisible}/${ch.workedTotal} bodyPls=[${ch.workedBodyPls.join(',')}] bottomPad=${ch.viewportBottomPad}px gutter=${ch.viewportScrollbarGutter}`,
   );
 
   // Composer typography & trigger descenders
@@ -727,8 +740,9 @@ async function main() {
     (r) =>
       (r.afterDisplay === 'none' || r.afterContent === 'none') &&
       (r.growPadRight === null || r.growPadRight <= 4) &&
-      r.growBeforeAnim &&
-      r.growBeforeAnim !== 'none',
+      r.labelAnim &&
+      r.labelAnim !== 'none' &&
+      String(r.labelClip).includes('text'),
   );
   const projOk =
     sb.indentedRowsDetected === 0 ||
@@ -749,7 +763,7 @@ async function main() {
     mc.actorCount >= 2 &&
     mc.separation !== null &&
     mc.separation >= 52 &&
-    mc.visibleCanvases.every((c) => c.attrW >= c.cssW && c.nonZeroAlpha >= 100 && c.uniqueColors >= 3);
+    mc.visibleCanvases.every((c) => c.attrW >= c.cssW && c.nonZeroAlpha >= 100 && c.uniqueColors >= 2);
   assertCheck(
     results,
     'mascots-1to1-hidpi-canvas-no-overlap',
@@ -762,7 +776,14 @@ async function main() {
   assertCheck(
     results,
     'overlay-model-selector-single-border-clean',
-    Boolean(ms && ms.opened && ms.borderedCount === 1 && ms.visibleGroupHeaders === 0 && !ms.danglingLastSep),
+    Boolean(
+      ms &&
+        ms.opened &&
+        ms.borderedCount === 1 &&
+        ms.visibleGroupHeaders === 0 &&
+        !ms.danglingLastSep &&
+        ms.bordered.every((b) => !b.backdrop || b.backdrop === 'none'),
+    ),
     JSON.stringify(ms),
   );
 

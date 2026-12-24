@@ -96,8 +96,9 @@ const HOST_MARKER_SEL = `${HOST_SEL.sidebar}, ${HOST_SEL.agentInputBox}, ${HOST_
 const EXCLUDED_ANCHOR_ANCESTOR = `.agy-home, aside, ${HOST_SEL.sidebar}, ${HOST_SEL.sidebarRow}, ${HOST_SEL.subagentTabConversation}, [hidden], [inert], [aria-hidden="true"]`;
 const BUSY_CONTROL_SEL = `${HOST_SEL.inputCancelButton}, ${HOST_SEL.stopButton}`;
 const SLASH_OPTION_SEL = '[data-testid="slash-command-menu"] [role="option"], [data-testid="slash-command-menu"] [role="menuitem"], [role="listbox"] [role="option"]';
+const EXCLUDED_CASCADE_ANCESTOR = `${HOST_SEL.subagentTabConversation}, ${HOST_SEL.autoscrollViewport}`;
+const CHAT_ROUTE_RE = /(?:^|\/)c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/|$)/i;
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UUID_PATH_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 const MAX_STORE_BFS_NODES = 5000;
 const MAX_QUOTE_LEN = 1200;
 const SLASH_WAIT_MS = 420;
@@ -319,20 +320,36 @@ export function getHostReduxStore(): HostReduxStore | null {
   return null;
 }
 
+function isValidCascadeHost(el: Element | null | undefined): el is Element {
+  return Boolean(
+    el && !el.matches(HOST_SEL.subagentTabConversation) && el.closest(EXCLUDED_CASCADE_ANCESTOR) === null,
+  );
+}
+
 export function getActiveConversationId(scope?: ParentNode | null): string | null {
   if (scope instanceof Element) {
-    const closestId = scope.closest('[data-cascade-id]')?.getAttribute('data-cascade-id');
-    if (closestId && UUID_EXACT_RE.test(closestId)) return closestId;
+    const closestEl = scope.closest('[data-cascade-id]');
+    if (isValidCascadeHost(closestEl)) {
+      const closestId = closestEl.getAttribute('data-cascade-id');
+      if (closestId && UUID_EXACT_RE.test(closestId)) return closestId;
+    }
   }
-  const container = scope ?? document.querySelector(HOST_SEL.conversationView) ?? document;
-  const scopedId = container.querySelector('[data-cascade-id]')?.getAttribute('data-cascade-id');
-  if (scopedId && UUID_EXACT_RE.test(scopedId)) return scopedId;
-  const pathMatch = UUID_PATH_RE.exec(location.pathname);
-  if (pathMatch?.[1]) return pathMatch[1];
-  const selectedId = document
-    .querySelector(`${HOST_SEL.sidebarRow}[data-selected="true"]`)
-    ?.getAttribute('data-cascade-id');
-  return selectedId && UUID_EXACT_RE.test(selectedId) ? selectedId : null;
+  if (typeof location !== 'undefined') {
+    const pathMatch = CHAT_ROUTE_RE.exec(location.pathname);
+    if (pathMatch?.[1]) return pathMatch[1];
+  }
+  if (typeof document === 'undefined') return null;
+  const cv = findFirstVisible(HOST_SEL.conversationView) ?? document.querySelector(HOST_SEL.conversationView);
+  if (isValidCascadeHost(cv)) {
+    const cvId = cv.getAttribute('data-cascade-id');
+    if (cvId && UUID_EXACT_RE.test(cvId)) return cvId;
+  }
+  const selectedRow = document.querySelector(`${HOST_SEL.sidebarRow}[data-selected="true"]`);
+  if (isValidCascadeHost(selectedRow)) {
+    const selectedId = selectedRow.getAttribute('data-cascade-id');
+    if (selectedId && UUID_EXACT_RE.test(selectedId)) return selectedId;
+  }
+  return null;
 }
 
 export function getActiveModelLabel(): string {

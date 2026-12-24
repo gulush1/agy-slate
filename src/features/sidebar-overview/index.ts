@@ -38,6 +38,8 @@ const STEALTH_MAX_MS = 450;
 const STEALTH_RETRY_MS = 40;
 const MEMORY_WORKER_PREFIX = '[memory-worker]';
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const DB_ICO_ATTR = 'data-slate-v2-db-ico';
+const MEM_BTN_SVG_SEL = `[data-slate-v2-btn="memory"] > svg:not([${DB_ICO_ATTR}="1"])`;
 
 type RowState = 'running' | 'attn' | 'unread' | null;
 type OverviewIconKey = 'subagents' | 'tasks' | 'goals' | 'artifacts';
@@ -74,6 +76,7 @@ interface ProjChildPlan {
 interface RowsMeasure {
   plans: RowPlan[];
   projPlans: ProjChildPlan[];
+  memIcons: SVGElement[];
   nextHoldDelayMs: number;
 }
 
@@ -162,6 +165,37 @@ function isPanelVisible(panel: HTMLElement): boolean {
   if (!panel.isConnected || panel.hidden) return false;
   if (panel.closest('[hidden], [inert], [aria-hidden="true"], [data-ending-style]')) return false;
   return panel.getClientRects().length > 0;
+}
+
+export function createMemoryDatabaseSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute(DB_ICO_ATTR, '1');
+
+  const ellipse = document.createElementNS(SVG_NS, 'ellipse');
+  ellipse.setAttribute('cx', '12');
+  ellipse.setAttribute('cy', '5');
+  ellipse.setAttribute('rx', '8.5');
+  ellipse.setAttribute('ry', '2.8');
+
+  const body = document.createElementNS(SVG_NS, 'path');
+  body.setAttribute('d', 'M3.5 5v14a8.5 2.8 0 0 0 17 0V5');
+
+  const mid = document.createElementNS(SVG_NS, 'path');
+  mid.setAttribute('d', 'M3.5 12a8.5 2.8 0 0 0 17 0');
+
+  svg.appendChild(ellipse);
+  svg.appendChild(body);
+  svg.appendChild(mid);
+  return svg;
 }
 
 function createChevronSvg(): SVGSVGElement {
@@ -852,10 +886,18 @@ export function createSidebarOverviewModule(): SlateModule {
           const idx = idxRaw !== null && idxRaw.trim() !== '' ? Number(idxRaw) : Number.NaN;
           if (!Number.isFinite(idx)) continue;
           const first = item.firstElementChild;
+          const inner = first?.firstElementChild;
+          const itemLeft = item.getBoundingClientRect().left;
           const isChild =
             first instanceof HTMLElement &&
             !item.hidden &&
-            first.getBoundingClientRect().left - item.getBoundingClientRect().left >= 12;
+            (first.getBoundingClientRect().left - itemLeft >= 12 ||
+              (inner instanceof HTMLElement &&
+                !first.matches(HOST_SEL.sidebarRow) &&
+                !first.matches('[data-testid="project-header-container"]') &&
+                !first.matches('[data-testid$="section-header"]') &&
+                item.querySelector('[data-testid$="section-header"]') === null &&
+                inner.getBoundingClientRect().left - itemLeft >= 16));
           entries.push({ el: item, idx, isChild });
         }
         entries.sort((a, b) => a.idx - b.idx);
@@ -875,10 +917,18 @@ export function createSidebarOverviewModule(): SlateModule {
           }
         }
 
-        return { plans, projPlans, nextHoldDelayMs };
+        const memIcons = Array.from(document.querySelectorAll<SVGElement>(MEM_BTN_SVG_SEL));
+
+        return { plans, projPlans, memIcons, nextHoldDelayMs };
       },
-      write: ({ plans, projPlans, nextHoldDelayMs }) => {
+      write: ({ plans, projPlans, memIcons, nextHoldDelayMs }) => {
         if (!mounted || !config?.sidebarPolish) return;
+        for (let i = 0; i < memIcons.length; i += 1) {
+          const oldSvg = memIcons[i];
+          if (oldSvg && oldSvg.isConnected) {
+            oldSvg.replaceWith(createMemoryDatabaseSvg());
+          }
+        }
         for (let i = 0; i < plans.length; i += 1) {
           const plan = plans[i];
           if (!plan || !plan.el.isConnected) continue;

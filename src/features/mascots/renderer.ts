@@ -99,6 +99,15 @@ interface PetActor {
   nextGlanceAt: number;
   pokeCount: number;
   lastPokeAt: number;
+  stackedOn: MascotSpecies | null;
+  settleFromX: number;
+  settleFromY: number;
+  settleStartAt: number;
+  nodY: number;
+  nodStartAt: number;
+  balRotDeg: number;
+  prevX: number;
+  noSnapFlight: boolean;
   dragging: boolean;
   inFlight: boolean;
   bounces: number;
@@ -132,6 +141,9 @@ const PEEK_Y_PX = 2;
 const FX_CANVAS_H = 164;
 const FX_MAX_PARTICLES = 36;
 const FX_MAX_AGE_CAP_S = 1.55;
+const STACK_STEP_H = 26;
+const STACK_SNAP_DX = 38;
+const STACK_SETTLE_MS = 140;
 const ACTOR_CENTER_OFFSET_X = (OX + 8) * PX;
 const ACTOR_ANCHOR_Y = (OY + 10) * PX;
 const ACTOR_SEP_HALF_W = 29;
@@ -161,6 +173,11 @@ const LAND_LIGHT_STEPS: readonly SeqStep[] = [
   { pose: 'idle', ticks: 1, sqW: 1, sqH: -1, liftPx: 0 },
 ];
 
+const CARRIER_CUSHION_STEPS: readonly SeqStep[] = [
+  { pose: 'squash', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 },
+  { pose: 'squash', ticks: 1, sqW: 1, sqH: 0, liftPx: 0 },
+];
+
 const LAND_HEAVY_STEPS: readonly SeqStep[] = [
   { pose: 'flat', ticks: 2, sqW: 2, sqH: -1, liftPx: 0 },
   { pose: 'squash', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 },
@@ -186,7 +203,7 @@ function ticksBetween(minMs: number, maxMs: number): number {
 
 function readDpr(): number {
   if (typeof window === 'undefined') return 1;
-  return clamp(Math.round(window.devicePixelRatio || 1), 1, 2);
+  return clamp(Math.ceil(window.devicePixelRatio || 1), 1, 2);
 }
 
 function isDocHidden(): boolean {
@@ -315,6 +332,78 @@ export function createMascotStage(
   };
 
   const getActorCx = (pet: PetActor): number => pet.x + ACTOR_CENTER_OFFSET_X;
+
+  const findDirectRider = (holderSp: MascotSpecies): PetActor | null => {
+    for (const pet of actors.values()) {
+      if (pet.stackedOn === holderSp) return pet;
+    }
+    return null;
+  };
+
+  const getTowerRoot = (sp: MascotSpecies): PetActor | null => {
+    let cur = actors.get(sp) ?? null;
+    if (!cur) return null;
+    const seen = new Set<MascotSpecies>([sp]);
+    while (cur.stackedOn !== null) {
+      if (seen.has(cur.stackedOn)) break;
+      const base = actors.get(cur.stackedOn);
+      if (!base) break;
+      seen.add(base.species);
+      cur = base;
+    }
+    return cur;
+  };
+
+  const getTowerMembers = (sp: MascotSpecies): PetActor[] => {
+    const rootPet = getTowerRoot(sp);
+    if (!rootPet) return [];
+    const chain: PetActor[] = [rootPet];
+    const seen = new Set<MascotSpecies>([rootPet.species]);
+    let curSp = rootPet.species;
+    while (chain.length < 3) {
+      const next = findDirectRider(curSp);
+      if (!next || seen.has(next.species)) break;
+      seen.add(next.species);
+      chain.push(next);
+      curSp = next.species;
+    }
+    return chain;
+  };
+
+  const getStackTop = (sp: MascotSpecies): PetActor | null => {
+    const chain = getTowerMembers(sp);
+    return chain.length > 0 ? (chain[chain.length - 1] ?? null) : (actors.get(sp) ?? null);
+  };
+
+  const computeWorldFootY = (pet: PetActor): number => {
+    if (pet.stackedOn === null) return pet.y;
+    const seen = new Set<MascotSpecies>([pet.species]);
+    let cur: PetActor = pet;
+    let depth = 0;
+    while (cur.stackedOn !== null && !seen.has(cur.stackedOn) && depth < 3) {
+      const base = actors.get(cur.stackedOn);
+      if (!base) break;
+      seen.add(cur.stackedOn);
+      depth += 1;
+      cur = base;
+    }
+    return cur.y - depth * STACK_STEP_H;
+  };
+
+  const isAfterHolderBeforeFx = (holderEl: HTMLElement, riderEl: HTMLElement): boolean => {
+    let cur = holderEl.nextElementSibling;
+    while (cur !== null && cur !== fxCanvas) {
+      if (cur === riderEl) return true;
+      cur = cur.nextElementSibling;
+    }
+    return false;
+  };
+
+  const isSmoothWalking = (pet: PetActor): boolean => {
+    if (pet.dragging || pet.inFlight) return false;
+    const rootPet = pet.stackedOn !== null ? getTowerRoot(pet.species) : pet;
+    return rootPet !== null && !rootPet.dragging && !rootPet.inFlight && rootPet.clipPose === 'walk';
+  };
 
   const syncDprIfNeeded = (): void => {
     const nextDpr = readDpr();
@@ -487,32 +576,40 @@ export function createMascotStage(
       pet.ctx2d = pet.canvas.getContext('2d');
       if (!pet.ctx2d) return;
     }
-    const poseKey = resolvePose(pet, now);
+    let poseKey = resolvePose(pet, now);
+    if (pet.stackedOn !== null && poseKey === 'idle' && Math.abs(pet.balRotDeg) > 1.5) {
+      poseKey = 'balance';
+    }
     const st = activeSeqStep(pet);
     const fx = computeIdleFx(pet, poseKey, now);
+    const hasRider = findDirectRider(pet.species) !== null;
+    const effectivePose: MascotPoseKey = hasRider && poseKey === 'idle' ? 'squash' : poseKey;
 
     const activeSym =
       pet.sym && now < pet.symEndsAt
         ? pet.sym
-        : poseKey === 'sleep'
+        : effectivePose === 'sleep'
           ? resolveDozeSym(pet)
-          : poseKey === 'loaf' && tickIdx % 10 < 4
+          : effectivePose === 'loaf' && tickIdx % 10 < 4
             ? 'z1'
             : null;
 
     const sqW = st ? st.sqW : 0;
-    const sqH = st ? st.sqH : 0;
-    const sulkLift = poseKey === 'sulk' && tickIdx % 4 >= 2 ? -PX : 0;
+    let sqH = st ? st.sqH : 0;
+    if (!st && hasRider && poseKey !== 'idle' && effectivePose !== 'peek') {
+      sqH = -1;
+    }
+    const sulkLift = effectivePose === 'sulk' && tickIdx % 4 >= 2 ? -PX : 0;
     const tyPx = (st ? st.liftPx : 0) + sulkLift;
     const dir: 'left' | 'right' = pet.facing < 0 ? 'left' : 'right';
     const eyeScan: -1 | 0 | 1 =
-      poseKey === 'walk' ? (pet.facing < 0 ? -1 : 1) : fx.glance;
+      effectivePose === 'walk' ? (pet.facing < 0 ? -1 : 1) : fx.glance;
     const mirror =
-      poseKey === 'sulk'
+      effectivePose === 'sulk'
         ? true
-        : pet.mirror || (pet.facing < 0 && MIRROR_WHEN_LEFT_POSES.has(poseKey));
+        : pet.mirror || (pet.facing < 0 && MIRROR_WHEN_LEFT_POSES.has(effectivePose));
 
-    const layers = composePoseLayers(pet.species, poseKey, tickIdx, {
+    const layers = composePoseLayers(pet.species, effectivePose, tickIdx, {
       clipTick: Math.max(0, tickIdx - pet.clipStartTick),
       sym: activeSym,
       blinkStage: fx.blinkStage,
@@ -521,47 +618,124 @@ export function createMascotStage(
       clawSnap: fx.clawSnap,
       clipParam: pet.clipParam,
       eyeScan,
-      noShadow: pet.dragging || pet.y < -2 || poseKey === 'peek',
       dir,
     });
 
     const layersSig = computeLayersSignature(layers);
     const cw = pet.canvas.width;
     const ch = pet.canvas.height;
-    const sig = `${pet.species}|${poseKey}|${layersSig}|${pet.facing}|${mirror ? 1 : 0}|${sqW}|${sqH}|${tyPx}|${fx.blinkStage ?? ''}|${cw}x${ch}`;
+    const sig = `${pet.species}|${effectivePose}|${layersSig}|${pet.facing}|${mirror ? 1 : 0}|${sqW}|${sqH}|${tyPx}|${fx.blinkStage ?? ''}|${cw}x${ch}`;
     if (pet.lastRenderSig === sig) return;
 
     pet.lastRenderSig = sig;
-    pet.actorEl.dataset.action = poseKey;
+    pet.actorEl.dataset.action = effectivePose;
     renderPixelLayers(pet.ctx2d, CANVAS_W, CANVAS_H, dpr, OX, OY, PX, getPalette(pet.species), layers, {
       mirror,
       tyPx,
       sqW,
       sqH,
-      clipBottomY: poseKey === 'peek' ? ACTOR_ANCHOR_Y : undefined,
+      clipBottomY: effectivePose === 'peek' ? ACTOR_ANCHOR_Y : undefined,
     });
   };
 
+  const evalCarrierNod = (pet: PetActor, now: number): number => {
+    if (pet.nodStartAt <= 0) return 0;
+    const elapsed = now - pet.nodStartAt;
+    if (elapsed >= STACK_SETTLE_MS) {
+      pet.nodStartAt = 0;
+      pet.nodY = 0;
+      return 0;
+    }
+    const t = clamp(elapsed / STACK_SETTLE_MS, 0, 1);
+    return Math.sin(Math.PI * t) * pet.nodY;
+  };
+
+  const evalStackSettle = (
+    pet: PetActor,
+    now: number,
+  ): { dx: number; dy: number; active: boolean } => {
+    if (pet.settleStartAt <= 0) return { dx: 0, dy: 0, active: false };
+    const elapsed = now - pet.settleStartAt;
+    if (elapsed >= STACK_SETTLE_MS) {
+      pet.settleStartAt = 0;
+      pet.settleFromX = 0;
+      pet.settleFromY = 0;
+      return { dx: 0, dy: 0, active: false };
+    }
+    const t = clamp(elapsed / STACK_SETTLE_MS, 0, 1);
+    const inv = 1 - t;
+    const dx = pet.settleFromX * inv * inv * inv;
+    const dip = Math.sin(Math.PI * t) * (pet.settleFromY <= 2 ? 3 : -2);
+    const dy = pet.settleFromY * inv * inv + dip;
+    return { dx, dy, active: true };
+  };
+
   const applyActorDomTransform = (pet: PetActor, smoothWalk: boolean, now: number): void => {
-    const direct = pet.dragging || pet.inFlight || !smoothWalk;
+    const settle = evalStackSettle(pet, now);
+    const nod = evalCarrierNod(pet, now);
+    const isSettling = settle.active || pet.nodStartAt > 0;
+    const direct = pet.dragging || pet.inFlight || isSettling || !smoothWalk;
     const nextSmooth = !direct;
     if (pet.lastDomSmooth !== nextSmooth) {
       pet.lastDomSmooth = nextSmooth;
       pet.actorEl.style.transition = nextSmooth ? `transform ${TICK_AWAKE_MS}ms linear` : 'none';
     }
-    const yBase = mode === 'peek' && !pet.dragging ? PEEK_Y_PX : pet.y;
-    const tx = direct ? Math.round(pet.x * 100) / 100 : Math.round(pet.x);
+    const xVis = pet.x + settle.dx;
+    const yBase = mode === 'peek' && !pet.dragging ? PEEK_Y_PX : pet.y + settle.dy + nod;
+    const tx = direct ? Math.round(xVis * 100) / 100 : Math.round(xVis);
     const ty = direct ? Math.round(yBase * 100) / 100 : Math.round(yBase);
     if (pet.lastDomX !== tx || pet.lastDomY !== ty) {
       pet.lastDomX = tx;
       pet.lastDomY = ty;
       pet.actorEl.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
     }
-    const rawRot = pet.dragging || pet.inFlight ? pet.rotDeg : now < pet.clipEndsAt ? pet.clipRotDeg : 0;
+    const rawRot =
+      pet.dragging || pet.inFlight
+        ? pet.rotDeg
+        : now < pet.clipEndsAt && pet.clipRotDeg !== 0
+          ? pet.clipRotDeg
+          : pet.stackedOn !== null
+            ? pet.balRotDeg
+            : 0;
     const rot = Math.abs(rawRot) < 0.1 ? 0 : Math.round(rawRot * 10) / 10;
     if (pet.lastDomRot !== rot) {
       pet.lastDomRot = rot;
       pet.canvas.style.transform = rot !== 0 ? `rotate(${rot}deg)` : '';
+    }
+  };
+
+  const syncAllStackedFollowers = (now: number, smoothWalk = false): void => {
+    for (const pet of actors.values()) {
+      if (pet.stackedOn === null && pet.actorEl.dataset.stacked !== undefined) {
+        delete pet.actorEl.dataset.stacked;
+      }
+    }
+    for (const rootPet of actors.values()) {
+      if (rootPet.stackedOn !== null || rootPet.dragging || rootPet.inFlight) continue;
+      const chain = getTowerMembers(rootPet.species);
+      if (chain.length < 2) continue;
+      const smooth = smoothWalk || rootPet.clipPose === 'walk';
+      for (let i = 1; i < chain.length; i += 1) {
+        const rider = chain[i];
+        const holder = chain[i - 1];
+        if (!rider || !holder) continue;
+        if (rider.dragging) continue;
+        rider.x = rootPet.x;
+        rider.y = rootPet.y - i * STACK_STEP_H;
+        rider.vx = 0;
+        rider.vy = 0;
+        rider.rotDeg = 0;
+        rider.inFlight = false;
+        rider.noSnapFlight = false;
+        rider.walkTargetX = null;
+        if (!isAfterHolderBeforeFx(holder.actorEl, rider.actorEl)) {
+          root.insertBefore(rider.actorEl, fxCanvas);
+        }
+        if (rider.actorEl.dataset.stacked !== '1') {
+          rider.actorEl.dataset.stacked = '1';
+        }
+        applyActorDomTransform(rider, smooth, now);
+      }
     }
   };
 
@@ -571,7 +745,7 @@ export function createMascotStage(
     const maxCx = maxX + ACTOR_CENTER_OFFSET_X;
     const bodies: SeparationBody[] = [];
     for (const pet of actors.values()) {
-      if (pet.dragging || pet.inFlight || pet.y < -2) continue;
+      if (pet.stackedOn !== null || pet.dragging || pet.inFlight || pet.y < -2) continue;
       bodies.push({
         pet,
         cx: getActorCx(pet),
@@ -579,9 +753,9 @@ export function createMascotStage(
         locked: pet === lockedPet,
       });
     }
-    if (bodies.length >= 2) {
+    const now = performance.now();
+    if (bodies.length >= 1) {
       resolveGroundSeparation(bodies, minCx, maxCx, ACTOR_SEP_GAP);
-      const now = performance.now();
       for (const b of bodies) {
         if (b.locked) continue;
         const nextX = clampActorX(Math.round(b.cx - ACTOR_CENTER_OFFSET_X));
@@ -591,6 +765,7 @@ export function createMascotStage(
         }
       }
     }
+    syncAllStackedFollowers(now, smooth);
   };
 
   const renderAllActors = (now: number): void => {
@@ -605,10 +780,11 @@ export function createMascotStage(
     }
     if (!needsPaint) return;
     syncDprIfNeeded();
+    syncAllStackedFollowers(now, false);
     for (const pet of actors.values()) {
       if (inactive && pet.lastRenderSig !== '') continue;
       renderActorCanvas(pet, now);
-      applyActorDomTransform(pet, !pet.dragging && !pet.inFlight && pet.clipPose === 'walk', now);
+      applyActorDomTransform(pet, isSmoothWalking(pet), now);
     }
   };
 
@@ -829,6 +1005,10 @@ export function createMascotStage(
         pet.vy = Math.abs(pet.vy) * CEILING_RESTITUTION;
       }
 
+      if (pet.vy >= 0 && trySnapToStack(pet, ts, false)) {
+        continue;
+      }
+
       for (const other of actors.values()) {
         if (other === pet || other.dragging || other.inFlight) continue;
         const dx = other.x - pet.x;
@@ -836,6 +1016,7 @@ export function createMascotStage(
           if ((dx > 0 && pet.vx > 0) || (dx < 0 && pet.vx < 0)) {
             const pushSign: 1 | -1 = dx >= 0 ? 1 : -1;
             pet.vx = -pet.vx * 0.45;
+            detachActorFromStack(other, ts);
             startClip(other, 'wow', ts, 850, { sym: 'bang', facing: pushSign < 0 ? 1 : -1 });
             other.vx = clamp(pushSign * 165, -420, 420);
             other.vy = -240;
@@ -861,6 +1042,7 @@ export function createMascotStage(
           pet.rotDeg = 0;
           pet.bounces = 0;
           pet.inFlight = false;
+          pet.noSnapFlight = false;
           if (!(pet.clipPose === 'pet' && ts < pet.clipEndsAt)) {
             clearClip(pet);
             startSeq(pet, heavy ? LAND_HEAVY_STEPS : LAND_LIGHT_STEPS);
@@ -877,10 +1059,33 @@ export function createMascotStage(
       applyActorDomTransform(pet, false, ts);
     }
 
+    let anySettle = false;
+    for (const pet of actors.values()) {
+      if (pet.settleStartAt > 0 || pet.nodStartAt > 0) {
+        anySettle = true;
+        break;
+      }
+    }
+    if (anySettle) {
+      syncAllStackedFollowers(ts, false);
+      let stillSettling = false;
+      for (const pet of actors.values()) {
+        if (pet.nodStartAt > 0) {
+          applyActorDomTransform(pet, isSmoothWalking(pet), ts);
+        }
+        if (pet.settleStartAt > 0 || pet.nodStartAt > 0) {
+          stillSettling = true;
+        }
+      }
+      anySettle = stillSettling;
+    }
+
     const anyFx = stepAndPaintFx(dt);
-    if (anyFlight || anyFx || dragRenderDirty) {
-      activeRafId = window.requestAnimationFrame(stepActiveRaf);
-    } else {
+    if (anyFlight || anyFx || dragRenderDirty || anySettle) {
+      if (activeRafId === null) {
+        activeRafId = window.requestAnimationFrame(stepActiveRaf);
+      }
+    } else if (activeRafId === null) {
       lastRafTs = 0;
     }
   };
@@ -891,6 +1096,147 @@ export function createMascotStage(
     activeRafId = window.requestAnimationFrame(stepActiveRaf);
   };
 
+  const detachActorFromStack = (pet: PetActor, now: number): void => {
+    const prevHolder = pet.stackedOn;
+    pet.settleStartAt = 0;
+    pet.settleFromX = 0;
+    pet.settleFromY = 0;
+    pet.nodStartAt = 0;
+    pet.nodY = 0;
+    pet.balRotDeg = 0;
+    if (pet.stackedOn !== null) {
+      pet.stackedOn = null;
+      delete pet.actorEl.dataset.stacked;
+    }
+    const prevHolderPet = prevHolder !== null ? (actors.get(prevHolder) ?? null) : null;
+    const directRider = findDirectRider(pet.species);
+    if (!directRider) {
+      if (prevHolderPet) {
+        renderActorCanvas(prevHolderPet, now);
+      }
+      return;
+    }
+    if (prevHolder !== null && prevHolderPet) {
+      const prevRiderX = directRider.x;
+      const prevRiderY = directRider.y;
+      directRider.stackedOn = prevHolder;
+      syncAllStackedFollowers(now, false);
+      directRider.settleFromX = prevRiderX - directRider.x;
+      directRider.settleFromY = prevRiderY - directRider.y;
+      directRider.settleStartAt = now;
+      prevHolderPet.nodY = 2.2;
+      prevHolderPet.nodStartAt = now;
+      renderActorCanvas(prevHolderPet, now);
+      ensureActiveRaf();
+      return;
+    }
+    let cur: PetActor | null = directRider;
+    const seen = new Set<MascotSpecies>();
+    while (cur && !seen.has(cur.species)) {
+      seen.add(cur.species);
+      const nextRider = findDirectRider(cur.species);
+      cur.stackedOn = null;
+      delete cur.actorEl.dataset.stacked;
+      cur.settleStartAt = 0;
+      cur.settleFromX = 0;
+      cur.settleFromY = 0;
+      cur.nodStartAt = 0;
+      cur.nodY = 0;
+      cur.balRotDeg = 0;
+      cur.vx = 0;
+      cur.vy = 0;
+      cur.bounces = 0;
+      cur.noSnapFlight = false;
+      cur.inFlight = true;
+      cur = nextRider;
+    }
+    ensureActiveRaf();
+  };
+
+  const trySnapToStack = (mover: PetActor, now: number, fromRelease = false): boolean => {
+    if (mode === 'peek' || mover.noSnapFlight) return false;
+    const moverChain = getTowerMembers(mover.species);
+    const moverIdx = moverChain.indexOf(mover);
+    const moverSubChain = moverIdx >= 0 ? moverChain.slice(moverIdx) : [mover];
+    const moverChainLen = moverSubChain.length;
+    const ownTowerSet = new Set<MascotSpecies>(moverChain.map((p) => p.species));
+    const moverCx = getActorCx(mover);
+
+    let bestTop: PetActor | null = null;
+    let bestRoot: PetActor | null = null;
+    let bestDepth = 1;
+    let bestDx = Infinity;
+
+    for (const rootPet of actors.values()) {
+      if (rootPet.stackedOn !== null) continue;
+      if (ownTowerSet.has(rootPet.species)) continue;
+      if (rootPet.dragging || rootPet.inFlight || rootPet.y < -4) continue;
+
+      const baseChain = getTowerMembers(rootPet.species);
+      if (baseChain.length + moverChainLen > 3) continue;
+      const top = getStackTop(rootPet.species);
+      if (!top || top.dragging || top.inFlight) continue;
+
+      const topFootY = computeWorldFootY(top);
+      const targetY = topFootY - STACK_STEP_H;
+      const minSnapY = fromRelease ? targetY - 26 : targetY - 22;
+      const maxSnapY = fromRelease ? topFootY + 4 : targetY + 14;
+      const dx = Math.abs(moverCx - getActorCx(top));
+      if (dx <= STACK_SNAP_DX && mover.y >= minSnapY && mover.y <= maxSnapY && dx < bestDx) {
+        bestDx = dx;
+        bestTop = top;
+        bestRoot = rootPet;
+        bestDepth = baseChain.length;
+      }
+    }
+
+    if (!bestTop || !bestRoot) return false;
+
+    const targetX = bestRoot.x;
+    const targetY = bestRoot.y - bestDepth * STACK_STEP_H;
+    const initDx = mover.x - targetX;
+    const initDy = mover.y - targetY;
+
+    mover.stackedOn = bestTop.species;
+    mover.inFlight = false;
+    mover.noSnapFlight = false;
+    mover.bounces = 0;
+    mover.vx = 0;
+    mover.vy = 0;
+    mover.rotDeg = 0;
+    mover.balRotDeg = 0;
+    mover.walkTargetX = null;
+    mover.seq = null;
+    mover.settleFromX = initDx;
+    mover.settleFromY = initDy;
+    mover.settleStartAt = now;
+    mover.nodY = 0;
+    mover.nodStartAt = 0;
+
+    bestTop.blinkTick = tickIdx;
+    bestTop.blinkDouble = false;
+    bestTop.nextBlinkTick = tickIdx + ticksBetween(2600, 5600);
+    bestTop.nodY = 2.5;
+    bestTop.nodStartAt = now;
+    if (bestTop.clipPose === null) {
+      startSeq(bestTop, CARRIER_CUSHION_STEPS);
+    }
+    if (bestRoot !== bestTop) {
+      bestRoot.nodY = 1.8;
+      bestRoot.nodStartAt = now;
+      if (bestRoot.clipPose === null) {
+        startSeq(bestRoot, CARRIER_CUSHION_STEPS);
+      }
+    }
+
+    startClip(mover, 'happy', now, 900, { sym: 'heart' });
+    spawnHearts(mover, 3);
+    syncAllStackedFollowers(now, false);
+    renderAllActors(now);
+    ensureActiveRaf();
+    return true;
+  };
+
   const pickWalkTarget = (pet: PetActor): number => {
     const { minX, maxX } = getBoundsX();
     if (maxX - minX < 36) return pet.x;
@@ -899,7 +1245,7 @@ export function createMascotStage(
       if (Math.abs(candidate - pet.x) < 32) continue;
       let clear = true;
       for (const other of actors.values()) {
-        if (other !== pet && Math.abs(other.x - candidate) < MIN_SIBLING_DIST_PX + 6) {
+        if (other !== pet && other.stackedOn === null && Math.abs(other.x - candidate) < MIN_SIBLING_DIST_PX + 6) {
           clear = false;
           break;
         }
@@ -946,25 +1292,30 @@ export function createMascotStage(
   };
 
   const pickAutonomousAction = (pet: PetActor, now: number): void => {
+    const isStacked = pet.stackedOn !== null;
     const { minX, maxX } = getBoundsX();
     const span = maxX - minX;
     let nearest: PetActor | null = null;
     let nearestDist = Infinity;
-    for (const other of actors.values()) {
-      if (other === pet || other.dragging || other.inFlight || other.clipPose !== null) continue;
-      const d = Math.abs(other.x - pet.x);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearest = other;
+    if (!isStacked) {
+      for (const other of actors.values()) {
+        if (other === pet || other.stackedOn !== null || other.dragging || other.inFlight || other.clipPose !== null) {
+          continue;
+        }
+        const d = Math.abs(other.x - pet.x);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearest = other;
+        }
       }
     }
 
     const r = Math.random();
-    if (nearest && now - lastSocialAt > 7500 && r < 0.16) {
+    if (!isStacked && nearest && now - lastSocialAt > 7500 && r < 0.16) {
       triggerSiblingDuet(pet, nearest, now);
       return;
     }
-    if (r < 0.36 && span >= 44) {
+    if (!isStacked && r < 0.36 && span >= 44) {
       const target = pickWalkTarget(pet);
       if (Math.abs(target - pet.x) >= 20) {
         pet.walkTargetX = target;
@@ -1017,11 +1368,11 @@ export function createMascotStage(
     }
     const extraPose: MascotPoseKey =
       pet.species === 'k'
-        ? Math.random() < 0.5
+        ? !isStacked && Math.random() < 0.5
           ? 'chaseDot'
           : 'groom'
         : pet.species === 'c'
-          ? Math.random() < 0.5
+          ? isStacked || Math.random() < 0.5
             ? 'polish'
             : 'plant'
           : 'wave';
@@ -1047,17 +1398,58 @@ export function createMascotStage(
     return TICK_AWAKE_MS;
   };
 
+  const updateTowerBalance = (): void => {
+    for (const pet of actors.values()) {
+      if (pet.stackedOn === null || pet.dragging || pet.inFlight) {
+        pet.balRotDeg = 0;
+        continue;
+      }
+      const rootPet = getTowerRoot(pet.species);
+      if (!rootPet || rootPet.dragging || rootPet.inFlight) {
+        pet.balRotDeg = 0;
+        continue;
+      }
+      const dx = rootPet.x - rootPet.prevX;
+      let target = 0;
+      if (rootPet.clipPose === 'walk' && Math.abs(dx) > 0.5) {
+        const chain = getTowerMembers(rootPet.species);
+        const depth = Math.max(1, chain.indexOf(pet));
+        const sway = (tickIdx % 2 === 0 ? 1 : -1) * 2.2;
+        const scale = depth >= 2 ? 1.25 : 1;
+        target = clamp((-dx * 0.65 + sway) * scale, -8, 8);
+      }
+      pet.balRotDeg =
+        Math.abs(target) >= Math.abs(pet.balRotDeg)
+          ? target
+          : pet.balRotDeg * 0.45 + target * 0.55;
+      if (Math.abs(pet.balRotDeg) < 0.4) {
+        pet.balRotDeg = 0;
+      }
+    }
+    for (const pet of actors.values()) {
+      pet.prevX = pet.x;
+    }
+  };
+
   const runTick = (): void => {
     tickTimer = null;
     if (paused || isDocHidden() || actors.size === 0) return;
+    syncDprIfNeeded();
 
     const now = performance.now();
     tickIdx += 1;
-
+    let anyWalkStep = false;
+    const roots: PetActor[] = [];
+    const riders: PetActor[] = [];
     for (const pet of actors.values()) {
+      if (pet.stackedOn === null) roots.push(pet);
+      else riders.push(pet);
+    }
+
+    const stepSingleActor = (pet: PetActor): void => {
       if (pet.dragging || pet.inFlight) {
         renderActorCanvas(pet, now);
-        continue;
+        return;
       }
 
       if (mode === 'peek') {
@@ -1066,10 +1458,10 @@ export function createMascotStage(
         pet.y = 0;
         renderActorCanvas(pet, now);
         applyActorDomTransform(pet, false, now);
-        continue;
+        return;
       }
 
-      if (pet.y !== 0) {
+      if (pet.stackedOn === null && pet.y !== 0) {
         pet.y = 0;
       }
 
@@ -1082,7 +1474,7 @@ export function createMascotStage(
         }
         renderActorCanvas(pet, now);
         applyActorDomTransform(pet, false, now);
-        continue;
+        return;
       }
 
       if (mode === 'sleep') {
@@ -1091,7 +1483,11 @@ export function createMascotStage(
         }
         renderActorCanvas(pet, now);
         applyActorDomTransform(pet, false, now);
-        continue;
+        return;
+      }
+
+      if (pet.stackedOn !== null && pet.clipPose === 'walk') {
+        clearClip(pet);
       }
 
       if (pet.clipPose === 'walk') {
@@ -1102,7 +1498,7 @@ export function createMascotStage(
         const proposedX = pet.x + stepDir * WALK_STEP_PX;
 
         for (const other of actors.values()) {
-          if (other === pet || other.dragging || other.inFlight) continue;
+          if (other === pet || other.stackedOn !== null || other.dragging || other.inFlight) continue;
           const distNow = Math.abs(other.x - pet.x);
           const distNext = Math.abs(other.x - proposedX);
           if (distNext < MIN_SIBLING_DIST_PX && distNext < distNow) {
@@ -1121,9 +1517,10 @@ export function createMascotStage(
           enforceGroundSeparation(null, true);
           renderActorCanvas(pet, now);
           applyActorDomTransform(pet, false, now);
-          continue;
+          return;
         }
 
+        anyWalkStep = true;
         if (Math.abs(delta) <= WALK_STEP_PX) {
           pet.x = clampActorX(target);
           clearClip(pet);
@@ -1131,13 +1528,15 @@ export function createMascotStage(
           enforceGroundSeparation(pet, true);
           renderActorCanvas(pet, now);
           applyActorDomTransform(pet, true, now);
+          syncAllStackedFollowers(now, true);
         } else {
           pet.facing = stepDir;
           pet.x = clampActorX(proposedX);
           renderActorCanvas(pet, now);
           applyActorDomTransform(pet, true, now);
+          syncAllStackedFollowers(now, true);
         }
-        continue;
+        return;
       }
 
       if (pet.clipPose !== null) {
@@ -1152,19 +1551,27 @@ export function createMascotStage(
           pet.nextAutoAt = now + randBetween(5000, 11000);
         }
         renderActorCanvas(pet, now);
-        applyActorDomTransform(pet, false, now);
-        continue;
+        applyActorDomTransform(pet, isSmoothWalking(pet), now);
+        return;
       }
 
-      if (pet.seq === null && now >= pet.nextAutoAt) {
+      if (pet.seq === null && now >= pet.nextAutoAt && !(pet.stackedOn !== null && isSmoothWalking(pet))) {
         pickAutonomousAction(pet, now);
       }
 
       renderActorCanvas(pet, now);
-      applyActorDomTransform(pet, false, now);
+      applyActorDomTransform(pet, isSmoothWalking(pet), now);
+    };
+
+    for (const rootPet of roots) {
+      stepSingleActor(rootPet);
+    }
+    updateTowerBalance();
+    for (const riderPet of riders) {
+      stepSingleActor(riderPet);
     }
 
-    enforceGroundSeparation(null, false);
+    enforceGroundSeparation(null, anyWalkStep);
     scheduleTick(now);
   };
 
@@ -1200,7 +1607,7 @@ export function createMascotStage(
       if (!pet) continue;
       if (!pet.placed || forceReposition) {
         pet.x = homes[i] ?? clampActorX(pet.x);
-        pet.y = 0;
+        if (pet.stackedOn === null) pet.y = 0;
         if (hasValidLayout) pet.placed = true;
       } else if (!pet.dragging) {
         pet.x = clampActorX(pet.x);
@@ -1211,6 +1618,7 @@ export function createMascotStage(
     }
     enforceGroundSeparation(null, false);
     for (const pet of list) {
+      pet.prevX = pet.x;
       applyActorDomTransform(pet, false, now);
     }
   };
@@ -1245,12 +1653,17 @@ export function createMascotStage(
       pet.vy = 0;
       pet.rotDeg = 0;
       delete el.dataset.dragging;
-      if (pet.y < 0) {
+      const now = performance.now();
+      if (pet.stackedOn !== null) {
+        pet.inFlight = false;
+        syncAllStackedFollowers(now, false);
+      } else if (pet.y < 0 && !paused && !isDocHidden()) {
         pet.inFlight = true;
         ensureActiveRaf();
       } else {
+        pet.inFlight = false;
         pet.y = 0;
-        applyActorDomTransform(pet, false, performance.now());
+        applyActorDomTransform(pet, false, now);
       }
     };
 
@@ -1285,10 +1698,14 @@ export function createMascotStage(
       pet.rotDeg = 0;
       pet.bounces = 0;
       pet.inFlight = false;
+      pet.noSnapFlight = false;
       pet.walkTargetX = null;
       pet.seq = null;
 
       root.insertBefore(el, fxCanvas);
+      if (findDirectRider(pet.species) !== null) {
+        syncAllStackedFollowers(lastMoveTs, false);
+      }
       try {
         el.setPointerCapture(pointerId);
       } catch {
@@ -1304,6 +1721,8 @@ export function createMascotStage(
       if (!moved && dist >= DRAG_THRESHOLD_PX) {
         moved = true;
         pet.dragging = true;
+        detachActorFromStack(pet, performance.now());
+        root.insertBefore(el, fxCanvas);
         clearClip(pet);
         el.dataset.dragging = '1';
       }
@@ -1357,11 +1776,15 @@ export function createMascotStage(
         } else if (pet.pokeCount <= 3) {
           startClip(pet, 'pet', now, 1350, { sym: 'heart' });
           spawnHearts(pet, 4);
-          pet.vy = -330;
-          pet.vx = 0;
-          pet.bounces = 0;
-          pet.inFlight = true;
-          ensureActiveRaf();
+          if (pet.stackedOn === null && findDirectRider(pet.species) === null) {
+            pet.vy = -330;
+            pet.vx = 0;
+            pet.bounces = 0;
+            pet.inFlight = true;
+            ensureActiveRaf();
+          } else {
+            startSeq(pet, LAND_LIGHT_STEPS);
+          }
         } else if (pet.pokeCount === 4) {
           startClip(pet, 'poke', now, 1000, { sym: 'note' });
           spawnSparks(pet, 6, true);
@@ -1384,6 +1807,11 @@ export function createMascotStage(
       } else {
         pet.vx = clamp(pet.vx, -1450, 1450);
         pet.vy = clamp(pet.vy, -1450, 650);
+      }
+
+      if (Math.hypot(pet.vx, pet.vy) < 620 && trySnapToStack(pet, now, true)) {
+        scheduleTick(now);
+        return;
       }
 
       if (pet.y >= -1 && Math.abs(pet.vy) < 85 && Math.abs(pet.vx) < 65) {
@@ -1409,10 +1837,13 @@ export function createMascotStage(
       ev.stopPropagation();
       onWake();
       const now = performance.now();
+      const wasStacked = pet.stackedOn !== null;
+      detachActorFromStack(pet, now);
       pet.pokeCount = 0;
       pet.vy = -560;
-      pet.vx = randBetween(-85, 85);
+      pet.vx = wasStacked ? (Math.random() < 0.5 ? -1 : 1) * randBetween(85, 145) : randBetween(-85, 85);
       pet.bounces = 0;
+      pet.noSnapFlight = wasStacked;
       pet.inFlight = true;
       startClip(pet, 'spinHop', now, 1050, { sym: 'spark' });
       spawnSparks(pet, 8, false);
@@ -1516,6 +1947,15 @@ export function createMascotStage(
       nextGlanceAt: now + randBetween(3200, 7200),
       pokeCount: 0,
       lastPokeAt: 0,
+      stackedOn: null,
+      settleFromX: 0,
+      settleFromY: 0,
+      settleStartAt: 0,
+      nodY: 0,
+      nodStartAt: 0,
+      balRotDeg: 0,
+      prevX: 0,
+      noSnapFlight: false,
       dragging: false,
       inFlight: false,
       bounces: 0,
@@ -1544,6 +1984,13 @@ export function createMascotStage(
         pet.ctx2d = null;
         pet.actorEl.remove();
         actors.delete(sp);
+      }
+    }
+    for (const rider of actors.values()) {
+      if (rider.stackedOn !== null && !actors.has(rider.stackedOn)) {
+        rider.stackedOn = null;
+        delete rider.actorEl.dataset.stacked;
+        rider.y = 0;
       }
     }
     for (let i = 0; i < speciesList.length; i += 1) {
@@ -1581,6 +2028,15 @@ export function createMascotStage(
 
     for (const pet of actors.values()) {
       if (next === 'peek') {
+        pet.stackedOn = null;
+        delete pet.actorEl.dataset.stacked;
+        pet.settleStartAt = 0;
+        pet.settleFromX = 0;
+        pet.settleFromY = 0;
+        pet.nodStartAt = 0;
+        pet.nodY = 0;
+        pet.balRotDeg = 0;
+        pet.noSnapFlight = false;
         pet.cancelDrag?.();
         pet.inFlight = false;
         pet.vx = 0;
@@ -1590,7 +2046,7 @@ export function createMascotStage(
         clearClip(pet);
         pet.seq = null;
       } else if (!pet.dragging && !pet.inFlight) {
-        pet.y = 0;
+        if (pet.stackedOn === null) pet.y = 0;
         if (next === 'work') {
           clearClip(pet);
           pet.seq = null;
@@ -1615,6 +2071,11 @@ export function createMascotStage(
       idx += 1;
     }
 
+    if (next === 'peek') {
+      enforceGroundSeparation(null, false);
+    } else {
+      syncAllStackedFollowers(now, false);
+    }
     renderAllActors(now);
     scheduleTick(now);
   };
@@ -1645,14 +2106,36 @@ export function createMascotStage(
     const now = performance.now();
     for (const pet of actors.values()) {
       pet.cancelDrag?.();
+      pet.noSnapFlight = false;
+      pet.settleStartAt = 0;
+      pet.settleFromX = 0;
+      pet.settleFromY = 0;
+      pet.nodStartAt = 0;
+      pet.nodY = 0;
+      pet.balRotDeg = 0;
       if (pet.inFlight) {
         pet.inFlight = false;
         pet.vx = 0;
         pet.vy = 0;
         pet.rotDeg = 0;
-        pet.y = 0;
-        applyActorDomTransform(pet, false, now);
       }
+      if (pet.stackedOn === null) {
+        pet.y = 0;
+      }
+      if (pet.pose === 'dangle') {
+        pet.pose = 'idle';
+      }
+      if (pet.clipPose === 'dangle' || pet.clipPose === 'walk') {
+        clearClip(pet);
+      }
+      pet.seq = null;
+    }
+    enforceGroundSeparation(null, false);
+    syncDprIfNeeded();
+    for (const pet of actors.values()) {
+      pet.prevX = pet.x;
+      renderActorCanvas(pet, now);
+      applyActorDomTransform(pet, false, now);
     }
     stopActiveRaf();
   };

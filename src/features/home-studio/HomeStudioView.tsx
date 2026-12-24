@@ -151,7 +151,17 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
     hideTip();
   };
 
-  const daily = rollup?.daily ?? [];
+  const hasActivity =
+    rollup !== null &&
+    (rollup.sessions > 0 ||
+      rollup.messages > 0 ||
+      rollup.daily.some((d) => d.messages > 0 || d.tokens > 0 || d.sessions > 0));
+
+  if (rollup === null || (!hasActivity && rangeDays === 0)) {
+    return null;
+  }
+
+  const daily = rollup.daily;
   const heatCells = buildHeatmapCells(daily);
   const useTokensForHeat = heatCells.some((d) => d.tokens > 0);
   let heatMax = 0;
@@ -172,7 +182,7 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
   const chartMid = chartCells[Math.floor(chartCells.length / 2)]?.date ?? '';
   const chartLast = chartCells[chartCells.length - 1]?.date ?? '';
 
-  const models = rollup?.models ?? [];
+  const models = rollup.models;
   const visibleModels = showAllModels ? models : models.slice(0, DEFAULT_VISIBLE_MODELS);
   const hiddenModelCount = Math.max(0, models.length - DEFAULT_VISIBLE_MODELS);
 
@@ -192,17 +202,17 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
   };
 
   const kpis: ReadonlyArray<{ label: string; value: string; title?: string }> = [
-    { label: t(lang, 'home.sessions'), value: rollup ? formatCount(rollup.sessions) : '—' },
-    { label: t(lang, 'home.messages'), value: rollup ? formatCount(rollup.messages) : '—' },
-    { label: t(lang, 'home.tokens'), value: rollup ? formatSafeTokens(rollup.totalTokens) : '—' },
-    { label: t(lang, 'home.activeDays'), value: rollup ? formatCount(rollup.activeDays) : '—' },
-    { label: t(lang, 'home.streak'), value: rollup ? `${rollup.currentStreak}d` : '—' },
-    { label: t(lang, 'home.longestStreak'), value: rollup ? `${rollup.longestStreak}d` : '—' },
-    { label: t(lang, 'home.peakHour'), value: rollup ? formatPeakHour(rollup.peakHour) : '—' },
+    { label: t(lang, 'home.sessions'), value: formatCount(rollup.sessions) },
+    { label: t(lang, 'home.messages'), value: formatCount(rollup.messages) },
+    { label: t(lang, 'home.tokens'), value: formatSafeTokens(rollup.totalTokens) },
+    { label: t(lang, 'home.activeDays'), value: formatCount(rollup.activeDays) },
+    { label: t(lang, 'home.streak'), value: `${rollup.currentStreak}d` },
+    { label: t(lang, 'home.longestStreak'), value: `${rollup.longestStreak}d` },
+    { label: t(lang, 'home.peakHour'), value: formatPeakHour(rollup.peakHour) },
     {
       label: t(lang, 'home.favoriteModel'),
-      value: rollup?.favoriteModel ?? '—',
-      title: rollup?.favoriteModel ?? undefined,
+      value: rollup.favoriteModel ?? '—',
+      title: rollup.favoriteModel ?? undefined,
     },
   ];
 

@@ -1,4 +1,4 @@
-import { HOST_SEL } from '../../core/host-dom';
+import { getActiveConversationId, HOST_SEL, isHostStreaming } from '../../core/host-dom';
 import type { RuntimeContext, SlateModule } from '../../core/module';
 import type { SlateConfig } from '../../shared/config';
 
@@ -9,11 +9,12 @@ const WF_SEL = `${HOST_SEL.workedFor}:not(.hidden)`;
 const WF_DONE_ATTR = 'data-slate-v2-wf-done';
 const VEIL_ATTR = 'data-slate-v2-chat-veil';
 
-const WF_BATCH_LIMIT = 4;
-const WF_BATCH_COOLDOWN_MS = 120;
+const WF_BATCH_LIMIT = 32;
+const WF_BATCH_COOLDOWN_MS = 40;
 const WF_CLICK_COOLDOWN_MS = 1500;
+const WF_MAX_CLICKS = 3;
 const VEIL_SETTLE_MS = 80;
-const VEIL_MAX_MS = 320;
+const VEIL_MAX_MS = 280;
 
 const JOB_CSS = 'perf-guard:css';
 const JOB_PO = 'perf-guard:po';
@@ -105,12 +106,14 @@ export function createPerfGuardModule(): SlateModule {
   const pendingPoHosts = new Set<HTMLElement>();
   const activePoHosts = new Set<HTMLElement>();
   let wfLastClick = new WeakMap<Element, number>();
+  let wfClickCount = new WeakMap<Element, number>();
 
   let lastSheetCount = -1;
   let lastAdoptedCount = -1;
   let wfBatchTimer = 0;
   let veilSettleTimer = 0;
   let veilMaxTimer = 0;
+  let lastChatId: string | null = null;
 
   const swapRule = (
     parent: CssRuleContainer,
@@ -342,6 +345,7 @@ export function createPerfGuardModule(): SlateModule {
   const clearWfAttrs = (): void => {
     clearWfBatchTimer();
     wfLastClick = new WeakMap<Element, number>();
+    wfClickCount = new WeakMap<Element, number>();
     const marked = document.querySelectorAll(`[${WF_DONE_ATTR}]`);
     for (let i = 0; i < marked.length; i += 1) {
       marked[i]?.removeAttribute(WF_DONE_ATTR);
@@ -382,13 +386,14 @@ export function createPerfGuardModule(): SlateModule {
             if (!btn) continue;
             const expanded = btn.getAttribute('aria-expanded');
             if (expanded === 'true') {
+              wfClickCount.delete(btn);
               if (btn.getAttribute(WF_DONE_ATTR) !== '1') {
                 toStamp.push(btn);
               }
               continue;
             }
             if (expanded !== 'false') continue;
-            if (btn.getAttribute(WF_DONE_ATTR) === '1') continue;
+            if ((wfClickCount.get(btn) ?? 0) >= WF_MAX_CLICKS) continue;
             const last = wfLastClick.get(btn) ?? 0;
             if (now - last < WF_CLICK_COOLDOWN_MS) continue;
             candidates.push(btn);
@@ -400,6 +405,7 @@ export function createPerfGuardModule(): SlateModule {
         if (!mounted || !config?.alwaysOpenChat) return;
         for (const btn of toStamp) {
           if (btn.isConnected && btn.getAttribute('aria-expanded') === 'true') {
+            wfClickCount.delete(btn);
             btn.setAttribute(WF_DONE_ATTR, '1');
           }
         }
@@ -412,10 +418,16 @@ export function createPerfGuardModule(): SlateModule {
           if (!btn || !btn.isConnected) continue;
           const expanded = btn.getAttribute('aria-expanded');
           if (expanded === 'true') {
+            wfClickCount.delete(btn);
             btn.setAttribute(WF_DONE_ATTR, '1');
             continue;
           }
-          if (expanded !== 'false' || btn.getAttribute(WF_DONE_ATTR) === '1') continue;
+          if (expanded !== 'false') continue;
+          if (btn.hasAttribute(WF_DONE_ATTR)) {
+            btn.removeAttribute(WF_DONE_ATTR);
+          }
+          const attempts = wfClickCount.get(btn) ?? 0;
+          if (attempts >= WF_MAX_CLICKS) continue;
           const last = wfLastClick.get(btn) ?? 0;
           if (now - last < WF_CLICK_COOLDOWN_MS) continue;
           if (clicked >= WF_BATCH_LIMIT) {
@@ -423,11 +435,13 @@ export function createPerfGuardModule(): SlateModule {
             break;
           }
           wfLastClick.set(btn, now);
+          wfClickCount.set(btn, attempts + 1);
           clicked += 1;
           if (typeof btn.click === 'function') {
             btn.click();
           }
           if (btn.getAttribute('aria-expanded') === 'true') {
+            wfClickCount.delete(btn);
             btn.setAttribute(WF_DONE_ATTR, '1');
           }
         }
@@ -436,6 +450,23 @@ export function createPerfGuardModule(): SlateModule {
         }
       },
     });
+  };
+
+  const hasCollapsedWorkedFor = (): boolean => {
+    if (!mounted || !config?.alwaysOpenChat) return false;
+    const viewports = document.querySelectorAll(HOST_SEL.autoscrollViewport);
+    for (let v = 0; v < viewports.length; v += 1) {
+      const vp = viewports[v];
+      if (!vp) continue;
+      const collapsed = vp.querySelectorAll(`${WF_SEL}[aria-expanded="false"]`);
+      for (let i = 0; i < collapsed.length; i += 1) {
+        const btn = collapsed[i];
+        if (btn && (wfClickCount.get(btn) ?? 0) < WF_MAX_CLICKS) {
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
   const releaseChatVeil = (): void => {
@@ -450,15 +481,30 @@ export function createPerfGuardModule(): SlateModule {
     document.documentElement.removeAttribute(VEIL_ATTR);
   };
 
+  const trySettleChatVeil = (): void => {
+    veilSettleTimer = 0;
+    if (!mounted || !config?.perfGuard || !config.alwaysOpenChat) {
+      releaseChatVeil();
+      return;
+    }
+    if (veilMaxTimer !== 0 && hasCollapsedWorkedFor()) {
+      scheduleUnfold();
+      veilSettleTimer = window.setTimeout(trySettleChatVeil, WF_BATCH_COOLDOWN_MS);
+      return;
+    }
+    releaseChatVeil();
+  };
+
   const armChatVeil = (): void => {
-    if (!mounted || !config?.perfGuard) return;
+    if (!mounted || !config?.perfGuard || !config.alwaysOpenChat) return;
     if (document.documentElement.getAttribute(VEIL_ATTR) !== '1') {
       document.documentElement.setAttribute(VEIL_ATTR, '1');
     }
+    scheduleUnfold();
     if (veilSettleTimer !== 0) {
       window.clearTimeout(veilSettleTimer);
     }
-    veilSettleTimer = window.setTimeout(releaseChatVeil, VEIL_SETTLE_MS);
+    veilSettleTimer = window.setTimeout(trySettleChatVeil, VEIL_SETTLE_MS);
     if (veilMaxTimer !== 0) {
       window.clearTimeout(veilMaxTimer);
     }
@@ -489,14 +535,42 @@ export function createPerfGuardModule(): SlateModule {
         }
         continue;
       }
+      if (record.type === 'attributes') {
+        const target = record.target instanceof Element ? record.target : null;
+        if (
+          target &&
+          target.closest(HOST_SEL.autoscrollViewport) === null &&
+          ((record.attributeName === 'data-cascade-id' &&
+            (target.matches(HOST_SEL.sidebarRow) || target.matches(HOST_SEL.conversationView))) ||
+            (record.attributeName === 'data-selected' &&
+              target.matches(HOST_SEL.sidebarRow) &&
+              target.getAttribute('data-selected') === 'true'))
+        ) {
+          const prevChatId = lastChatId;
+          const nextChatId = getActiveConversationId();
+          if (nextChatId && nextChatId !== prevChatId) {
+            lastChatId = nextChatId;
+            const skipVeil = prevChatId === null && isHostStreaming();
+            if (!skipVeil && config.perfGuard && config.alwaysOpenChat) {
+              armChatVeil();
+            } else if (config.alwaysOpenChat) {
+              needUnfold = true;
+            }
+          }
+        }
+      }
       if (config.alwaysOpenChat && record.type === 'attributes' && record.attributeName === 'aria-expanded') {
         const target = record.target instanceof Element ? record.target : null;
         if (target && target.matches(HOST_SEL.workedFor)) {
           const expanded = target.getAttribute('aria-expanded');
           if (expanded === 'true') {
+            wfClickCount.delete(target);
             target.setAttribute(WF_DONE_ATTR, '1');
-          } else if (expanded === 'false' && target.getAttribute(WF_DONE_ATTR) !== '1') {
-            needUnfold = true;
+          } else if (expanded === 'false') {
+            target.removeAttribute(WF_DONE_ATTR);
+            if ((wfClickCount.get(target) ?? 0) < WF_MAX_CLICKS) {
+              needUnfold = true;
+            }
           }
         }
         continue;
@@ -553,15 +627,20 @@ export function createPerfGuardModule(): SlateModule {
 
   const handleRouteChange = (): void => {
     if (!mounted || !config) return;
+    const prevChatId = lastChatId;
+    const nextChatId = getActiveConversationId();
+    lastChatId = nextChatId;
     if (config.perfGuard) {
       scheduleCssSync();
     }
-    if (CHAT_ROUTE_RE.test(window.location.pathname)) {
-      if (config.perfGuard) {
-        armChatVeil();
-      }
-      if (config.alwaysOpenChat) {
-        scheduleUnfold();
+    if (CHAT_ROUTE_RE.test(window.location.pathname) || nextChatId !== null) {
+      if (prevChatId !== nextChatId) {
+        const skipVeil = prevChatId === null && isHostStreaming();
+        if (!skipVeil && config.perfGuard && config.alwaysOpenChat) {
+          armChatVeil();
+        } else if (config.alwaysOpenChat) {
+          scheduleUnfold();
+        }
       }
     } else {
       releaseChatVeil();
@@ -580,6 +659,7 @@ export function createPerfGuardModule(): SlateModule {
       ctx = nextCtx;
       config = nextCtx.getConfig();
       mounted = true;
+      lastChatId = getActiveConversationId();
 
       if (config.perfGuard) {
         syncHostStyles(true);
@@ -610,6 +690,7 @@ export function createPerfGuardModule(): SlateModule {
         scheduleUnfold();
       } else if (prev.alwaysOpenChat && !nextConfig.alwaysOpenChat) {
         ctx?.scheduler.cancel(JOB_UNFOLD);
+        releaseChatVeil();
         clearWfAttrs();
       }
     },
@@ -627,6 +708,7 @@ export function createPerfGuardModule(): SlateModule {
       releaseChatVeil();
       restoreCssPatches();
       clearWfAttrs();
+      lastChatId = null;
       ctx = null;
       config = null;
     },

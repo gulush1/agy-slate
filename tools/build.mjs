@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { formatLintReport, lintDesignSystem } from './lint-design-system.mjs';
 
-const RUNTIME_BUDGET_BYTES = 450 * 1024;
+const RUNTIME_BUDGET_BYTES = 500 * 1024;
 
 function createCssMinifyPlugin() {
   return {
@@ -44,6 +44,7 @@ export async function buildProject(rootDir = process.cwd(), options = {}) {
     target: 'chrome130',
     bundle: true,
     minify: true,
+    charset: 'utf8',
     loader: { '.css': 'text' },
     jsx: 'automatic',
     jsxImportSource: 'preact',

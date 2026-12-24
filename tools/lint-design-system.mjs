@@ -10,7 +10,7 @@ const MASCOT_ATLAS_REL = 'src/features/mascots/atlas.ts';
 
 const CSS_HEX_ESCAPE_RE = /\\([0-9a-fA-F]{1,6})(\s?)/g;
 const HAS_RE = /:has\s*\(/gi;
-const BACKDROP_RE = /(?:-webkit-)?backdrop-filter\s*:/gi;
+const BACKDROP_RE = /(?:-webkit-)?backdrop-filter\s*:\s*(?!none\b)/gi;
 const HEX_COLOR_RE = /(?<![\w-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\w-])/g;
 const FUNC_COLOR_RE = /(?<![\w-])(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color|light-dark)\s*\(/gi;
 const HOST_PALETTE_OVERRIDE_RE = /(?<![\w-])--(?:background|sidebar|card|foreground|primary)\s*:[^;}]*!important/gi;

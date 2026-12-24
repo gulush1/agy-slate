@@ -19,12 +19,18 @@ const GPT_OSS_CTX = 131072;
 const RPC_THROTTLE_MS = 20000;
 const RPC_ROUTE_MIN_MS = 2000;
 const QUOTA_CACHE_MS = 60000;
+const MAX_TELEMETRY_CACHE = 32;
+const MAX_REASONABLE_TPS = 2000;
+const MAX_REASONABLE_TTFT_SEC = 600;
 
 const WINDOW_5H_RE = /^(?:5h|5hr|5[_-]?hours?|five[_-]?hours?)$/;
 const WINDOW_WEEKLY_RE = /^(?:weekly|week|1w|7d|7[_-]?days?)$/;
 const WINDOW_SUFFIX_RE = /[-_](5h|5hr|5[_-]?hours?|five[_-]?hours?|weekly|week|1w|7d|7[_-]?days?)$/i;
 const DECIMAL_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const ISO_PREFIX_RE = /^\d{4}-\d{2}-\d{2}T/;
+const DURATION_MS_RE = /^(\d+(?:\.\d+)?)ms$/i;
+const DURATION_SEC_RE = /^(\d+(?:\.\d+)?)s?$/i;
+const SUBAGENT_LABEL_RE = /\bsubagents?\b|субагент|子代理/i;
 
 const POOL_ORDER: Record<PulseQuotaPoolKind, number> = {
   gemini: 0,
@@ -91,6 +97,13 @@ interface QuotaCaller {
   fromCache: boolean;
 }
 
+interface GmTelemetry {
+  model: string | null;
+  tps: number | null;
+  ttftSeconds: number | null;
+  cacheHitRate: number | null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -120,6 +133,70 @@ function nonNegNum(value: unknown): number | null {
 function positiveNum(value: unknown): number | null {
   const n = nonNegNum(value);
   return n !== null && n > 0 ? n : null;
+}
+
+function tokenInt(value: unknown): number | null {
+  if (typeof value === 'bigint') {
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const n = Number(trimmed);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+function parseDurationSeconds(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const msMatch = DURATION_MS_RE.exec(trimmed);
+    if (msMatch?.[1]) {
+      const n = Number(msMatch[1]) / 1000;
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    const secMatch = DURATION_SEC_RE.exec(trimmed);
+    if (secMatch?.[1]) {
+      const n = Number(secMatch[1]);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    return null;
+  }
+  if (isRecord(value)) {
+    if (value.seconds === undefined && value.nanos === undefined) return null;
+    const rawSec = value.seconds ?? 0;
+    const rawNanos = value.nanos ?? 0;
+    if (
+      typeof rawSec !== 'number' &&
+      typeof rawSec !== 'bigint' &&
+      typeof rawSec !== 'string'
+    ) {
+      return null;
+    }
+    if (
+      typeof rawNanos !== 'number' &&
+      typeof rawNanos !== 'bigint' &&
+      typeof rawNanos !== 'string'
+    ) {
+      return null;
+    }
+    const sec = Number(rawSec);
+    const nanos = Number(rawNanos);
+    if (!Number.isFinite(sec) || sec < 0 || !Number.isFinite(nanos) || nanos < 0 || nanos >= 1e9) {
+      return null;
+    }
+    const total = sec + nanos / 1e9;
+    return Number.isFinite(total) && total >= 0 ? total : null;
+  }
+  return null;
 }
 
 function fractionNum(value: unknown): number | null {
@@ -386,17 +463,200 @@ function normalizeQuotaPools(payload: unknown, now: number): PulseQuotaPool[] {
   return pools;
 }
 
-function extractModelFromGmList(raw: unknown): string | null {
-  if (!Array.isArray(raw) || raw.length === 0) return null;
-  for (let i = raw.length - 1; i >= 0; i -= 1) {
-    const entry = raw[i];
-    if (!isRecord(entry)) continue;
-    const chatModel = isRecord(entry.chatModel) ? entry.chatModel : null;
-    if (!chatModel) continue;
-    const label = chatModel.modelDisplayName ?? chatModel.responseModel;
-    if (typeof label === 'string' && label.trim()) return label.trim();
+function extractChatModel(entry: unknown): Record<string, unknown> | null {
+  if (!isRecord(entry)) return null;
+  if (isRecord(entry.chatModel)) return entry.chatModel;
+  if (isRecord(entry.metadata) && entry.metadata.case === 'chatModel' && isRecord(entry.metadata.value)) {
+    return entry.metadata.value;
   }
   return null;
+}
+
+function extractGmList(res: Record<string, unknown>): unknown[] {
+  if (Array.isArray(res.generatorMetadata)) return res.generatorMetadata;
+  if (Array.isArray(res.generatorMetadatas)) return res.generatorMetadatas;
+  if (isRecord(res.trajectory)) {
+    if (Array.isArray(res.trajectory.generatorMetadata)) return res.trajectory.generatorMetadata;
+    if (Array.isArray(res.trajectory.generatorMetadatas)) return res.trajectory.generatorMetadatas;
+  }
+  return [];
+}
+
+function extractCwuFromGmList(gms: ReadonlyArray<unknown>): Record<string, unknown> | null {
+  for (let i = gms.length - 1; i >= 0; i -= 1) {
+    const chat = extractChatModel(gms[i]);
+    if (!chat) continue;
+    const csm = isRecord(chat.chatStartMetadata) ? chat.chatStartMetadata : null;
+    const cw = csm && isRecord(csm.contextWindowMetadata) ? csm.contextWindowMetadata : null;
+    if (!cw) continue;
+    const tb = isRecord(cw.tokenBreakdown) ? cw.tokenBreakdown : null;
+    const est = nonNegNum(cw.estimatedTokensUsed ?? tb?.totalTokens);
+    const max = positiveNum(cw.maxContextTokens);
+    if (est !== null || max !== null) {
+      return {
+        estimatedTokensUsed: est,
+        maxContextTokens: max,
+      };
+    }
+  }
+  return null;
+}
+
+function parseGmTelemetry(gms: ReadonlyArray<unknown>): GmTelemetry {
+  const seenIds = new Set<string>();
+  let totalStreamTokens = 0;
+  let totalStreamSeconds = 0;
+  let latestValidTps: number | null = null;
+  let latestFallbackTps: number | null = null;
+  let ttftSum = 0;
+  let ttftCount = 0;
+  let totalCacheRead = 0;
+  let totalCacheInput = 0;
+  let model: string | null = null;
+
+  for (let i = 0; i < gms.length; i += 1) {
+    const chat = extractChatModel(gms[i]);
+    if (!chat) continue;
+
+    const rawLabel = chat.modelDisplayName ?? chat.responseModel;
+    if (typeof rawLabel === 'string' && rawLabel.trim()) {
+      model = rawLabel.trim();
+    }
+
+    const usage = isRecord(chat.usage) ? chat.usage : null;
+    const provider = usage && usage.apiProvider !== undefined && usage.apiProvider !== null
+      ? String(usage.apiProvider)
+      : '';
+    const responseId = usage && typeof usage.responseId === 'string' && usage.responseId ? usage.responseId : '';
+    const messageId = usage && typeof usage.messageId === 'string' && usage.messageId ? usage.messageId : '';
+    const dedupKey = responseId
+      ? `response:${provider}:${responseId}`
+      : messageId
+        ? `message:${messageId}`
+        : `index:${i}`;
+    if (seenIds.has(dedupKey)) continue;
+    seenIds.add(dedupKey);
+
+    const ttft = parseDurationSeconds(chat.timeToFirstToken);
+    if (ttft !== null && ttft > 0 && ttft < MAX_REASONABLE_TTFT_SEC) {
+      ttftSum += ttft;
+      ttftCount += 1;
+    }
+
+    if (!usage) continue;
+
+    const duration = parseDurationSeconds(chat.streamingDuration);
+    const visible = tokenInt(usage.responseOutputTokens);
+    const output = tokenInt(usage.outputTokens);
+    const thinking = tokenInt(usage.thinkingOutputTokens);
+    const streamTokens =
+      visible ?? (output !== null && thinking !== null ? Math.max(0, output - thinking) : output);
+
+    if (duration !== null && duration > 0) {
+      if (streamTokens !== null && streamTokens > 0) {
+        const roundTps = streamTokens / duration;
+        if (Number.isFinite(roundTps) && roundTps > 0 && roundTps <= MAX_REASONABLE_TPS) {
+          totalStreamTokens += streamTokens;
+          totalStreamSeconds += duration;
+          latestValidTps = roundTps;
+        }
+      }
+      if (output !== null && output > 0) {
+        const fbTps = output / duration;
+        if (Number.isFinite(fbTps) && fbTps > 0 && fbTps <= MAX_REASONABLE_TPS) {
+          latestFallbackTps = fbTps;
+        }
+      }
+    }
+
+    const input = tokenInt(usage.inputTokens);
+    const rawRead = usage.cacheReadTokens;
+    const rawWrite = usage.cacheWriteTokens ?? usage.cacheCreationTokens;
+    const readValid = rawRead === undefined || rawRead === null || tokenInt(rawRead) !== null;
+    const writeValid = rawWrite === undefined || rawWrite === null || tokenInt(rawWrite) !== null;
+    if (input !== null && readValid && writeValid) {
+      const read = tokenInt(rawRead) ?? 0;
+      const write = tokenInt(rawWrite) ?? 0;
+      const roundTotalInput = input + read + write;
+      if (Number.isSafeInteger(roundTotalInput) && roundTotalInput >= 0) {
+        totalCacheInput += roundTotalInput;
+        totalCacheRead += read;
+      }
+    }
+  }
+
+  let tps: number | null = null;
+  if (totalStreamSeconds > 0 && totalStreamTokens > 0) {
+    const avg = totalStreamTokens / totalStreamSeconds;
+    if (Number.isFinite(avg) && avg > 0 && avg <= MAX_REASONABLE_TPS) {
+      tps = avg;
+    }
+  }
+  if (tps === null) {
+    tps = latestValidTps ?? latestFallbackTps;
+  }
+
+  const ttftSeconds = ttftCount > 0 ? ttftSum / ttftCount : null;
+  const cacheHitRate = totalCacheInput > 0 ? clamp(totalCacheRead / totalCacheInput, 0, 1) : null;
+
+  return { model, tps, ttftSeconds, cacheHitRate };
+}
+
+function parseBadgeCount(container: Element): number | null {
+  if (typeof container.querySelectorAll === 'function') {
+    const badges = container.querySelectorAll('span.rounded-full, .rounded-full, span');
+    for (let i = badges.length - 1; i >= 0; i -= 1) {
+      const el = badges[i];
+      if (!el) continue;
+      const raw = (el.textContent ?? '').trim();
+      if (/^\d+$/.test(raw)) {
+        const n = Number(raw);
+        if (Number.isSafeInteger(n) && n >= 0) return n;
+      }
+      const ratio = /^(\d+)\s*\/\s*(\d+)$/.exec(raw);
+      if (ratio?.[2]) {
+        const total = Number(ratio[2]);
+        if (Number.isSafeInteger(total) && total >= 0) return total;
+      }
+    }
+  }
+  const tail = /\((\d+)\)\s*$|\b(\d+)\s*$/.exec((container.textContent ?? '').trim());
+  const digits = tail?.[1] ?? tail?.[2];
+  if (digits) {
+    const n = Number(digits);
+    if (Number.isSafeInteger(n) && n >= 0) return n;
+  }
+  return null;
+}
+
+function readSubagentCountFromDom(): number {
+  if (typeof document === 'undefined') return 0;
+  if (typeof document.querySelector === 'function') {
+    const directRow = document.querySelector('[data-testid="overview-panel-row-subagents"]');
+    if (directRow) {
+      const count = parseBadgeCount(directRow);
+      if (count !== null) return count;
+    }
+  }
+  if (typeof document.querySelectorAll !== 'function') return 0;
+  const panels = document.querySelectorAll(HOST_SEL.overviewPanel);
+  for (let i = 0; i < panels.length; i += 1) {
+    const panel = panels[i];
+    if (!panel || typeof panel.querySelectorAll !== 'function') continue;
+    const buttons = panel.querySelectorAll('button');
+    for (let j = 0; j < buttons.length; j += 1) {
+      const btn = buttons[j];
+      if (!btn) continue;
+      const ico = typeof btn.getAttribute === 'function' ? btn.getAttribute('data-slate-v2-ov-ico') : null;
+      const hoverLabel = typeof btn.querySelector === 'function' ? btn.querySelector('.agy-hover-label') : null;
+      const label = (hoverLabel?.textContent ?? btn.textContent ?? '').trim();
+      if (ico === 'subagents' || SUBAGENT_LABEL_RE.test(label)) {
+        const count = parseBadgeCount(btn);
+        if (count !== null) return count;
+      }
+    }
+  }
+  return document.querySelectorAll('[data-testid="subagent-node"]').length;
 }
 
 function buildContextSnapshot(
@@ -470,6 +730,7 @@ export class PulseCollector {
   private storeRef: RefBox<ReduxStoreLike> | null = null;
   private cachedContext: PulseContextSnapshot | null = null;
   private cachedQuotas: PulseQuotaPool[] = [];
+  private telemetryByCid = new Map<string, GmTelemetry>();
   private lastQuotaAt = 0;
   private lastRpcAt = 0;
   private lastRpcGlobalAt = 0;
@@ -493,6 +754,7 @@ export class PulseCollector {
     this.storeRef = null;
     this.cachedContext = null;
     this.cachedQuotas = [];
+    this.telemetryByCid.clear();
     this.lastQuotaAt = 0;
     this.lastRpcAt = 0;
     this.lastRpcGlobalAt = 0;
@@ -516,17 +778,73 @@ export class PulseCollector {
     return task;
   }
 
+  private saveTelemetry(cid: string, telemetry: GmTelemetry): void {
+    const key = cid.toLowerCase();
+    this.telemetryByCid.delete(key);
+    this.telemetryByCid.set(key, telemetry);
+    if (this.telemetryByCid.size > MAX_TELEMETRY_CACHE) {
+      const oldest = this.telemetryByCid.keys().next().value;
+      if (typeof oldest === 'string') {
+        this.telemetryByCid.delete(oldest);
+      }
+    }
+  }
+
+  private getTelemetry(cid: string | null): GmTelemetry | null {
+    if (!cid) return null;
+    return this.telemetryByCid.get(cid.toLowerCase()) ?? null;
+  }
+
+  private attachTelemetry(
+    snap: PulseContextSnapshot,
+    cid: string | null,
+    subagentCount: number,
+  ): PulseContextSnapshot {
+    const cached = this.getTelemetry(cid);
+    return {
+      ...snap,
+      model: snap.model ?? cached?.model ?? null,
+      tps: snap.tps !== undefined ? snap.tps : (cached?.tps ?? null),
+      ttftSeconds: snap.ttftSeconds !== undefined ? snap.ttftSeconds : (cached?.ttftSeconds ?? null),
+      cacheHitRate: snap.cacheHitRate !== undefined ? snap.cacheHitRate : (cached?.cacheHitRate ?? null),
+      subagentCount,
+    };
+  }
+
   private async runCollect(forceQuota: boolean): Promise<PulseSnapshot> {
     const now = Date.now();
     const cid = getActiveConversationId();
     const domModel = getActiveModelLabel() || null;
+    const subagentCount = readSubagentCountFromDom();
 
-    let context = this.readContextFromPeek(cid, domModel, now);
-    if (!context && cid) {
-      context = await this.readContextFromRpc(cid, domModel, now);
+    let context = this.readContextFromPeek(cid, domModel, now, subagentCount);
+    if (cid) {
+      const rpcContext = await this.readContextFromRpc(cid, domModel, now, forceQuota, subagentCount);
+      if (!context && rpcContext) {
+        context = rpcContext;
+      } else if (context) {
+        const latest = this.getTelemetry(cid);
+        context = {
+          ...context,
+          model: context.model ?? rpcContext?.model ?? latest?.model ?? null,
+          tps: latest?.tps ?? context.tps ?? null,
+          ttftSeconds: latest?.ttftSeconds ?? context.ttftSeconds ?? null,
+          cacheHitRate: latest?.cacheHitRate ?? context.cacheHitRate ?? null,
+          subagentCount,
+        };
+      }
     }
     if (!context && this.cachedContext && this.cachedContext.conversationId === cid) {
-      context = this.cachedContext;
+      context = this.attachTelemetry(
+        {
+          ...this.cachedContext,
+          tps: undefined,
+          ttftSeconds: undefined,
+          cacheHitRate: undefined,
+        },
+        cid,
+        subagentCount,
+      );
     }
     if (context) {
       this.cachedContext = context;
@@ -807,6 +1125,7 @@ export class PulseCollector {
     cid: string | null,
     domModel: string | null,
     now: number,
+    subagentCount = readSubagentCountFromDom(),
   ): PulseContextSnapshot | null {
     if (!cid) return null;
     try {
@@ -815,7 +1134,16 @@ export class PulseCollector {
       const provider = mgr.peek(cid) ?? mgr.peek(cid.toLowerCase());
       const state = provider?.getState?.();
       if (!isRecord(state)) return null;
-      return buildContextSnapshot(state.contextWindowUsage, cid, domModel, 'peek', now);
+      const cached = this.getTelemetry(cid);
+      const base = buildContextSnapshot(
+        state.contextWindowUsage,
+        cid,
+        domModel ?? cached?.model ?? null,
+        'peek',
+        now,
+      );
+      if (!base) return null;
+      return this.attachTelemetry(base, cid, subagentCount);
     } catch {
       this.agentMgrRef = null;
       return null;
@@ -826,11 +1154,15 @@ export class PulseCollector {
     cid: string,
     domModel: string | null,
     now: number,
+    force = false,
+    subagentCount = readSubagentCountFromDom(),
   ): Promise<PulseContextSnapshot | null> {
     const sameCid = cid === this.lastRpcCid;
-    const allowed = sameCid
-      ? now - this.lastRpcAt >= RPC_THROTTLE_MS
-      : now - this.lastRpcGlobalAt >= RPC_ROUTE_MIN_MS;
+    const allowed = force
+      ? now - this.lastRpcGlobalAt >= RPC_ROUTE_MIN_MS
+      : sameCid
+        ? now - this.lastRpcAt >= RPC_THROTTLE_MS
+        : now - this.lastRpcGlobalAt >= RPC_ROUTE_MIN_MS;
     if (!allowed) return null;
 
     const hadCachedRef = Boolean(this.rawLsRef?.deref());
@@ -865,9 +1197,25 @@ export class PulseCollector {
     this.lastRpcCid = cid;
 
     if (!isRecord(res)) return null;
-    const gms = res.generatorMetadata ?? res.generatorMetadatas;
-    const model = domModel ?? extractModelFromGmList(gms);
-    return buildContextSnapshot(res.contextWindowUsage, cid, model, 'rpc', now);
+    const gms = extractGmList(res);
+    const parsed = parseGmTelemetry(gms);
+    if (gms.length > 0 || !this.getTelemetry(cid)) {
+      this.saveTelemetry(cid, parsed);
+    }
+    const telemetry = this.getTelemetry(cid) ?? parsed;
+    const model = domModel ?? telemetry.model;
+    const rawCwu = isRecord(res.contextWindowUsage)
+      ? res.contextWindowUsage
+      : extractCwuFromGmList(gms);
+    const base = buildContextSnapshot(rawCwu, cid, model, 'rpc', now);
+    if (!base) return null;
+    return {
+      ...base,
+      tps: telemetry.tps,
+      ttftSeconds: telemetry.ttftSeconds,
+      cacheHitRate: telemetry.cacheHitRate,
+      subagentCount,
+    };
   }
 
   private async fetchQuotas(force: boolean, now: number): Promise<PulseQuotaPool[] | null> {

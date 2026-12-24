@@ -677,8 +677,9 @@ export function MemoryModalView({ bridge, onClose, onToast }: MemoryModalViewPro
           description={errorText}
         />
       ) : (
-        <Stack>
+        <div class="sl-memory-layout">
           <Tabs value={tab} items={tabItems} onChange={setTab} />
+          <div class="sl-memory-pane sl-scroll">
 
           {tab === 'scopes' ? (
             <Split>
@@ -1065,7 +1066,8 @@ export function MemoryModalView({ bridge, onClose, onToast }: MemoryModalViewPro
               </Section>
             </Stack>
           ) : null}
-        </Stack>
+          </div>
+        </div>
       )}
     </Dialog>
   );

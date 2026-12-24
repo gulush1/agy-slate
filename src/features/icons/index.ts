@@ -2,6 +2,9 @@ import { HOST_SEL } from '../../core/host-dom';
 import { createBrandGlyphElement, parseModelLabelInfo } from '../../core/model-meta';
 import type { RuntimeContext, SlateModule } from '../../core/module';
 import type { SlateConfig } from '../../shared/config';
+import { createMemoryDatabaseSvg } from '../sidebar-overview';
+
+const MEM_BTN_SVG_SEL = '[data-slate-v2-btn="memory"] > svg:not([data-slate-v2-db-ico="1"])';
 
 const ICON_CLASS = 'sv2-icon';
 const ICON_VAR = '--sv2-ico';
@@ -44,7 +47,7 @@ const CANDIDATE_SEL = [
 ].join(', ');
 
 const SOLAR_BODIES: Readonly<Record<string, string>> = {
-  'ag-plus': '<path d="M5 12h14m-7-7v14"/>',
+  'ag-plus': '<path d="M4.5 12h15M12 4.5v15"/>',
   'add-square-bold': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 12h8m-4-4v8"/>',
   'chat-round-line-bold': '<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092a10 10 0 1 0-4.777-4.719M8 12h8m-4-4v8"/>',
   'minus-circle-bold': '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',
@@ -63,7 +66,7 @@ const SOLAR_BODIES: Readonly<Record<string, string>> = {
   'widget-2-bold': '<path d="M12 22v-5m3-9V2m2 6a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2"/>',
   'case-round-bold': '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>',
   'wrench-bold': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>',
-  'clock-circle-bold': '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  'clock-circle-bold': '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
   'history-bold': '<path d="M3 12a9 9 0 1 0 9-9a9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5m4-1v5l4 2"/>',
   'hourglass-bold': '<path d="M5 22h14M5 2h14m-2 20v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
   'folder-bold': '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -171,7 +174,7 @@ const SOLAR_BODIES: Readonly<Record<string, string>> = {
   'chart-2-bold': '<path d="M3 3v16a2 2 0 0 0 2 2h16m-3-4V9m-5 8V5M8 17v-3"/>',
   'list-bold': '<path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/>',
   'letter-bold': '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
-  'add-circle-bold': '<path d="M5 12h14m-7-7v14"/>',
+  'add-circle-bold': '<path d="M4.5 12h15M12 4.5v15"/>',
   'ag-slash-box': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 15l6-6"/>',
   'ag-minus': '<path d="M5 12h14"/>',
   'ag-download': '<path d="M12 15V3m9 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10l5 5l5-5"/>',
@@ -670,7 +673,20 @@ export function createIconsModule(): SlateModule {
     queueIconApply(svg, solarKey, d);
   };
 
+  const upgradeMemoryButtonIcons = (root: Element): void => {
+    if (root.matches(MEM_BTN_SVG_SEL)) {
+      root.replaceWith(createMemoryDatabaseSvg());
+      return;
+    }
+    const found = root.querySelectorAll<SVGElement>(MEM_BTN_SVG_SEL);
+    for (let i = 0; i < found.length; i += 1) {
+      found[i]?.replaceWith(createMemoryDatabaseSvg());
+    }
+  };
+
   const scanRoot = (root: Element): void => {
+    if (!root.isConnected) return;
+    upgradeMemoryButtonIcons(root);
     if (!root.isConnected || root.closest(SKIP_CLOSEST_SEL)) return;
     if (isSvgElement(root)) {
       patchSvg(root);
@@ -736,7 +752,11 @@ export function createIconsModule(): SlateModule {
           if (touchesModelPanel(node)) {
             shouldScanModels = true;
           }
-          if (!node.closest(SKIP_CLOSEST_SEL)) {
+          if (
+            !node.closest(SKIP_CLOSEST_SEL) ||
+            node.matches('[data-slate-v2-btn="memory"]') ||
+            node.querySelector(MEM_BTN_SVG_SEL) !== null
+          ) {
             pendingRoots.add(node);
           }
         }

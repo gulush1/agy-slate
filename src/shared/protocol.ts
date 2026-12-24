@@ -167,6 +167,10 @@ export interface PulseContextSnapshot {
   breakdown: PulseBreakdownItem[];
   source: PulseContextSource;
   updatedAt: number;
+  tps?: number | null;
+  ttftSeconds?: number | null;
+  cacheHitRate?: number | null;
+  subagentCount?: number;
 }
 
 export interface PulseQuotaWindow {
