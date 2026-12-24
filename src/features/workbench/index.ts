@@ -20,6 +20,8 @@ const ATTR_CODE_FOLDED = 'data-slate-v2-code-folded';
 const ATTR_SONAR = 'data-slate-v2-sonar';
 const ATTR_QUEUED_ACT = 'data-slate-v2-queued-act';
 const ATTR_PERM_SELECTED = 'data-slate-v2-perm-selected';
+const ATTR_HIDE_SEP = 'data-slate-v2-hide-sep';
+const MODEL_VIEW_USAGE_SEL = '[data-testid="model-selector-view-usage"]';
 const PERM_OPTION_SEL = '[data-testid^="permissions-preset-option-"]';
 const TURN_PRIMARY_SEL = '[data-testid="user-input-step"]';
 const SCROLL_BOTTOM_SEL = '.agy-scroll-bottom';
@@ -427,12 +429,43 @@ export function createWorkbenchModule(): SlateModule {
     }
   };
 
+  const syncModelSelectorSep = (): void => {
+    const stale = document.querySelectorAll<HTMLElement>(`[${ATTR_HIDE_SEP}]`);
+    const panel = document.querySelector<HTMLElement>(HOST_SEL.modelSelectorPanel);
+    const usage = panel?.querySelector<HTMLElement>(MODEL_VIEW_USAGE_SEL) ?? null;
+    const hideTargets = new Set<HTMLElement>();
+    let cur: HTMLElement | null = usage;
+    for (let hop = 0; hop <= 3 && cur && cur !== panel; hop += 1) {
+      if (cur !== usage && cur.children.length === 1) {
+        hideTargets.add(cur);
+      }
+      const prev = cur.previousElementSibling;
+      if (prev instanceof HTMLElement && prev.matches('[role="separator"]')) {
+        hideTargets.add(prev);
+        break;
+      }
+      cur = cur.parentElement;
+    }
+    for (let i = 0; i < stale.length; i += 1) {
+      const el = stale[i];
+      if (el && !hideTargets.has(el)) {
+        el.removeAttribute(ATTR_HIDE_SEP);
+      }
+    }
+    for (const el of hideTargets) {
+      if (el.getAttribute(ATTR_HIDE_SEP) !== '1') {
+        el.setAttribute(ATTR_HIDE_SEP, '1');
+      }
+    }
+  };
+
   const schedulePermissionsSync = (): void => {
     if (!ctx || !mounted) return;
     ctx.scheduler.schedule({
       id: JOB_PERMS,
       write: () => {
         if (!mounted) return;
+        syncModelSelectorSep();
         const menu = document.querySelector<HTMLElement>(HOST_SEL.permissionsMenu);
         if (!menu) return;
         const options = menu.querySelectorAll<HTMLElement>(PERM_OPTION_SEL);
@@ -608,7 +641,8 @@ export function createWorkbenchModule(): SlateModule {
         if (
           rec.attributeName === 'data-popup-open' ||
           rec.attributeName === 'aria-expanded' ||
-          nodeTouches(target, HOST_SEL.permissionsMenu)
+          nodeTouches(target, HOST_SEL.permissionsMenu) ||
+          nodeTouches(target, HOST_SEL.modelSelectorPanel)
         ) {
           shouldPerms = true;
         }
@@ -632,7 +666,9 @@ export function createWorkbenchModule(): SlateModule {
           if (!shouldCode && (nodeTouches(n, CODE_SCOPE_SEL) || nodeTouches(n, HOST_SEL.conversationView))) {
             shouldCode = true;
           }
-          if (!shouldPerms && nodeTouches(n, HOST_SEL.permissionsMenu)) shouldPerms = true;
+          if (!shouldPerms && (nodeTouches(n, HOST_SEL.permissionsMenu) || nodeTouches(n, HOST_SEL.modelSelectorPanel))) {
+            shouldPerms = true;
+          }
         }
         for (let j = 0; j < rec.removedNodes.length; j += 1) {
           const n = rec.removedNodes[j];
@@ -753,6 +789,10 @@ export function createWorkbenchModule(): SlateModule {
       const leftoverPerm = document.querySelectorAll(`[${ATTR_PERM_SELECTED}]`);
       for (let i = 0; i < leftoverPerm.length; i += 1) {
         leftoverPerm[i]?.removeAttribute(ATTR_PERM_SELECTED);
+      }
+      const leftoverSep = document.querySelectorAll(`[${ATTR_HIDE_SEP}]`);
+      for (let i = 0; i < leftoverSep.length; i += 1) {
+        leftoverSep[i]?.removeAttribute(ATTR_HIDE_SEP);
       }
       const leftoverQueued = document.querySelectorAll(`[${ATTR_QUEUED_ACT}]`);
       for (let i = 0; i < leftoverQueued.length; i += 1) {

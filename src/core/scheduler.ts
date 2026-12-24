@@ -104,6 +104,7 @@ export function createDomScheduler(): DomScheduler {
   let observer: MutationObserver | null = null;
   let rootObserver: MutationObserver | null = null;
   let rafId = 0;
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   let started = false;
   let lastPathname = '';
   let origPushState: History['pushState'] | null = null;
@@ -148,6 +149,10 @@ export function createDomScheduler(): DomScheduler {
 
   const flush = (): void => {
     rafId = 0;
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
     if (queue.size === 0) return;
     const jobs = Array.from(queue.values());
     queue.clear();
@@ -173,7 +178,11 @@ export function createDomScheduler(): DomScheduler {
   };
 
   const ensureFrame = (): void => {
-    if (started && rafId === 0 && queue.size > 0) {
+    if (!started || queue.size === 0) return;
+    if (rafId !== 0 || fallbackTimer !== null) return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      fallbackTimer = setTimeout(flush, 16);
+    } else {
       rafId = requestAnimationFrame(flush);
     }
   };
@@ -247,6 +256,10 @@ export function createDomScheduler(): DomScheduler {
     if (rafId !== 0) {
       cancelAnimationFrame(rafId);
       rafId = 0;
+    }
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
     }
     if (origPushState && history.pushState === patchedPushState) {
       history.pushState = origPushState;

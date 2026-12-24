@@ -10,6 +10,7 @@
   --sl-surface: var(--card, color-mix(in srgb, var(--sl-fg) 4%, var(--sl-bg)));
   --sl-surface-2: var(--secondary, color-mix(in srgb, var(--sl-fg) 7%, var(--sl-bg)));
   --sl-popup-bg: color-mix(in srgb, var(--sl-fg) 6%, var(--sl-bg));
+  --sl-popup-hover: color-mix(in srgb, var(--sl-fg) 10%, var(--sl-popup-bg));
   --sl-tooltip-bg: color-mix(in srgb, var(--sl-fg) 10%, var(--sl-bg));
   --sl-surface-hover: color-mix(in srgb, var(--sl-fg) 6%, transparent);
   --sl-surface-active: color-mix(in srgb, var(--sl-fg) 11%, transparent);
@@ -35,6 +36,7 @@
 
   --sl-warning: var(--warning, #f59e0b);
   --sl-warning-soft: color-mix(in srgb, var(--sl-warning) 15%, transparent);
+  --sl-warning-hover: color-mix(in srgb, var(--sl-warning) 24%, transparent);
   --sl-warning-bd: color-mix(in srgb, var(--sl-warning) 32%, transparent);
 
   --sl-danger: var(--error, #ef4444);
@@ -59,9 +61,18 @@
   --sl-shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.28);
   --sl-selection: var(--bg-selection, color-mix(in srgb, var(--sl-accent) 24%, transparent));
 
-  --sl-ctx-msg: var(--sl-accent);
-  --sl-ctx-tools: var(--sl-warning);
-  --sl-ctx-sys: var(--sl-fg-muted);
+  --sl-ctx-1: #3b82f6;
+  --sl-ctx-2: #60a5fa;
+  --sl-ctx-3: #93c5fd;
+  --sl-ctx-warn-1: #f59e0b;
+  --sl-ctx-warn-2: #fbbf24;
+  --sl-ctx-warn-3: #fde68a;
+  --sl-ctx-crit-1: #ef4444;
+  --sl-ctx-crit-2: #f87171;
+  --sl-ctx-crit-3: #fca5a5;
+  --sl-ctx-msg: var(--sl-ctx-1);
+  --sl-ctx-tools: var(--sl-ctx-2);
+  --sl-ctx-sys: var(--sl-ctx-3);
   --sl-ctx-free: color-mix(in srgb, var(--sl-fg) 18%, transparent);
 
   --sl-diff-add: var(--sl-success);
@@ -117,7 +128,7 @@
   --sl-sb-row-pr: var(--sl-row-px);
   --sl-sb-dot-sz: 8px;
 
-  --sl-r-2xs: 3px;
+  --sl-r-2xs: 2px;
   --sl-r-xs: 4px;
   --sl-r-sm: 6px;
   --sl-r-md: 8px;
@@ -171,6 +182,15 @@
   --sl-info: #0284c7;
   --sl-purple: #7c3aed;
   --sl-brand-claude: #c25d3c;
+  --sl-ctx-1: #2563eb;
+  --sl-ctx-2: #3b82f6;
+  --sl-ctx-3: #60a5fa;
+  --sl-ctx-warn-1: #d97706;
+  --sl-ctx-warn-2: #f59e0b;
+  --sl-ctx-warn-3: #fbbf24;
+  --sl-ctx-crit-1: #dc2626;
+  --sl-ctx-crit-2: #ef4444;
+  --sl-ctx-crit-3: #f87171;
   --sl-scrim: rgba(15, 23, 42, 0.28);
   --sl-surface-hover: color-mix(in srgb, var(--sl-fg) 5%, transparent);
   --sl-surface-active: color-mix(in srgb, var(--sl-fg) 9%, transparent);

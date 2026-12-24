@@ -7,7 +7,7 @@ import type {
   PulseQuotaWindow,
   PulseSnapshot,
 } from '../../shared/protocol';
-import { Button, Divider, MetaText, Popover, ProgressBar } from '../../ui/kit';
+import { Divider, MetaText, Popover, ProgressBar } from '../../ui/kit';
 import type { Tone } from '../../ui/kit';
 import { formatResetRelative } from './collector';
 
@@ -21,8 +21,7 @@ export interface PulsePopoverViewProps {
   anchor: DOMRect | null;
 }
 
-const POPOVER_WIDTH = 296;
-const COMPACT_SHOW_THRESHOLD = 0.75;
+const POPOVER_WIDTH = 308;
 const QUOTA_WARN_THRESHOLD = 0.25;
 const QUOTA_DANGER_THRESHOLD = 0.1;
 
@@ -159,19 +158,35 @@ export function PulsePopoverView({
   const quotas = snapshot?.quotas ?? [];
   const fraction = ctx ? clamp(ctx.fraction, 0, 1) : 0;
   const ctxPct = Math.round(fraction * 100);
-  const showCompact = ctx !== null && fraction >= COMPACT_SHOW_THRESHOLD;
+  const ctxLevel = ctxPct >= 88 ? 'crit' : ctxPct >= 75 ? 'warn' : 'normal';
   const rows = ctx ? buildLegendRows(ctx.breakdown, ctx.usedTokens, ctx.maxTokens, lang) : [];
   const barSegments = rows.slice(0, 3);
 
   return (
     <Popover anchor={anchor} width={POPOVER_WIDTH} onClose={onClose}>
-      <div class="sl-ctx-popover">
+      <div class="sl-ctx-popover" data-level={ctxLevel}>
         <div class="sl-ctx-section">
           <div class="sl-ctx-head">
             <span class="sl-ctx-title">{t(lang, 'overview.context')}</span>
             {ctx ? (
-              <span class="sl-ctx-summary">
-                {`${formatTokenCount(ctx.usedTokens, { lower: true })} / ${formatTokenCount(ctx.maxTokens, { lower: true })} (${ctxPct}%)`}
+              <span
+                class="sl-ctx-head-right"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}
+              >
+                <span class="sl-ctx-summary">
+                  {`${formatTokenCount(ctx.usedTokens, { lower: true })} / ${formatTokenCount(ctx.maxTokens, { lower: true })} (${ctxPct}%)`}
+                </span>
+                {ctx.usedTokens > 0 ? (
+                  <button
+                    type="button"
+                    class="sl-ctx-cmp-pill"
+                    title={t(lang, 'overview.compact')}
+                    style={{ flexShrink: 0 }}
+                    onClick={onCompact}
+                  >
+                    /compact
+                  </button>
+                ) : null}
               </span>
             ) : null}
           </div>
@@ -205,19 +220,12 @@ export function PulsePopoverView({
                     </span>
                     <span class="sl-ctx-legend-vals">
                       <span>{formatTokenCount(item.tokens, { lower: true })}</span>
-                      <span class="sl-ctx-pct">{`${Math.round(item.pct)}%`}</span>
+                      <span class="sl-ctx-pct">{`${item.pct.toFixed(1)}%`}</span>
                     </span>
                   </div>
                 ))}
               </div>
-              {showCompact ? (
-                <div class="sl-ctx-compact">
-                  <Button variant="secondary" size="sm" onClick={onCompact}>
-                    {t(lang, 'overview.compact')}
-                  </Button>
-                  {compactNotice ? <MetaText>{compactNotice}</MetaText> : null}
-                </div>
-              ) : null}
+              {compactNotice ? <MetaText>{compactNotice}</MetaText> : null}
             </>
           ) : (
             <MetaText>{t(lang, loading ? 'overview.readingContext' : 'overview.noActiveChat')}</MetaText>

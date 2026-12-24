@@ -14,6 +14,7 @@
     "build": "node tools/build.mjs",
     "test": "node --test test/*.test.mjs",
     "check": "npm run typecheck && npm run lint:design && npm run build && npm test",
+    "smoke:live": "node tools/smoke-live-cdp.mjs",
     "dev": "node dist/daemon.mjs --watch",
     "inject": "node dist/daemon.mjs --once",
     "remove": "node dist/daemon.mjs --remove",

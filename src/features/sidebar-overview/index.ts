@@ -14,6 +14,8 @@ const ATTN_SEL = `${HOST_SEL.attentionDot}, .agy-row-status > span.relative`;
 
 const ROW_ATTR = 'data-slate-v2-row';
 const HIDDEN_ATTR = 'data-slate-v2-hidden';
+const PROJ_CHILD_ATTR = 'data-slate-v2-proj-child';
+const PROJ_CHILD_LAST_ATTR = 'data-slate-v2-proj-child-last';
 const OV_PAD_ATTR = 'data-slate-v2-ov-pad';
 const OV_PAD_VAR = '--sl-ov-pad';
 const OV_ICO_ATTR = 'data-slate-v2-ov-ico';
@@ -63,8 +65,15 @@ interface RowPlan {
   hide: boolean;
 }
 
+interface ProjChildPlan {
+  el: HTMLElement;
+  isChild: boolean;
+  isLast: boolean;
+}
+
 interface RowsMeasure {
   plans: RowPlan[];
+  projPlans: ProjChildPlan[];
   nextHoldDelayMs: number;
 }
 
@@ -255,6 +264,13 @@ function clearRowAttrs(): void {
     el.hidden = false;
     el.removeAttribute(HIDDEN_ATTR);
   }
+  const projChildren = document.querySelectorAll(`[${PROJ_CHILD_ATTR}], [${PROJ_CHILD_LAST_ATTR}]`);
+  for (let i = 0; i < projChildren.length; i += 1) {
+    const el = projChildren[i];
+    if (!el) continue;
+    el.removeAttribute(PROJ_CHILD_ATTR);
+    el.removeAttribute(PROJ_CHILD_LAST_ATTR);
+  }
 }
 
 function clearOverviewPads(): void {
@@ -352,6 +368,7 @@ export function createSidebarOverviewModule(): SlateModule {
     ctxEmbed.body.hidden = !ctxExpanded;
 
     if (!snap) {
+      ctxEmbed.root.removeAttribute('data-level');
       ctxEmbed.meta.textContent = '';
       const empty = document.createElement('div');
       empty.className = 'sv2-ov-empty';
@@ -365,12 +382,13 @@ export function createSidebarOverviewModule(): SlateModule {
 
     const fraction = clamp(snap.fraction, 0, 1);
     const pct = Math.round(fraction * 100);
-    const tone =
+    const level =
       fraction >= CTX_DANGER_FRACTION
-        ? 'danger'
+        ? 'crit'
         : fraction >= CTX_WARN_FRACTION
-          ? 'warning'
-          : null;
+          ? 'warn'
+          : 'normal';
+    ctxEmbed.root.setAttribute('data-level', level);
     ctxEmbed.meta.textContent = `${formatTokenCount(snap.usedTokens, { lower: true })} / ${formatTokenCount(snap.maxTokens, { lower: true })} (${pct}%)`;
 
     const segments = computeContextSegments(snap);
@@ -387,7 +405,6 @@ export function createSidebarOverviewModule(): SlateModule {
       const span = document.createElement('span');
       span.className = 'sv2-ov-ctx-seg';
       span.setAttribute('data-seg', seg.id);
-      if (tone) span.setAttribute('data-tone', tone);
       span.style.width = `${seg.pct}%`;
       bar.appendChild(span);
     }
@@ -825,9 +842,42 @@ export function createSidebarOverviewModule(): SlateModule {
             plans.push({ el: row, next, hide });
           }
         }
-        return { plans, nextHoldDelayMs };
+
+        const indexedNodes = document.querySelectorAll<HTMLElement>(`${HOST_SEL.sidebar} [data-index]`);
+        const entries: Array<{ el: HTMLElement; idx: number; isChild: boolean }> = [];
+        for (let i = 0; i < indexedNodes.length; i += 1) {
+          const item = indexedNodes[i];
+          if (!item) continue;
+          const idxRaw = item.getAttribute('data-index');
+          const idx = idxRaw !== null && idxRaw.trim() !== '' ? Number(idxRaw) : Number.NaN;
+          if (!Number.isFinite(idx)) continue;
+          const first = item.firstElementChild;
+          const isChild =
+            first instanceof HTMLElement &&
+            !item.hidden &&
+            first.getBoundingClientRect().left - item.getBoundingClientRect().left >= 12;
+          entries.push({ el: item, idx, isChild });
+        }
+        entries.sort((a, b) => a.idx - b.idx);
+
+        const projPlans: ProjChildPlan[] = [];
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i];
+          if (!entry) continue;
+          const nextEntry = entries[i + 1];
+          const isLast =
+            entry.isChild &&
+            (!nextEntry || !nextEntry.isChild || nextEntry.idx !== entry.idx + 1);
+          const curChild = entry.el.getAttribute(PROJ_CHILD_ATTR) === '1';
+          const curLast = entry.el.getAttribute(PROJ_CHILD_LAST_ATTR) === '1';
+          if (curChild !== entry.isChild || curLast !== isLast) {
+            projPlans.push({ el: entry.el, isChild: entry.isChild, isLast });
+          }
+        }
+
+        return { plans, projPlans, nextHoldDelayMs };
       },
-      write: ({ plans, nextHoldDelayMs }) => {
+      write: ({ plans, projPlans, nextHoldDelayMs }) => {
         if (!mounted || !config?.sidebarPolish) return;
         for (let i = 0; i < plans.length; i += 1) {
           const plan = plans[i];
@@ -849,6 +899,24 @@ export function createSidebarOverviewModule(): SlateModule {
           } else if (plan.el.hasAttribute(HIDDEN_ATTR)) {
             plan.el.hidden = false;
             plan.el.removeAttribute(HIDDEN_ATTR);
+          }
+        }
+        for (let i = 0; i < projPlans.length; i += 1) {
+          const plan = projPlans[i];
+          if (!plan || !plan.el.isConnected) continue;
+          if (plan.isChild) {
+            if (plan.el.getAttribute(PROJ_CHILD_ATTR) !== '1') {
+              plan.el.setAttribute(PROJ_CHILD_ATTR, '1');
+            }
+          } else if (plan.el.hasAttribute(PROJ_CHILD_ATTR)) {
+            plan.el.removeAttribute(PROJ_CHILD_ATTR);
+          }
+          if (plan.isLast) {
+            if (plan.el.getAttribute(PROJ_CHILD_LAST_ATTR) !== '1') {
+              plan.el.setAttribute(PROJ_CHILD_LAST_ATTR, '1');
+            }
+          } else if (plan.el.hasAttribute(PROJ_CHILD_LAST_ATTR)) {
+            plan.el.removeAttribute(PROJ_CHILD_LAST_ATTR);
           }
         }
         clearRunHoldTimer();
