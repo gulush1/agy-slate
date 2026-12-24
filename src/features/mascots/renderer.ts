@@ -1638,27 +1638,31 @@ export function createMascotStage(
     setStageBounds(width, minSafeX);
   };
 
+  const haltActors = (): void => {
+    stopTicker();
+    particles.length = 0;
+    releaseFxCanvas();
+    const now = performance.now();
+    for (const pet of actors.values()) {
+      pet.cancelDrag?.();
+      if (pet.inFlight) {
+        pet.inFlight = false;
+        pet.vx = 0;
+        pet.vy = 0;
+        pet.rotDeg = 0;
+        pet.y = 0;
+        applyActorDomTransform(pet, false, now);
+      }
+    }
+    stopActiveRaf();
+  };
+
   const setPaused = (nextPaused: boolean): void => {
     if (paused === nextPaused) return;
     paused = nextPaused;
     if (paused) {
       root.dataset.slateV2Paused = '1';
-      stopTicker();
-      stopActiveRaf();
-      particles.length = 0;
-      releaseFxCanvas();
-      const now = performance.now();
-      for (const pet of actors.values()) {
-        pet.cancelDrag?.();
-        if (pet.inFlight) {
-          pet.inFlight = false;
-          pet.vx = 0;
-          pet.vy = 0;
-          pet.rotDeg = 0;
-          pet.y = 0;
-          applyActorDomTransform(pet, false, now);
-        }
-      }
+      haltActors();
     } else {
       delete root.dataset.slateV2Paused;
       const now = performance.now();
@@ -1723,11 +1727,7 @@ export function createMascotStage(
 
   const onVisibilityChange = (): void => {
     if (isDocHidden()) {
-      stopTicker();
-      stopActiveRaf();
-      particles.length = 0;
-      releaseFxCanvas();
-      for (const pet of actors.values()) pet.cancelDrag?.();
+      haltActors();
       return;
     }
     if (!paused && actors.size > 0) {

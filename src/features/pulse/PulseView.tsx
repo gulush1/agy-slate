@@ -169,10 +169,7 @@ export function PulsePopoverView({
           <div class="sl-ctx-head">
             <span class="sl-ctx-title">{t(lang, 'overview.context')}</span>
             {ctx ? (
-              <span
-                class="sl-ctx-head-right"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}
-              >
+              <span class="sl-ctx-head-right">
                 <span class="sl-ctx-summary">
                   {`${formatTokenCount(ctx.usedTokens, { lower: true })} / ${formatTokenCount(ctx.maxTokens, { lower: true })} (${ctxPct}%)`}
                 </span>
@@ -181,7 +178,6 @@ export function PulsePopoverView({
                     type="button"
                     class="sl-ctx-cmp-pill"
                     title={t(lang, 'overview.compact')}
-                    style={{ flexShrink: 0 }}
                     onClick={onCompact}
                   >
                     /compact

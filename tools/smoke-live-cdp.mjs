@@ -116,6 +116,11 @@ class MiniCdp {
   }
 
   close() {
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error('CDP session closed'));
+    }
+    this.pending.clear();
     try { this.ws?.close(); } catch { /* noop */ }
   }
 }
@@ -552,10 +557,10 @@ async function main() {
   }
 
   const cdp = new MiniCdp(target.webSocketDebuggerUrl);
-  await cdp.connect();
   let data;
   const overlays = { modelSelector: null, addContext: null, pulsePopover: null };
   try {
+    await cdp.connect();
     const readyExpr = `(() => {
       const api = window.__slateV2;
       const expected = ${JSON.stringify(expectedHash)};
