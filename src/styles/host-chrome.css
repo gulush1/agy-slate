@@ -4,6 +4,7 @@ html[data-slate-v2="1"] {
  & [data-testid="conversation-view"] {
   transition:none!important;
   &[data-slate-v2-ov-pad="1"] {padding-right:var(--sl-ov-pad,0px)!important;box-sizing:border-box!important}
+  & > div.px-4 {padding-inline:0!important}
   & [data-testid="agent-input-box"] {padding-inline:var(--sl-chat-px)!important;box-sizing:border-box!important}
   & [data-testid="overlay-scrollbar"] {display:none!important;pointer-events:none!important}
  }
@@ -51,6 +52,7 @@ html[data-slate-v2="1"] {
   &,& > div.relative.w-full > div.w-full.rounded-lg {border-radius:var(--sl-r-lg)!important}
  }
  &[data-slate-v2-composer="1"] {
+  & .surface-composer:not(.agy-floating-composer-pill .surface-composer) {padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important}
   & .surface-composer-card:not(.agy-floating-composer-pill .surface-composer-card) {
    overflow:visible!important;z-index:auto!important;transition:none!important;
    &,& > div.relative.w-full {position:relative!important;display:flex!important;flex-direction:column!important;gap:var(--sl-s-2)!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important}
