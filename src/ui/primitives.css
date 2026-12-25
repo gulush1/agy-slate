@@ -596,7 +596,7 @@
   gap: var(--sl-s-1);
   padding: 2px var(--sl-s-2);
   border: 1px solid var(--sl-bd);
-  border-radius: var(--sl-r-pill);
+  border-radius: var(--sl-r-sm);
   background: var(--sl-muted-bg);
   color: var(--sl-fg-2);
   font-size: var(--sl-text-xs);
@@ -1202,7 +1202,7 @@
   flex: 0 0 auto;
   height: 20px;
   padding: 0 7px;
-  border-radius: var(--sl-r-pill);
+  border-radius: var(--sl-r-xs);
   border: 1px solid var(--sl-warning-bd);
   background: var(--sl-warning-soft);
   color: var(--sl-warning);
@@ -2250,7 +2250,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid var(--sl-bd-subtle);
-  border-radius: var(--sl-r-pill);
+  border-radius: var(--sl-r-md);
   background: var(--sl-popup-bg);
   color: var(--sl-fg-2);
   box-shadow: var(--sl-shadow-sm);
