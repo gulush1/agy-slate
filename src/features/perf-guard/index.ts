@@ -7,7 +7,6 @@ const PO_ATTR = 'data-slate-v2-po';
 const PO_CLASS_MARKER = 'has-data-[popup-open]';
 const PO_EXTRA_HOST_SEL = `${HOST_SEL.sidebarRow}, [data-testid="project-header-container"]`;
 const NATIVE_SCROLLBAR_ATTR = 'data-native-scrollbar';
-const NATIVE_SCROLLBAR_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.sidebar}`;
 const OVERLAY_SCROLLBAR_SEL = '[data-testid="overlay-scrollbar"], [data-overlay-scrollbar-track]';
 const STEP_PLAN_CHIP_SEL = '[data-testid="step-plan-chip"]';
 const UNFOLD_TRIGGER_SEL = `${HOST_SEL.workedFor}, ${STEP_PLAN_CHIP_SEL}`;
@@ -22,8 +21,8 @@ const STREAM_PROSE_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}
 const SIDEBAR_PREARM_EXCLUDE_SEL =
   '[data-testid="conversation-kebab"], .agy-row-actions, input, textarea, [contenteditable="true"]';
 
-const WF_BATCH_LIMIT_VEIL = 24;
-const WF_BATCH_LIMIT_LIVE = 8;
+const WF_BATCH_LIMIT_VEIL = 6;
+const WF_BATCH_LIMIT_LIVE = 4;
 const WF_BATCH_COOLDOWN_MS = 40;
 const WF_CLICK_COOLDOWN_MS = 250;
 const WF_MAX_CLICKS = 8;
@@ -147,52 +146,28 @@ export function createPerfGuardModule(): SlateModule {
   let wheelGuardX = -9999;
   let wheelGuardY = -9999;
 
-  const pruneDetachedNativeScrollbars = (): void => {
-    for (const el of Array.from(stampedNativeScrollbars)) {
-      if (!el.isConnected) {
-        el.removeAttribute(NATIVE_SCROLLBAR_ATTR);
-        stampedNativeScrollbars.delete(el);
-      }
-    }
-  };
-
   const syncNativeScrollbarsNow = (): void => {
     if (!mounted || !config?.perfGuard) return;
-    pruneDetachedNativeScrollbars();
-    const nodes = document.querySelectorAll(NATIVE_SCROLLBAR_SEL);
-    for (let i = 0; i < nodes.length; i += 1) {
-      const el = nodes[i];
-      if (el && !el.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
-        el.setAttribute(NATIVE_SCROLLBAR_ATTR, '1');
-        stampedNativeScrollbars.add(el);
-      }
+    const body = document.body;
+    if (body && !body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+      body.setAttribute(NATIVE_SCROLLBAR_ATTR, '1');
+      stampedNativeScrollbars.add(body);
     }
   };
 
   const scheduleNativeScrollbarSync = (): void => {
     if (!ctx || !mounted || !config?.perfGuard) return;
-    ctx.scheduler.schedule<Element[]>({
+    ctx.scheduler.schedule<HTMLElement | null>({
       id: JOB_NATIVE_SB,
       read: () => {
-        const out: Element[] = [];
-        const nodes = document.querySelectorAll(NATIVE_SCROLLBAR_SEL);
-        for (let i = 0; i < nodes.length; i += 1) {
-          const el = nodes[i];
-          if (el && !el.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
-            out.push(el);
-          }
-        }
-        return out;
+        const body = document.body;
+        return body && !body.hasAttribute(NATIVE_SCROLLBAR_ATTR) ? body : null;
       },
-      write: (targets) => {
-        if (!mounted || !config?.perfGuard) return;
-        pruneDetachedNativeScrollbars();
-        for (let i = 0; i < targets.length; i += 1) {
-          const el = targets[i];
-          if (el && el.isConnected && !el.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
-            el.setAttribute(NATIVE_SCROLLBAR_ATTR, '1');
-            stampedNativeScrollbars.add(el);
-          }
+      write: (body) => {
+        if (!mounted || !config?.perfGuard || !body || !body.isConnected) return;
+        if (!body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+          body.setAttribute(NATIVE_SCROLLBAR_ATTR, '1');
+          stampedNativeScrollbars.add(body);
         }
       },
     });
@@ -879,14 +854,16 @@ export function createPerfGuardModule(): SlateModule {
       if (document.styleSheets.length !== lastSheetCount || adoptedLen !== lastAdoptedCount) {
         needCss = true;
       }
+      if (document.body && !document.body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+        needNativeSb = true;
+      }
     }
 
     for (let i = 0; i < records.length; i += 1) {
       const record = records[i];
       if (!record) continue;
       const target = record.target instanceof Element ? record.target : record.target.parentElement;
-      const vpAncestor = target ? target.closest(HOST_SEL.autoscrollViewport) : null;
-      const inViewport = vpAncestor !== null;
+      const inViewport = target !== null && target.closest(HOST_SEL.autoscrollViewport) !== null;
 
       if (config.perfGuard && record.type === 'attributes' && record.attributeName === 'data-popup-open') {
         if (inViewport && target && target.closest(STREAM_PROSE_SEL) !== null) {
@@ -943,23 +920,6 @@ export function createPerfGuardModule(): SlateModule {
       }
       if (record.type === 'childList') {
         const inStreamProse = inViewport && target !== null && target.closest(STREAM_PROSE_SEL) !== null;
-
-        if (config.perfGuard && !needNativeSb && record.addedNodes.length > 0) {
-          if (vpAncestor && !vpAncestor.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
-            needNativeSb = true;
-          } else if (!inViewport) {
-            for (let j = 0; j < record.addedNodes.length; j += 1) {
-              const node = record.addedNodes[j];
-              if (
-                node instanceof Element &&
-                (node.matches(NATIVE_SCROLLBAR_SEL) || node.querySelector(NATIVE_SCROLLBAR_SEL) !== null)
-              ) {
-                needNativeSb = true;
-                break;
-              }
-            }
-          }
-        }
 
         if (config.perfGuard && !needCss) {
           if (record.target === document.head || (target && target.tagName === 'STYLE')) {
@@ -1048,7 +1008,9 @@ export function createPerfGuardModule(): SlateModule {
     const nextChatId = getActiveConversationId();
     lastChatId = nextChatId;
     if (config.perfGuard) {
-      scheduleNativeScrollbarSync();
+      if (document.body && !document.body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+        scheduleNativeScrollbarSync();
+      }
       scheduleCssSync();
     }
     if (CHAT_ROUTE_RE.test(window.location.pathname) || nextChatId !== null) {

@@ -58,19 +58,25 @@ const SIDEBAR_TOUCH_SEL = `${HOST_SEL.sidebar}, ${HOST_SEL.sidebarRow}`;
 const OVERVIEW_TOUCH_SEL = `${HOST_SEL.overviewPanelHost}, ${HOST_SEL.overviewPanel}, ${HOST_SEL.overviewGutter}, ${HOST_SEL.conversationView}`;
 
 function mutationNodesTouch(record: MutationRecord, selector: string): boolean {
-  for (let i = 0; i < record.addedNodes.length; i += 1) {
-    const n = record.addedNodes[i];
-    if (n instanceof Element && (n.matches(selector) || n.querySelector(selector) !== null)) {
-      return true;
-    }
-  }
-  for (let i = 0; i < record.removedNodes.length; i += 1) {
-    const n = record.removedNodes[i];
-    if (n instanceof Element && (n.matches(selector) || n.querySelector(selector) !== null)) {
-      return true;
+  for (let p = 0; p < 2; p += 1) {
+    const list = p === 0 ? record.addedNodes : record.removedNodes;
+    for (let i = 0; i < list.length; i += 1) {
+      const n = list[i];
+      if (n instanceof Element && (n.matches(selector) || n.querySelector(selector) !== null)) {
+        return true;
+      }
     }
   }
   return false;
+}
+
+function makeEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  return node;
 }
 
 const SEG_LABEL_KEYS: Record<CtxSegId, string> = {
@@ -179,14 +185,6 @@ function isPanelVisible(panel: HTMLElement): boolean {
   );
 }
 
-function measureGutterWidth(gutter: Element | null): number {
-  if (!(gutter instanceof HTMLElement) || !isPanelVisible(gutter)) {
-    return 0;
-  }
-  const rect = gutter.getBoundingClientRect();
-  return rect.width >= 1 ? Math.round(rect.width) : 0;
-}
-
 function formatShortSwarmModel(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -217,14 +215,18 @@ function formatShortSwarmModel(raw: string): string {
 
 function createChevronSvg(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', 'sv2-ov-chev');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
+  for (const [k, v] of [
+    ['class', 'sv2-ov-chev'],
+    ['viewBox', '0 0 24 24'],
+    ['fill', 'none'],
+    ['stroke', 'currentColor'],
+    ['stroke-width', '2'],
+    ['stroke-linecap', 'round'],
+    ['stroke-linejoin', 'round'],
+    ['aria-hidden', 'true'],
+  ] as const) {
+    svg.setAttribute(k, v);
+  }
   const path = document.createElementNS(SVG_NS, 'path');
   path.setAttribute('d', 'm9 18 6-6-6-6');
   svg.appendChild(path);
@@ -242,27 +244,23 @@ function createEmbedShell(
   meta: HTMLSpanElement;
   body: HTMLDivElement;
 } {
-  const root = document.createElement('div');
-  root.className = 'p-1 sv2-ov-embed';
+  const root = makeEl('div', 'p-1 sv2-ov-embed');
   root.setAttribute(OV_EMBED_ATTR, kind);
 
-  const trigger = document.createElement('button');
+  const trigger = makeEl('button', 'sv2-ov-trigger');
   trigger.type = 'button';
-  trigger.className = 'sv2-ov-trigger';
   trigger.setAttribute(OV_ICO_ATTR, kind);
   trigger.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   trigger.addEventListener('click', onToggle);
 
-  const label = document.createElement('span');
-  const meta = document.createElement('span');
-  meta.className = 'sv2-ov-meta';
+  const label = makeEl('span');
+  const meta = makeEl('span', 'sv2-ov-meta');
 
   trigger.appendChild(label);
   trigger.appendChild(meta);
   trigger.appendChild(createChevronSvg());
 
-  const body = document.createElement('div');
-  body.className = 'sv2-ov-body';
+  const body = makeEl('div', 'sv2-ov-body');
   body.hidden = !expanded;
 
   root.appendChild(trigger);
@@ -364,6 +362,9 @@ export function createSidebarOverviewModule(): SlateModule {
   let releasePulse: (() => void) | null = null;
 
   let lastOvWidths = new WeakMap<HTMLElement, number>();
+  let gutterObserver: ResizeObserver | null = null;
+  let gutterWidths = new WeakMap<Element, number>();
+  let observedGutters = new WeakSet<Element>();
   let lastRunningAt = new WeakMap<Element, number>();
   let lastRowCid = new WeakMap<Element, string>();
   let runHoldTimer = 0;
@@ -409,6 +410,55 @@ export function createSidebarOverviewModule(): SlateModule {
     document.documentElement.removeAttribute(OV_STEALTH_ATTR);
   };
 
+  const resetGutterObserver = (): void => {
+    if (gutterObserver) {
+      gutterObserver.disconnect();
+      gutterObserver = null;
+    }
+    gutterWidths = new WeakMap<Element, number>();
+    observedGutters = new WeakSet<Element>();
+  };
+
+  const ensureGutterObserver = (): ResizeObserver | null => {
+    if (gutterObserver || typeof ResizeObserver !== 'function') return gutterObserver;
+    gutterObserver = new ResizeObserver((entries) => {
+      if (!mounted || !config?.flatOverview) return;
+      let changed = false;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i];
+        if (!entry) continue;
+        const rawWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+        const next = rawWidth >= 1 ? Math.round(rawWidth) : 0;
+        if (gutterWidths.get(entry.target) !== next) {
+          gutterWidths.set(entry.target, next);
+          changed = true;
+        }
+      }
+      if (changed) {
+        scheduleOverview();
+      }
+    });
+    return gutterObserver;
+  };
+
+  const measureGutterWidth = (gutter: Element | null): number => {
+    if (!(gutter instanceof HTMLElement) || !isPanelVisible(gutter)) {
+      return 0;
+    }
+    const observer = ensureGutterObserver();
+    if (observer && !observedGutters.has(gutter)) {
+      observer.observe(gutter);
+      observedGutters.add(gutter);
+    }
+    if (gutterWidths.has(gutter)) {
+      return gutterWidths.get(gutter) ?? 0;
+    }
+    const rect = gutter.getBoundingClientRect();
+    const width = rect.width >= 1 ? Math.round(rect.width) : 0;
+    gutterWidths.set(gutter, width);
+    return width;
+  };
+
   const renderContextEmbed = (): void => {
     if (!ctxEmbed || !ctx) return;
     const lang = ctx.getLanguage();
@@ -421,8 +471,7 @@ export function createSidebarOverviewModule(): SlateModule {
     if (!snap) {
       ctxEmbed.root.removeAttribute('data-level');
       ctxEmbed.meta.textContent = '';
-      const empty = document.createElement('div');
-      empty.className = 'sv2-ov-empty';
+      const empty = makeEl('div', 'sv2-ov-empty');
       empty.textContent =
         pulseSnapshot && pulseSnapshot.updatedAt > 0
           ? t(lang, 'overview.noActiveChat')
@@ -443,8 +492,7 @@ export function createSidebarOverviewModule(): SlateModule {
     ctxEmbed.meta.textContent = `${formatTokenCount(snap.usedTokens, { lower: true })} / ${formatTokenCount(snap.maxTokens, { lower: true })} (${pct}%)`;
 
     const segments = computeContextSegments(snap);
-    const bar = document.createElement('div');
-    bar.className = 'sv2-ov-ctx-bar';
+    const bar = makeEl('div', 'sv2-ov-ctx-bar');
     bar.setAttribute('role', 'progressbar');
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
@@ -453,36 +501,29 @@ export function createSidebarOverviewModule(): SlateModule {
     for (let i = 0; i < 3; i += 1) {
       const seg = segments[i];
       if (!seg || seg.pct <= 0) continue;
-      const span = document.createElement('span');
-      span.className = 'sv2-ov-ctx-seg';
+      const span = makeEl('span', 'sv2-ov-ctx-seg');
       span.setAttribute('data-seg', seg.id);
       span.style.width = `${seg.pct}%`;
       bar.appendChild(span);
     }
 
-    const list = document.createElement('div');
-    list.className = 'sv2-ov-ctx-list';
+    const list = makeEl('div', 'sv2-ov-ctx-list');
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i];
       if (!seg) continue;
-      const row = document.createElement('div');
-      row.className = 'sv2-ov-ctx-row';
+      const row = makeEl('div', 'sv2-ov-ctx-row');
 
-      const dot = document.createElement('span');
-      dot.className = 'sv2-ov-ctx-dot';
+      const dot = makeEl('span', 'sv2-ov-ctx-dot');
       dot.setAttribute('data-seg', seg.id);
       dot.setAttribute('aria-hidden', 'true');
 
-      const labelEl = document.createElement('span');
-      labelEl.className = 'sv2-ov-ctx-label';
+      const labelEl = makeEl('span', 'sv2-ov-ctx-label');
       labelEl.textContent = t(lang, SEG_LABEL_KEYS[seg.id]);
 
-      const tokensEl = document.createElement('span');
-      tokensEl.className = 'sv2-ov-ctx-tokens';
+      const tokensEl = makeEl('span', 'sv2-ov-ctx-tokens');
       tokensEl.textContent = formatTokenCount(seg.tokens, { lower: true });
 
-      const pctEl = document.createElement('span');
-      pctEl.className = 'sv2-ov-ctx-pct';
+      const pctEl = makeEl('span', 'sv2-ov-ctx-pct');
       pctEl.textContent = `${Math.round(seg.pct)}%`;
 
       row.appendChild(dot);
@@ -550,15 +591,12 @@ export function createSidebarOverviewModule(): SlateModule {
     swarmEmbed.trigger.setAttribute('aria-expanded', swarmExpanded ? 'true' : 'false');
     swarmEmbed.body.hidden = !swarmExpanded;
 
-    const head = document.createElement('div');
-    head.className = 'sv2-ov-swm-head';
+    const head = makeEl('div', 'sv2-ov-swm-head');
 
-    const title = document.createElement('span');
-    title.className = 'sv2-ov-swm-title';
+    const title = makeEl('span', 'sv2-ov-swm-title');
     title.textContent = snap.title || t(lang, 'overview.swarm');
 
-    const live = document.createElement('span');
-    live.className = 'sv2-ov-swm-live';
+    const live = makeEl('span', 'sv2-ov-swm-live');
     if (snap.liveCount > 0) {
       live.setAttribute('data-live', '1');
       live.textContent = t(lang, 'overview.swarm.live', { count: snap.liveCount });
@@ -583,71 +621,46 @@ export function createSidebarOverviewModule(): SlateModule {
       else if (w.state === 'error') segCounts.error += 1;
     }
 
-    const bar = document.createElement('div');
-    bar.className = 'sv2-ov-swm-bar';
+    const bar = makeEl('div', 'sv2-ov-swm-bar');
+    const addSwmSeg = (kind: 'done' | 'working' | 'waiting' | 'error', pct: number): void => {
+      if (pct <= 0) return;
+      const seg = makeEl('span', 'sv2-ov-swm-seg');
+      seg.setAttribute('data-seg', kind);
+      seg.style.width = `${pct}%`;
+      bar.appendChild(seg);
+    };
     if (snap.totalTasks > 0) {
       const donePct = clamp((snap.doneTasks / snap.totalTasks) * 100, 0, 100);
-      if (donePct > 0) {
-        const doneSeg = document.createElement('span');
-        doneSeg.className = 'sv2-ov-swm-seg';
-        doneSeg.setAttribute('data-seg', 'done');
-        doneSeg.style.width = `${donePct}%`;
-        bar.appendChild(doneSeg);
-      }
+      addSwmSeg('done', donePct);
       const remPct = Math.max(0, 100 - donePct);
       const activeSum = segCounts.working + segCounts.waiting + segCounts.error;
       if (remPct > 0 && activeSum > 0) {
-        const activeEntries: Array<readonly ['working' | 'waiting' | 'error', number]> = [
-          ['working', segCounts.working],
-          ['waiting', segCounts.waiting],
-          ['error', segCounts.error],
-        ];
-        for (const [kind, count] of activeEntries) {
-          if (count <= 0) continue;
-          const seg = document.createElement('span');
-          seg.className = 'sv2-ov-swm-seg';
-          seg.setAttribute('data-seg', kind);
-          seg.style.width = `${(count / activeSum) * remPct}%`;
-          bar.appendChild(seg);
+        for (const kind of ['working', 'waiting', 'error'] as const) {
+          addSwmSeg(kind, (segCounts[kind] / activeSum) * remPct);
         }
       }
       children.push(bar);
     } else {
       const workerTotal = segCounts.done + segCounts.working + segCounts.waiting + segCounts.error;
       if (workerTotal > 0) {
-        const entries: Array<readonly ['done' | 'working' | 'waiting' | 'error', number]> = [
-          ['done', segCounts.done],
-          ['working', segCounts.working],
-          ['waiting', segCounts.waiting],
-          ['error', segCounts.error],
-        ];
-        for (const [kind, count] of entries) {
-          if (count <= 0) continue;
-          const seg = document.createElement('span');
-          seg.className = 'sv2-ov-swm-seg';
-          seg.setAttribute('data-seg', kind);
-          seg.style.width = `${(count / workerTotal) * 100}%`;
-          bar.appendChild(seg);
+        for (const kind of ['done', 'working', 'waiting', 'error'] as const) {
+          addSwmSeg(kind, (segCounts[kind] / workerTotal) * 100);
         }
         children.push(bar);
       }
     }
 
     if (snap.workers.length > 0) {
-      const workersWrap = document.createElement('div');
-      workersWrap.className = 'sv2-ov-swm-workers';
+      const workersWrap = makeEl('div', 'sv2-ov-swm-workers');
       for (let i = 0; i < snap.workers.length; i += 1) {
         const w = snap.workers[i];
         if (!w) continue;
-        const item = document.createElement('div');
-        item.className = 'sv2-ov-swm-worker';
+        const item = makeEl('div', 'sv2-ov-swm-worker');
         item.setAttribute('data-state', w.state);
 
-        const top = document.createElement('div');
-        top.className = 'sv2-ov-swm-worker-top';
+        const top = makeEl('div', 'sv2-ov-swm-worker-top');
 
-        const nameEl = document.createElement('span');
-        nameEl.className = 'sv2-ov-swm-name';
+        const nameEl = makeEl('span', 'sv2-ov-swm-name');
         nameEl.setAttribute('data-state', w.state);
         nameEl.textContent = w.name;
 
@@ -656,8 +669,7 @@ export function createSidebarOverviewModule(): SlateModule {
         if (w.model) {
           const shortModel = formatShortSwarmModel(w.model);
           if (shortModel) {
-            const modelEl = document.createElement('span');
-            modelEl.className = 'sv2-ov-swm-model';
+            const modelEl = makeEl('span', 'sv2-ov-swm-model');
             modelEl.textContent = shortModel;
             if (shortModel !== w.model) {
               modelEl.title = w.model;
@@ -668,8 +680,7 @@ export function createSidebarOverviewModule(): SlateModule {
         item.appendChild(top);
 
         if (w.summary) {
-          const sumEl = document.createElement('div');
-          sumEl.className = 'sv2-ov-swm-summary';
+          const sumEl = makeEl('div', 'sv2-ov-swm-summary');
           sumEl.textContent = w.summary;
           item.appendChild(sumEl);
         }
@@ -679,20 +690,16 @@ export function createSidebarOverviewModule(): SlateModule {
     }
 
     if (snap.groups.length > 0) {
-      const groupsWrap = document.createElement('div');
-      groupsWrap.className = 'sv2-ov-swm-groups';
+      const groupsWrap = makeEl('div', 'sv2-ov-swm-groups');
       for (let i = 0; i < snap.groups.length; i += 1) {
         const g = snap.groups[i];
         if (!g) continue;
-        const row = document.createElement('div');
-        row.className = 'sv2-ov-swm-group';
+        const row = makeEl('div', 'sv2-ov-swm-group');
 
-        const gTitle = document.createElement('span');
-        gTitle.className = 'sv2-ov-swm-group-title';
+        const gTitle = makeEl('span', 'sv2-ov-swm-group-title');
         gTitle.textContent = g.title;
 
-        const gCount = document.createElement('span');
-        gCount.className = 'sv2-ov-swm-group-count';
+        const gCount = makeEl('span', 'sv2-ov-swm-group-count');
         gCount.textContent = `${g.done}/${g.total}`;
 
         row.appendChild(gTitle);
@@ -702,9 +709,8 @@ export function createSidebarOverviewModule(): SlateModule {
       children.push(groupsWrap);
     }
 
-    const openBtn = document.createElement('button');
+    const openBtn = makeEl('button', 'sv2-ov-swm-open');
     openBtn.type = 'button';
-    openBtn.className = 'sv2-ov-swm-open';
     openBtn.textContent = `${t(lang, 'overview.openSwarmBoard')} ↗`;
     openBtn.addEventListener('click', openSwarmBoard);
     children.push(openBtn);
@@ -1259,6 +1265,7 @@ export function createSidebarOverviewModule(): SlateModule {
         scheduleRows();
       }
       if (config.flatOverview) {
+        ensureGutterObserver();
         scheduleOverview();
       }
 
@@ -1300,11 +1307,13 @@ export function createSidebarOverviewModule(): SlateModule {
       }
 
       if (!prev.flatOverview && nextConfig.flatOverview) {
+        ensureGutterObserver();
         scheduleOverview();
       } else if (prev.flatOverview && !nextConfig.flatOverview) {
         ctx?.scheduler.cancel(JOB_OV);
         stopSwarmPoll();
         clearStealth();
+        resetGutterObserver();
         overviewVisible = false;
         detachContextEmbed();
         detachSwarmEmbed();
@@ -1334,6 +1343,7 @@ export function createSidebarOverviewModule(): SlateModule {
       clearRunHoldTimer();
       stopSwarmPoll();
       clearStealth();
+      resetGutterObserver();
       detachPulseStore();
       detachContextEmbed();
       detachSwarmEmbed();

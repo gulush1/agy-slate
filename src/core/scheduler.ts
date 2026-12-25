@@ -68,50 +68,67 @@ function nodeTouchesSelector(node: Node, selector: string): boolean {
 
 function touchesPulseAnchor(record: MutationRecord): boolean {
   if (record.type !== 'childList') return false;
-  for (let i = 0; i < record.addedNodes.length; i += 1) {
-    const node = record.addedNodes[i];
-    if (node && nodeTouchesSelector(node, PULSE_ANCHOR_SEL)) return true;
-  }
-  for (let i = 0; i < record.removedNodes.length; i += 1) {
-    const node = record.removedNodes[i];
-    if (node && nodeTouchesSelector(node, PULSE_ANCHOR_SEL)) return true;
+  for (let p = 0; p < 2; p += 1) {
+    const list = p === 0 ? record.addedNodes : record.removedNodes;
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      if (node && nodeTouchesSelector(node, PULSE_ANCHOR_SEL)) return true;
+    }
   }
   return false;
 }
 
-function isPureTooltipMutation(record: MutationRecord, target: Element): boolean {
-  const portalHost = target.closest(PORTAL_HOST_SEL);
-  if (!portalHost || hasInteractiveContent(portalHost)) return false;
-  if (target.closest(HOST_SEL.tooltipOrHover)) return true;
-  if (record.type === 'attributes') return isTooltipOnlyElement(target);
+function isPureTooltipChildList(record: MutationRecord): boolean {
   if (record.type !== 'childList') return false;
   let sawElement = false;
-  for (let i = 0; i < record.addedNodes.length; i += 1) {
-    const node = record.addedNodes[i];
-    if (!(node instanceof Element)) continue;
-    sawElement = true;
-    if (!isTooltipOnlyElement(node)) return false;
-  }
-  for (let i = 0; i < record.removedNodes.length; i += 1) {
-    const node = record.removedNodes[i];
-    if (!(node instanceof Element)) continue;
-    sawElement = true;
-    if (!isTooltipOnlyElement(node)) return false;
+  for (let p = 0; p < 2; p += 1) {
+    const list = p === 0 ? record.addedNodes : record.removedNodes;
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      if (!(node instanceof Element)) continue;
+      sawElement = true;
+      if (!isTooltipOnlyElement(node)) return false;
+    }
   }
   return sawElement;
 }
 
-function shouldIgnoreMutation(record: MutationRecord): boolean {
-  const target = record.target instanceof Element ? record.target : record.target.parentElement;
-  if (!target) return true;
-  if (target.closest(IGNORED_ROOT_SEL)) return true;
-  if (record.type === 'attributes' && record.attributeName?.startsWith('data-slate-v2')) return true;
-  if (record.type === 'attributes' && record.attributeName === 'data-popup-open') return false;
-  if (target.closest(IGNORED_EDITOR_SEL)) return true;
-  if (target.closest(HOST_SEL.modelSelectorTrigger)) return false;
-  if (record.type === 'characterData') return true;
-  if (target.closest(HOST_SEL.agentInputBox)) return !touchesPulseAnchor(record);
-  return isPureTooltipMutation(record, target);
+function classifyMutationTarget(target: Element): number {
+  if (target.closest(IGNORED_ROOT_SEL)) return 1;
+  if (target.closest(IGNORED_EDITOR_SEL)) return 2;
+  if (target.closest(HOST_SEL.modelSelectorTrigger)) return 3;
+  if (target.closest(HOST_SEL.agentInputBox)) return 4;
+  const portalHost = target.closest(PORTAL_HOST_SEL);
+  if (portalHost && !hasInteractiveContent(portalHost)) {
+    return target.closest(HOST_SEL.tooltipOrHover) ? 5 : 6;
+  }
+  return target.closest(HOST_SEL.autoscrollViewport) ? 7 : 0;
+}
+
+function shouldIgnoreForTarget(record: MutationRecord, target: Element, kind: number): boolean {
+  if (kind === 1) return true;
+  const type = record.type;
+  if (type === 'characterData') return true;
+  const attr = type === 'attributes' ? record.attributeName : null;
+  if (type === 'attributes') {
+    if (attr?.startsWith('data-slate-v2')) return true;
+    if (attr === 'data-popup-open') return false;
+  }
+  if (kind === 2) return true;
+  if (kind === 3) return false;
+  if (kind === 4) return !touchesPulseAnchor(record);
+  if (kind === 5) return true;
+  if (kind === 6) {
+    if (type === 'attributes') {
+      return (
+        (attr === 'style' && target.closest(HOST_SEL.autoscrollViewport) !== null) ||
+        isTooltipOnlyElement(target)
+      );
+    }
+    return isPureTooltipChildList(record);
+  }
+  if (kind === 7) return type === 'attributes' && attr === 'style';
+  return false;
 }
 
 export function createDomScheduler(): DomScheduler {
@@ -180,12 +197,49 @@ export function createDomScheduler(): DomScheduler {
   };
 
   const onMutations = (records: MutationRecord[]): void => {
-    if (records.length === 0) return;
+    const len = records.length;
+    if (len === 0) return;
     const t0 = readPerfNow();
     const filtered: MutationRecord[] = [];
-    for (let i = 0; i < records.length; i += 1) {
+    const targetCache = len > 8 ? new Map<Element, number>() : null;
+    let lastTarget: Element | null = null;
+    let lastTargetKind = 0;
+    let lastTargetType = '';
+    let lastAttrName: string | null = null;
+    let lastIgnored = false;
+
+    for (let i = 0; i < len; i += 1) {
       const record = records[i];
-      if (record && !shouldIgnoreMutation(record)) {
+      if (!record) continue;
+      const rawTarget = record.target;
+      const target = rawTarget instanceof Element ? rawTarget : rawTarget.parentElement;
+      if (!target) continue;
+      const type = record.type;
+      const attr = type === 'attributes' ? record.attributeName : null;
+      if (target === lastTarget) {
+        if (lastTargetKind === 1 || (lastTargetKind === 2 && attr !== 'data-popup-open')) {
+          continue;
+        }
+        if (type === 'attributes' && lastTargetType === 'attributes' && attr === lastAttrName) {
+          if (!lastIgnored) {
+            filtered.push(record);
+          }
+          continue;
+        }
+      } else {
+        let kind = targetCache?.get(target);
+        if (kind === undefined) {
+          kind = classifyMutationTarget(target);
+          targetCache?.set(target, kind);
+        }
+        lastTarget = target;
+        lastTargetKind = kind;
+      }
+      const ignored = shouldIgnoreForTarget(record, target, lastTargetKind);
+      lastTargetType = type;
+      lastAttrName = attr;
+      lastIgnored = ignored;
+      if (!ignored) {
         filtered.push(record);
       }
     }
@@ -264,7 +318,6 @@ export function createDomScheduler(): DomScheduler {
       observer.observe(document.body, {
         childList: true,
         subtree: true,
-        characterData: true,
         attributes: true,
         attributeFilter: OBSERVED_ATTRS,
       });
