@@ -10,13 +10,14 @@ const THINKING_SPARK_CLASS = 'sv2-thinking-spark';
 const MODEL_ROW_SEL = '[role="menuitem"], [role="option"], button';
 const MODEL_ROW_RE = /orchestrator|gemini|claude|sonnet|opus|haiku|gpt|openai|\bo[134]\b|deepseek/i;
 const JOB_SCAN = 'icons:scan';
-const JOB_APPLY = 'icons:apply';
 const JOB_MODEL_GLYPHS = 'icons:model-glyphs';
 const MUTATION_ID = 'icons:mut';
 const ROUTE_ID = 'icons:route';
 const STREAM_PROSE_SEL = HOST_SEL.plannerResponse;
 const DOM_STREAMING_SEL = `${HOST_SEL.inputCancelButton}:not([hidden]), ${HOST_SEL.stopButton}:not([hidden]), ${HOST_SEL.conversationView} ${RUNNING_STATUS_SEL}, ${HOST_SEL.sidebarRow}[data-selected="true"] ${RUNNING_STATUS_SEL}`;
-const STREAM_SCAN_THROTTLE_MS = 320;
+const STREAM_SCAN_THROTTLE_MS = 80;
+const SYNC_SVG_BUDGET = 48;
+const PREWARM_BATCH_SIZE = 16;
 
 const SKIP_CLOSEST_SEL = [
   HOST_SEL.sidebarRow,
@@ -384,13 +385,6 @@ interface SvgIconMeta {
   skip: boolean;
 }
 
-interface ReadyApply {
-  svg: SVGElement;
-  key: string;
-  d: string;
-  cssUrl: string;
-}
-
 const uriCache = new Map<string, string>();
 const maskCache = new Map<string, string>();
 const decodedKeys = new Set<string>();
@@ -511,16 +505,65 @@ export function createIconsModule(): SlateModule {
   const pendingSvgs = new Set<SVGElement>();
   let fullScanPending = false;
   let scanThrottleTimer = 0;
+  let prewarmTimer = 0;
   let lastScanMs = 0;
   let cachedStreaming = false;
   const waiters = new Map<string, Array<{ svg: SVGElement; d: string }>>();
-  const readyQueue: ReadyApply[] = [];
 
   const clearScanThrottleTimer = (): void => {
     if (scanThrottleTimer !== 0) {
       window.clearTimeout(scanThrottleTimer);
       scanThrottleTimer = 0;
     }
+  };
+
+  const clearPrewarmTimer = (): void => {
+    if (prewarmTimer !== 0) {
+      window.clearTimeout(prewarmTimer);
+      prewarmTimer = 0;
+    }
+  };
+
+  const prewarmIcons = (): void => {
+    clearPrewarmTimer();
+    if (typeof Image !== 'function') return;
+    const keys = Object.keys(SOLAR_BODIES);
+    let idx = 0;
+    const reqGen = generation;
+    const step = (): void => {
+      prewarmTimer = 0;
+      if (!mounted || reqGen !== generation) return;
+      let started = 0;
+      while (idx < keys.length && started < PREWARM_BATCH_SIZE) {
+        const key = keys[idx++];
+        if (!key || decodedKeys.has(key)) continue;
+        const mask = getIconMask(key);
+        if (!mask) continue;
+        started += 1;
+        const im = new Image();
+        const done = (): void => {
+          decodedKeys.add(key);
+        };
+        const onLoad = (): void => {
+          if (typeof im.decode === 'function') {
+            im.decode().then(done, done);
+          } else {
+            done();
+          }
+        };
+        im.onload = onLoad;
+        im.onerror = done;
+        im.src = mask.dataUri;
+        if (im.complete && im.naturalWidth > 0) {
+          im.onload = null;
+          onLoad();
+        }
+      }
+      if (idx < keys.length) {
+        prewarmTimer = window.setTimeout(step, 16);
+      }
+    };
+    prewarmTimer = window.setTimeout(step, 0);
   };
 
   const stripSvg = (svg: SVGElement): void => {
@@ -600,25 +643,6 @@ export function createIconsModule(): SlateModule {
     meta.set(svg, { d, key, pending: '', skip: false });
   };
 
-  const scheduleApply = (): void => {
-    if (!ctx || !mounted || readyQueue.length === 0) return;
-    ctx.scheduler.schedule({
-      id: JOB_APPLY,
-      write: () => {
-        if (!mounted || readyQueue.length === 0) return;
-        const batch = readyQueue.splice(0, readyQueue.length);
-        for (let i = 0; i < batch.length; i += 1) {
-          const item = batch[i];
-          if (!item || !item.svg.isConnected) continue;
-          const rec = meta.get(item.svg);
-          if (rec && rec.pending === item.key) {
-            applyMaskNow(item.svg, item.key, item.d, item.cssUrl);
-          }
-        }
-      },
-    });
-  };
-
   const queueIconApply = (svg: SVGElement, solarKey: string, d: string): void => {
     const mask = getIconMask(solarKey);
     if (!mask) return;
@@ -643,11 +667,12 @@ export function createIconsModule(): SlateModule {
       if (!mounted || reqGen !== generation || !waiting) return;
       for (let i = 0; i < waiting.length; i += 1) {
         const entry = waiting[i];
-        if (entry && entry.svg.isConnected) {
-          readyQueue.push({ svg: entry.svg, key: solarKey, d: entry.d, cssUrl: mask.cssUrl });
+        if (!entry || !entry.svg.isConnected) continue;
+        const rec = meta.get(entry.svg);
+        if (rec && rec.pending === solarKey) {
+          applyMaskNow(entry.svg, solarKey, entry.d, mask.cssUrl);
         }
       }
-      scheduleApply();
     };
     const onReady = (): void => {
       const dec = typeof im.decode === 'function' ? im.decode() : Promise.resolve();
@@ -692,11 +717,12 @@ export function createIconsModule(): SlateModule {
     queueIconApply(svg, solarKey, d);
   };
 
-  const collectCandidateSvgs = (root: Element): void => {
-    if (fullScanPending || !root.isConnected) return;
+  const collectCandidateSvgs = (root: Element, overflowRef: { overflow: boolean }): void => {
+    if (overflowRef.overflow || !root.isConnected) return;
     if (isSvgElement(root)) {
       if (root.matches(CANDIDATE_SEL)) {
-        if (pendingSvgs.size >= 64) {
+        if (pendingSvgs.size >= SYNC_SVG_BUDGET) {
+          overflowRef.overflow = true;
           fullScanPending = true;
           pendingSvgs.clear();
         } else {
@@ -707,7 +733,8 @@ export function createIconsModule(): SlateModule {
     }
     const rawSvgs = root.getElementsByTagName('svg');
     if (rawSvgs.length === 0) return;
-    if (pendingSvgs.size + rawSvgs.length > 64) {
+    if (pendingSvgs.size + rawSvgs.length > SYNC_SVG_BUDGET) {
+      overflowRef.overflow = true;
       fullScanPending = true;
       pendingSvgs.clear();
       return;
@@ -796,13 +823,10 @@ export function createIconsModule(): SlateModule {
 
   const handleMutations = (records: readonly MutationRecord[]): void => {
     if (!mounted) return;
-    if (records.length > 64 && !fullScanPending) {
-      fullScanPending = true;
-      pendingSvgs.clear();
-    }
     let shouldScanModels = false;
+    const state = { overflow: false };
     for (let i = 0; i < records.length; i += 1) {
-      if (fullScanPending && shouldScanModels) break;
+      if (state.overflow && shouldScanModels) break;
       const record = records[i];
       if (!record) continue;
       const target = record.target instanceof Element ? record.target : record.target.parentElement;
@@ -822,22 +846,25 @@ export function createIconsModule(): SlateModule {
         ) {
           shouldScanModels = true;
         }
-        if (fullScanPending && (inViewport || shouldScanModels)) continue;
+        if (state.overflow && (inViewport || shouldScanModels)) continue;
+        if (!state.overflow && isSvgElement(target) && target.closest(SKIP_CLOSEST_SEL) === null) {
+          collectCandidateSvgs(target, state);
+        }
         for (let j = 0; j < record.addedNodes.length; j += 1) {
-          if (fullScanPending && (inViewport || shouldScanModels)) break;
+          if (state.overflow && (inViewport || shouldScanModels)) break;
           const node = record.addedNodes[j];
           if (!(node instanceof Element)) continue;
           if (!inViewport && !shouldScanModels && addedNodeTouchesModelPanel(node)) {
             shouldScanModels = true;
           }
-          if (fullScanPending) {
+          if (state.overflow) {
             if (inViewport || shouldScanModels) break;
             continue;
           }
           if (node.closest(STREAM_PROSE_SEL) !== null || node.closest(SKIP_CLOSEST_SEL) !== null) {
             continue;
           }
-          collectCandidateSvgs(node);
+          collectCandidateSvgs(node, state);
         }
       } else if (record.type === 'attributes') {
         if (
@@ -849,18 +876,26 @@ export function createIconsModule(): SlateModule {
         ) {
           shouldScanModels = true;
         }
-        if (fullScanPending) continue;
+        if (state.overflow) continue;
         if (target.closest(SKIP_CLOSEST_SEL)) continue;
         if (isSvgElement(target) || target.matches(HOST_SEL.toggleMaximizePane)) {
-          collectCandidateSvgs(target);
+          collectCandidateSvgs(target, state);
         }
       }
     }
-    if (pendingSvgs.size > 0 || fullScanPending) {
+    if (!state.overflow && pendingSvgs.size > 0) {
+      const batch = Array.from(pendingSvgs);
+      pendingSvgs.clear();
+      for (let i = 0; i < batch.length; i += 1) {
+        const svg = batch[i];
+        if (svg) patchSvg(svg);
+      }
+    }
+    if (fullScanPending) {
       requestIconScan(false);
     }
     if (shouldScanModels) {
-      scheduleModelGlyphScan();
+      scanModelPanels();
     }
   };
 
@@ -877,6 +912,7 @@ export function createIconsModule(): SlateModule {
       mounted = true;
       generation += 1;
       enqueueFullScan();
+      prewarmIcons();
       unsubMutation = nextCtx.scheduler.onMutation(MUTATION_ID, handleMutations);
       unsubRoute = nextCtx.scheduler.onRouteChange(ROUTE_ID, enqueueFullScan);
     },
@@ -891,19 +927,18 @@ export function createIconsModule(): SlateModule {
       mounted = false;
       generation += 1;
       clearScanThrottleTimer();
+      clearPrewarmTimer();
       unsubMutation?.();
       unsubMutation = null;
       unsubRoute?.();
       unsubRoute = null;
       ctx?.scheduler.cancel(JOB_SCAN);
-      ctx?.scheduler.cancel(JOB_APPLY);
       ctx?.scheduler.cancel(JOB_MODEL_GLYPHS);
       pendingSvgs.clear();
       fullScanPending = false;
       lastScanMs = 0;
       cachedStreaming = false;
       waiters.clear();
-      readyQueue.length = 0;
       for (const glyph of Array.from(injectedModelGlyphs)) {
         glyph.remove();
       }
