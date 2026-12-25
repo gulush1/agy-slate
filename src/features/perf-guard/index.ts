@@ -17,7 +17,7 @@ const WF_WRAP_ATTR = 'data-slate-v2-wf-wrap';
 const PLAN_CHIP_WRAP_ATTR = 'data-slate-v2-plan-chip-wrap';
 const VEIL_ATTR = 'data-slate-v2-chat-veil';
 const CHAT_STEP_SEL = `[data-testid="user-input-step"], ${HOST_SEL.agentResponse}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.workedFor}, ${STEP_PLAN_CHIP_SEL}`;
-const STREAM_PROSE_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}`;
+const STREAM_PROSE_SEL = HOST_SEL.plannerResponse;
 const SIDEBAR_PREARM_EXCLUDE_SEL =
   '[data-testid="conversation-kebab"], .agy-row-actions, input, textarea, [contenteditable="true"]';
 

@@ -14,7 +14,7 @@ const JOB_APPLY = 'icons:apply';
 const JOB_MODEL_GLYPHS = 'icons:model-glyphs';
 const MUTATION_ID = 'icons:mut';
 const ROUTE_ID = 'icons:route';
-const STREAM_PROSE_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}`;
+const STREAM_PROSE_SEL = HOST_SEL.plannerResponse;
 const DOM_STREAMING_SEL = `${HOST_SEL.inputCancelButton}:not([hidden]), ${HOST_SEL.stopButton}:not([hidden]), ${HOST_SEL.conversationView} ${RUNNING_STATUS_SEL}, ${HOST_SEL.sidebarRow}[data-selected="true"] ${RUNNING_STATUS_SEL}`;
 const STREAM_SCAN_THROTTLE_MS = 320;
 
