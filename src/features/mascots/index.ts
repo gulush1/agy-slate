@@ -435,7 +435,9 @@ export function createMascotsModule(): SlateModule {
             clearCheckTimer();
             return;
           }
-          syncStage();
+          stage?.setPaused(false);
+          if (currentState === 'idle') scheduleDoze();
+          queueCheck();
         }),
         runtimeCtx.events.on('files-changed', () => {
           if (ctx?.isWindowActive()) stage?.triggerReaction('files');
