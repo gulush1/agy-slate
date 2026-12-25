@@ -1,5 +1,6 @@
 import { createPulseCollector } from '../features/pulse/collector';
 import type { PulseSnapshot } from '../shared/protocol';
+import { getActiveConversationId } from './host-dom';
 import type { DomScheduler } from './scheduler';
 
 export interface PulseStore {
@@ -27,6 +28,8 @@ export function createPulseStore(
   const subscribers = new Set<(snap: PulseSnapshot) => void>();
   let snapshot: PulseSnapshot = EMPTY_SNAPSHOT;
   let refCount = 0;
+  let missingRetries = 0;
+  let lastCid: string | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let unsubRoute: (() => void) | null = null;
   let seq = 0;
@@ -52,19 +55,37 @@ export function createPulseStore(
   const scheduleNextPoll = (): void => {
     clearTimer();
     if (destroyed || refCount <= 0 || !isWindowActive()) return;
+    const fastRetry =
+      snapshot.context === null && getActiveConversationId() !== null && missingRetries < 4;
+    const delay = fastRetry
+      ? missingRetries === 0
+        ? 950
+        : missingRetries === 1
+          ? 1800
+          : 3500
+      : POLL_INTERVAL_MS;
     pollTimer = setTimeout(() => {
       pollTimer = null;
+      if (fastRetry) missingRetries += 1;
       void refresh(false);
-    }, POLL_INTERVAL_MS);
+    }, delay);
   };
 
   const refresh = async (force: boolean = false): Promise<PulseSnapshot> => {
     if (destroyed) return snapshot;
+    const curCid = getActiveConversationId()?.toLowerCase() ?? null;
+    if (curCid !== lastCid) {
+      lastCid = curCid;
+      missingRetries = 0;
+    }
     const mySeq = ++seq;
     try {
       const next = await collector.collect(force);
       if (destroyed || mySeq !== seq) return snapshot;
       snapshot = next;
+      if (snapshot.context !== null) {
+        missingRetries = 0;
+      }
       notify();
     } catch {
       void 0;
@@ -79,8 +100,10 @@ export function createPulseStore(
   const startActive = (): void => {
     if (destroyed || unsubRoute) return;
     unsubRoute = scheduler.onRouteChange(ROUTE_LISTENER_ID, () => {
-      if (destroyed || refCount <= 0 || !isWindowActive()) return;
+      if (destroyed || refCount <= 0) return;
+      missingRetries = 0;
       clearTimer();
+      if (!isWindowActive()) return;
       void refresh(false);
     });
     if (isWindowActive()) {
@@ -89,6 +112,8 @@ export function createPulseStore(
   };
 
   const stopActive = (): void => {
+    missingRetries = 0;
+    lastCid = null;
     clearTimer();
     if (unsubRoute) {
       unsubRoute();
@@ -136,6 +161,8 @@ export function createPulseStore(
     if (destroyed) return;
     destroyed = true;
     refCount = 0;
+    missingRetries = 0;
+    lastCid = null;
     stopActive();
     unsubActive();
     subscribers.clear();

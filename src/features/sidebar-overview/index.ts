@@ -726,6 +726,9 @@ export function createSidebarOverviewModule(): SlateModule {
         ctxEmbed.trigger.setAttribute('aria-expanded', ctxExpanded ? 'true' : 'false');
         ctxEmbed.body.hidden = !ctxExpanded;
       }
+      if (ctxExpanded && !pulseSnapshot?.context) {
+        void ctx?.pulseStore.refresh(true);
+      }
     });
     ctxEmbed = shell;
     return shell;
@@ -796,35 +799,49 @@ export function createSidebarOverviewModule(): SlateModule {
     }, delay);
   };
 
+  const resetSwarmState = (): void => {
+    swarmEtag = '';
+    swarmSnapshot = null;
+    swarmUserToggled = false;
+    swarmExpanded = false;
+    renderSwarmEmbed();
+  };
+
+  const syncActiveCid = (stopPoll = false): string | null => {
+    const cid = getActiveConversationId();
+    const cidKey = cid?.toLowerCase() ?? null;
+    if (cidKey !== activeCid) {
+      activeCid = cidKey;
+      resetSwarmState();
+      if (stopPoll) stopSwarmPoll();
+      if (cid && config?.pulse) {
+        void ctx?.pulseStore.refresh(false);
+      }
+    }
+    return cid;
+  };
+
   const fetchSwarmOverview = async (): Promise<void> => {
     if (!mounted || !ctx || !config?.flatOverview) return;
     if (!overviewVisible || !ctx.isWindowActive()) {
       clearSwarmPollTimer();
       return;
     }
-    const cid = getActiveConversationId();
-    if (cid !== activeCid) {
-      activeCid = cid;
-      swarmEtag = '';
-      swarmSnapshot = null;
-      swarmUserToggled = false;
-      swarmExpanded = false;
-      renderSwarmEmbed();
-    }
-    if (!cid) {
+    const cid = syncActiveCid();
+    const reqKey = activeCid;
+    if (!cid || !reqKey) {
       clearSwarmPollTimer();
       return;
     }
     if (swarmInFlight) return;
     swarmInFlight = true;
     const reqSeq = ++swarmReqSeq;
-    const reqCid = cid;
     try {
       const res = await ctx.bridge.readSwarmOverview({
-        conversationId: reqCid,
+        conversationId: cid,
         etag: swarmEtag || undefined,
       });
-      if (!mounted || !config?.flatOverview || reqSeq !== swarmReqSeq || reqCid !== activeCid) {
+      if (!mounted || !config?.flatOverview || reqSeq !== swarmReqSeq || reqKey !== activeCid) {
         return;
       }
       if (res.ok && res.data) {
@@ -1143,16 +1160,7 @@ export function createSidebarOverviewModule(): SlateModule {
         }
         renderSwarmEmbed();
 
-        const cid = getActiveConversationId();
-        if (cid !== activeCid) {
-          activeCid = cid;
-          swarmEtag = '';
-          swarmSnapshot = null;
-          swarmUserToggled = false;
-          swarmExpanded = false;
-          renderSwarmEmbed();
-          stopSwarmPoll();
-        }
+        syncActiveCid(true);
 
         if (ctx?.isWindowActive() && activeCid && (!wasVisible || swarmPollTimer === 0)) {
           void fetchSwarmOverview();
@@ -1234,13 +1242,9 @@ export function createSidebarOverviewModule(): SlateModule {
 
   const handleRouteChange = (): void => {
     stopSwarmPoll();
-    activeCid = getActiveConversationId();
-    swarmEtag = '';
-    swarmSnapshot = null;
-    swarmUserToggled = false;
-    swarmExpanded = false;
+    activeCid = getActiveConversationId()?.toLowerCase() ?? null;
+    resetSwarmState();
     renderContextEmbed();
-    renderSwarmEmbed();
     scheduleRows();
     scheduleOverview();
   };
@@ -1257,7 +1261,7 @@ export function createSidebarOverviewModule(): SlateModule {
       ctx = nextCtx;
       config = nextCtx.getConfig();
       mounted = true;
-      activeCid = getActiveConversationId();
+      activeCid = getActiveConversationId()?.toLowerCase() ?? null;
 
       syncPulseStoreSubscription();
 

@@ -18,7 +18,9 @@ const CLAUDE_CTX = 200000;
 const GPT_OSS_CTX = 131072;
 const RPC_THROTTLE_MS = 20000;
 const RPC_ROUTE_MIN_MS = 2000;
+const RPC_MISSING_MIN_MS = 800;
 const QUOTA_CACHE_MS = 60000;
+const MAX_CONTEXT_CACHE = 16;
 const MAX_TELEMETRY_CACHE = 32;
 const MAX_REASONABLE_TPS = 2000;
 const MAX_REASONABLE_TTFT_SEC = 600;
@@ -27,7 +29,6 @@ const WINDOW_5H_RE = /^(?:5h|5hr|5[_-]?hours?|five[_-]?hours?)$/;
 const WINDOW_WEEKLY_RE = /^(?:weekly|week|1w|7d|7[_-]?days?)$/;
 const WINDOW_SUFFIX_RE = /[-_](5h|5hr|5[_-]?hours?|five[_-]?hours?|weekly|week|1w|7d|7[_-]?days?)$/i;
 const DECIMAL_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
-const ISO_PREFIX_RE = /^\d{4}-\d{2}-\d{2}T/;
 const DURATION_MS_RE = /^(\d+(?:\.\d+)?)ms$/i;
 const DURATION_SEC_RE = /^(\d+(?:\.\d+)?)s?$/i;
 const SUBAGENT_LABEL_RE = /\bsubagents?\b|субагент|子代理/i;
@@ -113,6 +114,16 @@ function makeRef<T extends object>(value: T): RefBox<T> {
     return new WeakRef(value);
   }
   return { deref: () => value };
+}
+
+function lruSet<V>(map: Map<string, V>, id: string, value: V, max: number): void {
+  const key = id.toLowerCase();
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (typeof oldest === 'string') map.delete(oldest);
+  }
 }
 
 function nonNegNum(value: unknown): number | null {
@@ -210,10 +221,6 @@ function fractionNum(value: unknown): number | null {
 function parseTimestampMs(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'string') {
-    if (!ISO_PREFIX_RE.test(value)) {
-      const parsed = Date.parse(value);
-      return Number.isFinite(parsed) ? parsed : null;
-    }
     const parsed = Date.parse(value);
     return Number.isFinite(parsed) ? parsed : null;
   }
@@ -729,13 +736,17 @@ export class PulseCollector {
   private quotaCallerMode: 'bool' | 'obj' = 'bool';
   private storeRef: RefBox<ReduxStoreLike> | null = null;
   private cachedContext: PulseContextSnapshot | null = null;
+  private contextByCid = new Map<string, PulseContextSnapshot>();
   private cachedQuotas: PulseQuotaPool[] = [];
   private telemetryByCid = new Map<string, GmTelemetry>();
   private lastQuotaAt = 0;
   private lastRpcAt = 0;
   private lastRpcGlobalAt = 0;
   private lastRpcCid: string | null = null;
+  private lastMissingRpcAt = 0;
+  private lastMissingRpcCid: string | null = null;
   private inflight: Promise<PulseSnapshot> | null = null;
+  private inflightCid: string | null = null;
   private inflightForce = false;
 
   formatTokens(n: number): string {
@@ -753,41 +764,37 @@ export class PulseCollector {
     this.quotaCallerMode = 'bool';
     this.storeRef = null;
     this.cachedContext = null;
+    this.contextByCid.clear();
     this.cachedQuotas = [];
     this.telemetryByCid.clear();
     this.lastQuotaAt = 0;
     this.lastRpcAt = 0;
     this.lastRpcGlobalAt = 0;
     this.lastRpcCid = null;
+    this.lastMissingRpcAt = 0;
+    this.lastMissingRpcCid = null;
     this.inflight = null;
+    this.inflightCid = null;
     this.inflightForce = false;
   }
 
   collect(forceQuota = false): Promise<PulseSnapshot> {
-    if (this.inflight && (!forceQuota || this.inflightForce)) {
+    const cid = getActiveConversationId();
+    const cidKey = cid ? cid.toLowerCase() : null;
+    if (this.inflight && this.inflightCid === cidKey && (!forceQuota || this.inflightForce)) {
       return this.inflight;
     }
+    this.inflightCid = cidKey;
     this.inflightForce = forceQuota;
     const task = this.runCollect(forceQuota).finally(() => {
       if (this.inflight === task) {
         this.inflight = null;
+        this.inflightCid = null;
         this.inflightForce = false;
       }
     });
     this.inflight = task;
     return task;
-  }
-
-  private saveTelemetry(cid: string, telemetry: GmTelemetry): void {
-    const key = cid.toLowerCase();
-    this.telemetryByCid.delete(key);
-    this.telemetryByCid.set(key, telemetry);
-    if (this.telemetryByCid.size > MAX_TELEMETRY_CACHE) {
-      const oldest = this.telemetryByCid.keys().next().value;
-      if (typeof oldest === 'string') {
-        this.telemetryByCid.delete(oldest);
-      }
-    }
   }
 
   private getTelemetry(cid: string | null): GmTelemetry | null {
@@ -814,12 +821,20 @@ export class PulseCollector {
   private async runCollect(forceQuota: boolean): Promise<PulseSnapshot> {
     const now = Date.now();
     const cid = getActiveConversationId();
+    const cidKey = cid ? cid.toLowerCase() : null;
     const domModel = getActiveModelLabel() || null;
     const subagentCount = readSubagentCountFromDom();
 
     let context = this.readContextFromPeek(cid, domModel, now, subagentCount);
     if (cid) {
-      const rpcContext = await this.readContextFromRpc(cid, domModel, now, forceQuota, subagentCount);
+      const rpcContext = await this.readContextFromRpc(
+        cid,
+        domModel,
+        now,
+        forceQuota,
+        subagentCount,
+        !context,
+      );
       if (!context && rpcContext) {
         context = rpcContext;
       } else if (context) {
@@ -834,21 +849,30 @@ export class PulseCollector {
         };
       }
     }
-    if (!context && this.cachedContext && this.cachedContext.conversationId === cid) {
-      context = this.attachTelemetry(
-        {
-          ...this.cachedContext,
-          tps: undefined,
-          ttftSeconds: undefined,
-          cacheHitRate: undefined,
-        },
-        cid,
-        subagentCount,
-      );
+    if (!context && cidKey) {
+      const fallback =
+        this.cachedContext?.conversationId?.toLowerCase() === cidKey
+          ? this.cachedContext
+          : (this.contextByCid.get(cidKey) ?? null);
+      if (fallback) {
+        context = this.attachTelemetry(
+          {
+            ...fallback,
+            tps: undefined,
+            ttftSeconds: undefined,
+            cacheHitRate: undefined,
+          },
+          cid,
+          subagentCount,
+        );
+      }
     }
     if (context) {
       this.cachedContext = context;
-    } else if (this.cachedContext && this.cachedContext.conversationId !== cid) {
+      if (cidKey) {
+        lruSet(this.contextByCid, cidKey, context, MAX_CONTEXT_CACHE);
+      }
+    } else if (this.cachedContext && this.cachedContext.conversationId?.toLowerCase() !== cidKey) {
       this.cachedContext = null;
     }
 
@@ -1156,13 +1180,18 @@ export class PulseCollector {
     now: number,
     force = false,
     subagentCount = readSubagentCountFromDom(),
+    needContext = false,
   ): Promise<PulseContextSnapshot | null> {
-    const sameCid = cid === this.lastRpcCid;
+    const cidKey = cid.toLowerCase();
+    const sameCid = cidKey === this.lastRpcCid;
+    const sameMissing = cidKey === this.lastMissingRpcCid;
     const allowed = force
-      ? now - this.lastRpcGlobalAt >= RPC_ROUTE_MIN_MS
-      : sameCid
-        ? now - this.lastRpcAt >= RPC_THROTTLE_MS
-        : now - this.lastRpcGlobalAt >= RPC_ROUTE_MIN_MS;
+      ? true
+      : needContext
+        ? !sameMissing || now - this.lastMissingRpcAt >= RPC_MISSING_MIN_MS
+        : sameCid
+          ? now - this.lastRpcAt >= RPC_THROTTLE_MS
+          : now - this.lastRpcGlobalAt >= RPC_ROUTE_MIN_MS;
     if (!allowed) return null;
 
     const hadCachedRef = Boolean(this.rawLsRef?.deref());
@@ -1192,30 +1221,37 @@ export class PulseCollector {
       }
     }
 
-    this.lastRpcAt = now;
-    this.lastRpcGlobalAt = now;
-    this.lastRpcCid = cid;
-
-    if (!isRecord(res)) return null;
-    const gms = extractGmList(res);
-    const parsed = parseGmTelemetry(gms);
-    if (gms.length > 0 || !this.getTelemetry(cid)) {
-      this.saveTelemetry(cid, parsed);
+    if (isRecord(res)) {
+      const gms = extractGmList(res);
+      const parsed = parseGmTelemetry(gms);
+      let telemetry = this.getTelemetry(cid);
+      if (gms.length > 0 || !telemetry) {
+        lruSet(this.telemetryByCid, cidKey, parsed, MAX_TELEMETRY_CACHE);
+        telemetry = parsed;
+      }
+      const model = domModel ?? telemetry.model;
+      const rawCwu = isRecord(res.contextWindowUsage)
+        ? res.contextWindowUsage
+        : extractCwuFromGmList(gms);
+      const base = buildContextSnapshot(rawCwu, cid, model, 'rpc', now);
+      if (base) {
+        this.lastRpcCid = cidKey;
+        this.lastRpcAt = now;
+        this.lastRpcGlobalAt = now;
+        this.lastMissingRpcCid = null;
+        this.lastMissingRpcAt = 0;
+        return {
+          ...base,
+          tps: telemetry.tps,
+          ttftSeconds: telemetry.ttftSeconds,
+          cacheHitRate: telemetry.cacheHitRate,
+          subagentCount,
+        };
+      }
     }
-    const telemetry = this.getTelemetry(cid) ?? parsed;
-    const model = domModel ?? telemetry.model;
-    const rawCwu = isRecord(res.contextWindowUsage)
-      ? res.contextWindowUsage
-      : extractCwuFromGmList(gms);
-    const base = buildContextSnapshot(rawCwu, cid, model, 'rpc', now);
-    if (!base) return null;
-    return {
-      ...base,
-      tps: telemetry.tps,
-      ttftSeconds: telemetry.ttftSeconds,
-      cacheHitRate: telemetry.cacheHitRate,
-      subagentCount,
-    };
+    this.lastMissingRpcCid = cidKey;
+    this.lastMissingRpcAt = now;
+    return null;
   }
 
   private async fetchQuotas(force: boolean, now: number): Promise<PulseQuotaPool[] | null> {
