@@ -210,7 +210,7 @@ export function formatTokenCount(tokens: number, opts?: { lower?: boolean }): st
   if (!Number.isFinite(tokens) || tokens < 0) return '0';
   const lower = Boolean(opts?.lower);
   if (tokens >= 1_000_000_000) {
-    return `${(tokens / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}${lower ? 'b' : 'B'}`;
+    return `${(tokens / 1_000_000_000).toFixed(tokens >= 10_000_000_000 ? 1 : 2).replace(/\.?0+$/, '')}${lower ? 'b' : 'B'}`;
   }
   if (tokens >= 1_000_000) {
     return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, '')}${lower ? 'm' : 'M'}`;

@@ -204,7 +204,7 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
   const kpis: ReadonlyArray<{ label: string; value: string; title?: string }> = [
     { label: t(lang, 'home.sessions'), value: formatCount(rollup.sessions) },
     { label: t(lang, 'home.messages'), value: formatCount(rollup.messages) },
-    { label: t(lang, 'home.tokens'), value: formatSafeTokens(rollup.totalTokens) },
+    { label: t(lang, 'home.tokens'), value: formatSafeTokens(rollup.totalTokens), title: formatCount(rollup.totalTokens) },
     { label: t(lang, 'home.activeDays'), value: formatCount(rollup.activeDays) },
     { label: t(lang, 'home.streak'), value: `${rollup.currentStreak}d` },
     { label: t(lang, 'home.longestStreak'), value: `${rollup.longestStreak}d` },
