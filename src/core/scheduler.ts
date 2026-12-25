@@ -112,6 +112,9 @@ function shouldIgnoreForTarget(record: MutationRecord, target: Element, kind: nu
   const attr = type === 'attributes' ? record.attributeName : null;
   if (type === 'attributes') {
     if (attr?.startsWith('data-slate-v2')) return true;
+    if ((attr === 'style' || attr === 'class') && target.classList?.contains('sv2-icon')) {
+      return true;
+    }
     if (attr === 'data-popup-open') return false;
   }
   if (kind === 2) return true;
@@ -161,10 +164,6 @@ export function createDomScheduler(): DomScheduler {
         void 0;
       }
     }
-  };
-
-  const onPopState = (): void => {
-    notifyRouteChange();
   };
 
   const recordTask = (id: string, startMs: number, ms: number): void => {
@@ -262,6 +261,7 @@ export function createDomScheduler(): DomScheduler {
       fallbackTimer = null;
     }
     if (queue.size === 0) return;
+    const f0 = readPerfNow();
     const jobs = Array.from(queue.values());
     queue.clear();
     const measured: unknown[] = new Array(jobs.length);
@@ -283,18 +283,25 @@ export function createDomScheduler(): DomScheduler {
       }
       readDurs[i] = readPerfNow() - t0;
     }
+    let maxJobMs = 0;
     for (let i = 0; i < jobs.length; i += 1) {
       const job = jobs[i];
       if (!job) continue;
       const w0 = readPerfNow();
-      const startMs = (startTimes[i] ?? -1) >= 0 ? (startTimes[i] as number) : w0;
+      const st = startTimes[i] ?? -1;
+      const startMs = st >= 0 ? st : w0;
       try {
         job.write(measured[i]);
       } catch {
         void 0;
       }
       const totalMs = (readDurs[i] ?? 0) + (readPerfNow() - w0);
+      if (totalMs > maxJobMs) maxJobMs = totalMs;
       recordTask(job.id, startMs, totalMs);
+    }
+    const flushMs = readPerfNow() - f0;
+    if (flushMs >= 3 && flushMs - maxJobMs >= 2) {
+      recordTask('scheduler:flush', f0, flushMs);
     }
   };
 
@@ -331,35 +338,21 @@ export function createDomScheduler(): DomScheduler {
       });
     }
 
+    const wrapHistory = (base: History['pushState']): History['pushState'] =>
+      function (this: History, data: unknown, unused: string, url?: string | URL | null): void {
+        base.call(this, data, unused, url);
+        notifyRouteChange();
+      };
+
     origPushState = history.pushState;
     origReplaceState = history.replaceState;
-    const pushBase = origPushState;
-    const replaceBase = origReplaceState;
-
-    patchedPushState = function pushState(
-      this: History,
-      data: unknown,
-      unused: string,
-      url?: string | URL | null,
-    ): void {
-      pushBase.call(this, data, unused, url);
-      notifyRouteChange();
-    };
-
-    patchedReplaceState = function replaceState(
-      this: History,
-      data: unknown,
-      unused: string,
-      url?: string | URL | null,
-    ): void {
-      replaceBase.call(this, data, unused, url);
-      notifyRouteChange();
-    };
+    patchedPushState = wrapHistory(origPushState);
+    patchedReplaceState = wrapHistory(origReplaceState);
 
     history.pushState = patchedPushState;
     history.replaceState = patchedReplaceState;
 
-    window.addEventListener('popstate', onPopState);
+    window.addEventListener('popstate', notifyRouteChange);
     ensureFrame();
   };
 
@@ -393,7 +386,7 @@ export function createDomScheduler(): DomScheduler {
     }
     origReplaceState = null;
     patchedReplaceState = null;
-    window.removeEventListener('popstate', onPopState);
+    window.removeEventListener('popstate', notifyRouteChange);
     queue.clear();
     mutationListeners.clear();
     routeListeners.clear();

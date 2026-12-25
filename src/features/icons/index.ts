@@ -15,43 +15,13 @@ const MUTATION_ID = 'icons:mut';
 const ROUTE_ID = 'icons:route';
 const STREAM_PROSE_SEL = HOST_SEL.plannerResponse;
 const DOM_STREAMING_SEL = `${HOST_SEL.inputCancelButton}:not([hidden]), ${HOST_SEL.stopButton}:not([hidden]), ${HOST_SEL.conversationView} ${RUNNING_STATUS_SEL}, ${HOST_SEL.sidebarRow}[data-selected="true"] ${RUNNING_STATUS_SEL}`;
-const STREAM_SCAN_THROTTLE_MS = 80;
-const SYNC_SVG_BUDGET = 48;
+const STREAM_SCAN_THROTTLE_MS = 240;
+const SYNC_SVG_BUDGET = 24;
 const PREWARM_BATCH_SIZE = 16;
 
-const SKIP_CLOSEST_SEL = [
-  HOST_SEL.sidebarRow,
-  HOST_SEL.stepPlan,
-  HOST_SEL.workedFor,
-  HOST_SEL.toolGroup,
-  '[data-testid="subagent-group-collapsible"]',
-  '[data-testid="thinking-collapsible-trigger"]',
-  '[data-testid="progress-updates-collapsible"]',
-  '[data-testid="system-message-row"]',
-  '[data-testid="browser-subagent-incoming-message-row"]',
-  '[data-testid="computer-subagent-incoming-message-row"]',
-  HOST_SEL.appIconNewConversationButton,
-  HOST_SEL.modelSelectorPanel,
-  `.${MODEL_GLYPH_CLASS}`,
-  `.${THINKING_SPARK_CLASS}`,
-  '#slate-v2-portal',
-  '.sv2-mascot-stage',
-  HOST_SEL.ctxRing,
-  '.sv2-sb-btn',
-  '.monaco-editor',
-].join(', ');
+const SKIP_CLOSEST_SEL = `${HOST_SEL.sidebarRow},${HOST_SEL.stepPlan},${HOST_SEL.workedFor},${HOST_SEL.toolGroup},[data-testid="subagent-group-collapsible"],[data-testid="thinking-collapsible-trigger"],[data-testid="progress-updates-collapsible"],[data-testid="system-message-row"],[data-testid="browser-subagent-incoming-message-row"],[data-testid="computer-subagent-incoming-message-row"],${HOST_SEL.appIconNewConversationButton},${HOST_SEL.modelSelectorPanel},.${MODEL_GLYPH_CLASS},.${THINKING_SPARK_CLASS},#slate-v2-portal,.sv2-mascot-stage,${HOST_SEL.ctxRing},.sv2-sb-btn,.monaco-editor`;
 
-const CANDIDATE_SEL = [
-  'svg[viewBox="0 -960 960 960"]',
-  `${HOST_SEL.overviewRowTerminal} svg`,
-  `${HOST_SEL.sidebarAddProjectButton} svg`,
-  `${HOST_SEL.toggleMaximizePane} svg`,
-  `${HOST_SEL.conversationSplitSubmenu} svg`,
-  '[role="menuitem"] svg',
-  'button[aria-label*="pane" i] svg',
-  'button[aria-label*="panel" i] svg',
-  'button[aria-label*="side" i] svg',
-].join(', ');
+const CANDIDATE_SEL = `svg[viewBox="0 -960 960 960"],${HOST_SEL.overviewRowTerminal} svg,${HOST_SEL.sidebarAddProjectButton} svg,${HOST_SEL.toggleMaximizePane} svg,${HOST_SEL.conversationSplitSubmenu} svg,[role="menuitem"] svg,button[aria-label*="pane" i] svg,button[aria-label*="panel" i] svg,button[aria-label*="side" i] svg`;
 
 const SOLAR_BODIES: Readonly<Record<string, string>> = {
   'ag-plus': 'M4.5 12h15M12 4.5v15',
@@ -385,16 +355,12 @@ interface SvgIconMeta {
   skip: boolean;
 }
 
-const uriCache = new Map<string, string>();
-const maskCache = new Map<string, string>();
+const maskCache = new Map<string, { dataUri: string; cssUrl: string }>();
 const decodedKeys = new Set<string>();
 
 function getIconMask(solarKey: string): { dataUri: string; cssUrl: string } | null {
-  const cachedUri = uriCache.get(solarKey);
-  const cachedMask = maskCache.get(solarKey);
-  if (cachedUri && cachedMask) {
-    return { dataUri: cachedUri, cssUrl: cachedMask };
-  }
+  const cached = maskCache.get(solarKey);
+  if (cached) return cached;
   const rawBody = SOLAR_BODIES[solarKey];
   if (!rawBody) return null;
   const body = rawBody.startsWith('<')
@@ -414,10 +380,9 @@ function getIconMask(solarKey: string): { dataUri: string; cssUrl: string } | nu
     .replace(/%2F/g, '/')
     .replace(/%27/g, "'");
   const dataUri = `data:image/svg+xml,${enc}`;
-  const cssUrl = `url("${dataUri}")`;
-  uriCache.set(solarKey, dataUri);
-  maskCache.set(solarKey, cssUrl);
-  return { dataUri, cssUrl };
+  const entry = { dataUri, cssUrl: `url("${dataUri}")` };
+  maskCache.set(solarKey, entry);
+  return entry;
 }
 
 function fiberIconName(svg: SVGElement): string {
@@ -579,7 +544,7 @@ export function createIconsModule(): SlateModule {
 
   const scanModelPanels = (): void => {
     if (!mounted) return;
-    for (const glyph of Array.from(injectedModelGlyphs)) {
+    for (const glyph of injectedModelGlyphs) {
       if (!glyph.isConnected) {
         injectedModelGlyphs.delete(glyph);
       }
@@ -633,11 +598,11 @@ export function createIconsModule(): SlateModule {
 
   const applyMaskNow = (svg: SVGElement, key: string, d: string, cssUrl: string): void => {
     if (!svg.isConnected) return;
-    if (svg.style.getPropertyValue(ICON_VAR) !== cssUrl) {
-      svg.style.setProperty(ICON_VAR, cssUrl);
-    }
     if (!svg.classList.contains(ICON_CLASS)) {
       svg.classList.add(ICON_CLASS);
+    }
+    if (svg.style.getPropertyValue(ICON_VAR) !== cssUrl) {
+      svg.style.setProperty(ICON_VAR, cssUrl);
     }
     patched.add(svg);
     meta.set(svg, { d, key, pending: '', skip: false });
@@ -823,6 +788,15 @@ export function createIconsModule(): SlateModule {
 
   const handleMutations = (records: readonly MutationRecord[]): void => {
     if (!mounted) return;
+    if (records.length > 48) {
+      fullScanPending = true;
+      pendingSvgs.clear();
+      requestIconScan(false);
+      if (document.querySelector(HOST_SEL.modelSelectorPanel) !== null) {
+        scanModelPanels();
+      }
+      return;
+    }
     let shouldScanModels = false;
     const state = { overflow: false };
     for (let i = 0; i < records.length; i += 1) {
@@ -939,7 +913,7 @@ export function createIconsModule(): SlateModule {
       lastScanMs = 0;
       cachedStreaming = false;
       waiters.clear();
-      for (const glyph of Array.from(injectedModelGlyphs)) {
+      for (const glyph of injectedModelGlyphs) {
         glyph.remove();
       }
       injectedModelGlyphs.clear();
@@ -950,7 +924,7 @@ export function createIconsModule(): SlateModule {
         leftoverGlyphs[i]?.remove();
       }
       stampedModelRows = new WeakSet<Element>();
-      for (const svg of Array.from(patched)) {
+      for (const svg of patched) {
         stripSvg(svg);
       }
       const leftover = document.querySelectorAll<SVGElement>(`svg.${ICON_CLASS}`);

@@ -44,41 +44,12 @@ const QUEUED_FLASH_MS = 220;
 const GLIDE_DURATION_MS = 140;
 const GLIDE_JUMP_FACTOR = 2.2;
 const GLIDE_LAND_OFFSET_FACTOR = 1.1;
+const GLIDE_ABORT_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
 
-const SIDECAR_CSS_VARS: readonly string[] = [
-  '--background',
-  '--content',
-  '--shell',
-  '--body-background',
-  '--sidebar',
-  '--sidebar-muted',
-  '--sidebar-secondary',
-  '--card',
-  '--card-border',
-  '--border',
-  '--secondary',
-  '--secondary-foreground',
-  '--muted',
-  '--muted-foreground',
-  '--foreground',
-  '--placeholder',
-  '--primary',
-  '--primary-foreground',
-  '--accent',
-  '--link',
-  '--error',
-  '--warning',
-  '--success',
-  '--scrim',
-  '--font-sans',
-  '--sl-r-sm',
-  '--sl-r-md',
-  '--sl-r-lg',
-  '--sl-r-xl',
-  '--sl-s-1',
-  '--sl-s-2',
-  '--sl-s-3',
-];
+const SIDECAR_CSS_VARS: readonly string[] =
+  '--background,--content,--shell,--body-background,--sidebar,--sidebar-muted,--sidebar-secondary,--card,--card-border,--border,--secondary,--secondary-foreground,--muted,--muted-foreground,--foreground,--placeholder,--primary,--primary-foreground,--accent,--link,--error,--warning,--success,--scrim,--font-sans,--sl-r-sm,--sl-r-md,--sl-r-lg,--sl-r-xl,--sl-s-1,--sl-s-2,--sl-s-3'.split(
+    ',',
+  );
 
 interface CodeFoldCandidate {
   pre: HTMLElement;
@@ -286,10 +257,9 @@ export function createWorkbenchModule(): SlateModule {
       glideRaf = 0;
     }
     if (glideAbortListening) {
-      window.removeEventListener('wheel', stopGlide, true);
-      window.removeEventListener('pointerdown', stopGlide, true);
-      window.removeEventListener('touchstart', stopGlide, true);
-      window.removeEventListener('keydown', stopGlide, true);
+      for (const ev of GLIDE_ABORT_EVENTS) {
+        window.removeEventListener(ev, stopGlide, true);
+      }
       glideAbortListening = false;
     }
   };
@@ -297,10 +267,9 @@ export function createWorkbenchModule(): SlateModule {
   const startGlideAbortListeners = (): void => {
     if (glideAbortListening) return;
     glideAbortListening = true;
-    window.addEventListener('wheel', stopGlide, { capture: true, passive: true });
-    window.addEventListener('pointerdown', stopGlide, { capture: true, passive: true });
-    window.addEventListener('touchstart', stopGlide, { capture: true, passive: true });
-    window.addEventListener('keydown', stopGlide, { capture: true, passive: true });
+    for (const ev of GLIDE_ABORT_EVENTS) {
+      window.addEventListener(ev, stopGlide, { capture: true, passive: true });
+    }
   };
 
   const readSidecarSnapshot = (): SidecarSnapshot | null => {
@@ -664,26 +633,17 @@ export function createWorkbenchModule(): SlateModule {
 
   const applyPermissionsPlan = (plan: PermsSyncPlan | null): void => {
     if (!mounted || !plan) return;
-    for (let i = 0; i < plan.sepToClear.length; i += 1) {
-      plan.sepToClear[i]?.removeAttribute(ATTR_HIDE_SEP);
+    for (const el of plan.sepToClear) el.removeAttribute(ATTR_HIDE_SEP);
+    for (const el of plan.sepToSet) {
+      if (el.isConnected) el.setAttribute(ATTR_HIDE_SEP, '1');
     }
-    for (let i = 0; i < plan.sepToSet.length; i += 1) {
-      const el = plan.sepToSet[i];
-      if (el?.isConnected) el.setAttribute(ATTR_HIDE_SEP, '1');
+    for (const el of plan.effortToClear) el.removeAttribute(ATTR_EFFORT);
+    for (const item of plan.effortToSet) {
+      if (item.el.isConnected) item.el.setAttribute(ATTR_EFFORT, item.tone);
     }
-    for (let i = 0; i < plan.effortToClear.length; i += 1) {
-      plan.effortToClear[i]?.removeAttribute(ATTR_EFFORT);
-    }
-    for (let i = 0; i < plan.effortToSet.length; i += 1) {
-      const item = plan.effortToSet[i];
-      if (item && item.el.isConnected) item.el.setAttribute(ATTR_EFFORT, item.tone);
-    }
-    for (let i = 0; i < plan.permToClear.length; i += 1) {
-      plan.permToClear[i]?.removeAttribute(ATTR_PERM_SELECTED);
-    }
-    for (let i = 0; i < plan.permToSet.length; i += 1) {
-      const el = plan.permToSet[i];
-      if (el?.isConnected) el.setAttribute(ATTR_PERM_SELECTED, '1');
+    for (const el of plan.permToClear) el.removeAttribute(ATTR_PERM_SELECTED);
+    for (const el of plan.permToSet) {
+      if (el.isConnected) el.setAttribute(ATTR_PERM_SELECTED, '1');
     }
   };
 
@@ -773,15 +733,16 @@ export function createWorkbenchModule(): SlateModule {
 
   const startFastScrollBottom = (vp: HTMLElement): void => {
     stopGlide();
-    const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    const clientH = vp.clientHeight;
+    const maxScroll = Math.max(0, vp.scrollHeight - clientH);
     const dist = maxScroll - vp.scrollTop;
     if (dist <= 1) return;
     if (prefersReducedMotion()) {
       vp.scrollTop = maxScroll;
       return;
     }
-    if (dist > vp.clientHeight * GLIDE_JUMP_FACTOR) {
-      vp.scrollTop = Math.max(vp.scrollTop, maxScroll - vp.clientHeight * GLIDE_LAND_OFFSET_FACTOR);
+    if (dist > clientH * GLIDE_JUMP_FACTOR) {
+      vp.scrollTop = Math.max(vp.scrollTop, maxScroll - clientH * GLIDE_LAND_OFFSET_FACTOR);
     }
     const startTop = vp.scrollTop;
     const startTime = performance.now();
@@ -792,13 +753,12 @@ export function createWorkbenchModule(): SlateModule {
         return;
       }
       const p = Math.min(1, (now - startTime) / GLIDE_DURATION_MS);
-      const eased = 1 - Math.pow(1 - p, 3);
-      const targetMax = Math.max(0, vp.scrollHeight - vp.clientHeight);
-      vp.scrollTop = startTop + (targetMax - startTop) * eased;
       if (p < 1) {
+        const eased = 1 - (1 - p) ** 3;
+        vp.scrollTop = startTop + (maxScroll - startTop) * eased;
         glideRaf = requestAnimationFrame(step);
       } else {
-        vp.scrollTop = targetMax;
+        vp.scrollTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
         stopGlide();
       }
     };
