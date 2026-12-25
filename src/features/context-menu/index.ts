@@ -156,7 +156,6 @@ export function createContextMenuModule(): SlateModule {
     if (selection) {
       return [
         { id: 'copy', label: t(lang, 'menu.copy'), onSelect: () => copyText(selection) },
-        { type: 'sep', id: 'sep-1' },
         {
           id: 'btw',
           label: t(lang, 'menu.btwSelection'),
@@ -166,26 +165,21 @@ export function createContextMenuModule(): SlateModule {
         {
           id: 'plan',
           label: t(lang, 'menu.planSelection'),
-          kbd: '/plan',
           onSelect: () => runSlash('/plan', selection),
         },
-        { type: 'sep', id: 'sep-2' },
         {
           id: 'compact',
           label: t(lang, 'menu.compact'),
-          kbd: '/compact',
           onSelect: () => runSlash('/compact'),
         },
         {
           id: 'learn',
           label: t(lang, 'menu.learn'),
-          kbd: '/learn',
           onSelect: () => runSlash('/learn'),
         },
         {
           id: 'grill-me',
           label: t(lang, 'menu.grill'),
-          kbd: '/grill-me',
           onSelect: () => runSlash('/grill-me', selection),
         },
       ];
@@ -194,27 +188,22 @@ export function createContextMenuModule(): SlateModule {
       {
         id: 'btw',
         label: t(lang, 'menu.btwOpen'),
-        kbd: '/btw',
         primary: true,
         onSelect: () => openSideChat(''),
       },
-      { type: 'sep', id: 'sep-1' },
       {
         id: 'compact',
         label: t(lang, 'menu.compact'),
-        kbd: '/compact',
         onSelect: () => runSlash('/compact'),
       },
       {
         id: 'learn',
         label: t(lang, 'menu.learn'),
-        kbd: '/learn',
         onSelect: () => runSlash('/learn'),
       },
       {
         id: 'grill-me',
         label: t(lang, 'menu.grill'),
-        kbd: '/grill-me',
         onSelect: () => runSlash('/grill-me'),
       },
     ];

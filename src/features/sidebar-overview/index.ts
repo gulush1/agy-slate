@@ -16,6 +16,7 @@ const ROW_ATTR = 'data-slate-v2-row';
 const HIDDEN_ATTR = 'data-slate-v2-hidden';
 const PROJ_CHILD_ATTR = 'data-slate-v2-proj-child';
 const PROJ_CHILD_LAST_ATTR = 'data-slate-v2-proj-child-last';
+const PROJ_INDENT_CLASS_RE = /\bpl-(?:[4-9]|1[0-2])\b/;
 const OV_PAD_ATTR = 'data-slate-v2-ov-pad';
 const OV_PAD_VAR = '--sl-ov-pad';
 const OV_ICO_ATTR = 'data-slate-v2-ov-ico';
@@ -38,8 +39,6 @@ const STEALTH_MAX_MS = 450;
 const STEALTH_RETRY_MS = 40;
 const MEMORY_WORKER_PREFIX = '[memory-worker]';
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const DB_ICO_ATTR = 'data-slate-v2-db-ico';
-const MEM_BTN_SVG_SEL = `[data-slate-v2-btn="memory"] > svg:not([${DB_ICO_ATTR}="1"])`;
 
 type RowState = 'running' | 'attn' | 'unread' | null;
 type OverviewIconKey = 'subagents' | 'tasks' | 'goals' | 'artifacts';
@@ -53,6 +52,26 @@ const OV_ICON_RULES: ReadonlyArray<readonly [RegExp, OverviewIconKey]> = [
 ];
 
 const OV_SHELL_EXCLUDED_SEL = `${HOST_SEL.overviewPanelHost}, ${HOST_SEL.overviewGutter}, ${HOST_SEL.baseUiPortal}, ${HOST_SEL.root}`;
+const HIDDEN_BOX_ANC_SEL = '.hidden, [hidden], [inert], [aria-hidden="true"], [data-ending-style]';
+const STREAM_CHAT_IGNORE_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}, ${HOST_SEL.subagentTabConversation}`;
+const SIDEBAR_TOUCH_SEL = `${HOST_SEL.sidebar}, ${HOST_SEL.sidebarRow}`;
+const OVERVIEW_TOUCH_SEL = `${HOST_SEL.overviewPanelHost}, ${HOST_SEL.overviewPanel}, ${HOST_SEL.overviewGutter}, ${HOST_SEL.conversationView}`;
+
+function mutationNodesTouch(record: MutationRecord, selector: string): boolean {
+  for (let i = 0; i < record.addedNodes.length; i += 1) {
+    const n = record.addedNodes[i];
+    if (n instanceof Element && (n.matches(selector) || n.querySelector(selector) !== null)) {
+      return true;
+    }
+  }
+  for (let i = 0; i < record.removedNodes.length; i += 1) {
+    const n = record.removedNodes[i];
+    if (n instanceof Element && (n.matches(selector) || n.querySelector(selector) !== null)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const SEG_LABEL_KEYS: Record<CtxSegId, string> = {
   messages: 'overview.messages',
@@ -76,7 +95,6 @@ interface ProjChildPlan {
 interface RowsMeasure {
   plans: RowPlan[];
   projPlans: ProjChildPlan[];
-  memIcons: SVGElement[];
   nextHoldDelayMs: number;
 }
 
@@ -150,52 +168,51 @@ function isMemoryWorkerRow(row: Element): boolean {
   return raw.startsWith(MEMORY_WORKER_PREFIX);
 }
 
+function isPanelVisible(panel: HTMLElement): boolean {
+  return (
+    panel.isConnected &&
+    !panel.hidden &&
+    !panel.classList.contains('hidden') &&
+    !panel.hasAttribute('data-ending-style') &&
+    panel.style.display !== 'none' &&
+    panel.closest(HIDDEN_BOX_ANC_SEL) === null
+  );
+}
+
 function measureGutterWidth(gutter: Element | null): number {
-  if (!(gutter instanceof HTMLElement)) {
-    return 0;
-  }
-  if (gutter.hidden || gutter.hasAttribute('data-ending-style')) {
+  if (!(gutter instanceof HTMLElement) || !isPanelVisible(gutter)) {
     return 0;
   }
   const rect = gutter.getBoundingClientRect();
   return rect.width >= 1 ? Math.round(rect.width) : 0;
 }
 
-function isPanelVisible(panel: HTMLElement): boolean {
-  if (!panel.isConnected || panel.hidden) return false;
-  if (panel.closest('[hidden], [inert], [aria-hidden="true"], [data-ending-style]')) return false;
-  return panel.getClientRects().length > 0;
-}
-
-export function createMemoryDatabaseSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '16');
-  svg.setAttribute('height', '16');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.8');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute(DB_ICO_ATTR, '1');
-
-  const ellipse = document.createElementNS(SVG_NS, 'ellipse');
-  ellipse.setAttribute('cx', '12');
-  ellipse.setAttribute('cy', '5');
-  ellipse.setAttribute('rx', '8.5');
-  ellipse.setAttribute('ry', '2.8');
-
-  const body = document.createElementNS(SVG_NS, 'path');
-  body.setAttribute('d', 'M3.5 5v14a8.5 2.8 0 0 0 17 0V5');
-
-  const mid = document.createElementNS(SVG_NS, 'path');
-  mid.setAttribute('d', 'M3.5 12a8.5 2.8 0 0 0 17 0');
-
-  svg.appendChild(ellipse);
-  svg.appendChild(body);
-  svg.appendChild(mid);
-  return svg;
+function formatShortSwarmModel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('carbon')) return 'Carbon';
+  if (lower.includes('helium')) return 'Helium';
+  if (lower.includes('neon')) return 'Neon';
+  if (lower.includes('hydrogen')) return 'Hydrogen';
+  if (lower.includes('argon')) return 'Argon';
+  if (/flash[-_\s]?lite/.test(lower)) return 'Flash Lite';
+  if (lower.includes('flash')) return 'Flash';
+  if (/\bpro\b|-pro(?:-|$)/.test(lower)) return 'Pro';
+  if (lower.includes('opus')) return 'Opus';
+  if (lower.includes('sonnet')) return 'Sonnet';
+  if (lower.includes('haiku')) return 'Haiku';
+  if (lower.includes('orchestrator')) return 'Orchestrator';
+  if (/gpt[-_\s]?5\.4/.test(lower)) return 'GPT-5.4';
+  if (/gpt[-_\s]?4o/.test(lower)) return 'GPT-4o';
+  const oMatch = /^(o[134])\b/.exec(lower);
+  if (oMatch?.[1]) return oMatch[1].toUpperCase();
+  return trimmed
+    .replace(
+      /(?:\s*\((?:extra\s+high|xhigh|max|high|medium|med|low|minimal)\)|[-_\s]+(?:xhigh|high|medium|med|low|minimal))+$/i,
+      '',
+    )
+    .trim();
 }
 
 function createChevronSvg(): SVGSVGElement {
@@ -624,27 +641,29 @@ export function createSidebarOverviewModule(): SlateModule {
         if (!w) continue;
         const item = document.createElement('div');
         item.className = 'sv2-ov-swm-worker';
+        item.setAttribute('data-state', w.state);
 
         const top = document.createElement('div');
         top.className = 'sv2-ov-swm-worker-top';
 
-        const dot = document.createElement('span');
-        dot.className = 'sv2-ov-swm-dot';
-        dot.setAttribute('data-state', w.state);
-        dot.setAttribute('aria-hidden', 'true');
-
         const nameEl = document.createElement('span');
         nameEl.className = 'sv2-ov-swm-name';
+        nameEl.setAttribute('data-state', w.state);
         nameEl.textContent = w.name;
 
-        top.appendChild(dot);
         top.appendChild(nameEl);
 
         if (w.model) {
-          const modelEl = document.createElement('span');
-          modelEl.className = 'sv2-ov-swm-model';
-          modelEl.textContent = w.model;
-          top.appendChild(modelEl);
+          const shortModel = formatShortSwarmModel(w.model);
+          if (shortModel) {
+            const modelEl = document.createElement('span');
+            modelEl.className = 'sv2-ov-swm-model';
+            modelEl.textContent = shortModel;
+            if (shortModel !== w.model) {
+              modelEl.title = w.model;
+            }
+            top.appendChild(modelEl);
+          }
         }
         item.appendChild(top);
 
@@ -886,18 +905,12 @@ export function createSidebarOverviewModule(): SlateModule {
           const idx = idxRaw !== null && idxRaw.trim() !== '' ? Number(idxRaw) : Number.NaN;
           if (!Number.isFinite(idx)) continue;
           const first = item.firstElementChild;
-          const inner = first?.firstElementChild;
-          const itemLeft = item.getBoundingClientRect().left;
+          const cls = typeof item.className === 'string' ? item.className : '';
           const isChild =
-            first instanceof HTMLElement &&
             !item.hidden &&
-            (first.getBoundingClientRect().left - itemLeft >= 12 ||
-              (inner instanceof HTMLElement &&
-                !first.matches(HOST_SEL.sidebarRow) &&
-                !first.matches('[data-testid="project-header-container"]') &&
-                !first.matches('[data-testid$="section-header"]') &&
-                item.querySelector('[data-testid$="section-header"]') === null &&
-                inner.getBoundingClientRect().left - itemLeft >= 16));
+            first instanceof HTMLElement &&
+            !first.matches('[data-testid="project-header-container"], [data-testid$="section-header"]') &&
+            (item.classList.contains('pl-5') || PROJ_INDENT_CLASS_RE.test(cls));
           entries.push({ el: item, idx, isChild });
         }
         entries.sort((a, b) => a.idx - b.idx);
@@ -917,18 +930,10 @@ export function createSidebarOverviewModule(): SlateModule {
           }
         }
 
-        const memIcons = Array.from(document.querySelectorAll<SVGElement>(MEM_BTN_SVG_SEL));
-
-        return { plans, projPlans, memIcons, nextHoldDelayMs };
+        return { plans, projPlans, nextHoldDelayMs };
       },
-      write: ({ plans, projPlans, memIcons, nextHoldDelayMs }) => {
+      write: ({ plans, projPlans, nextHoldDelayMs }) => {
         if (!mounted || !config?.sidebarPolish) return;
-        for (let i = 0; i < memIcons.length; i += 1) {
-          const oldSvg = memIcons[i];
-          if (oldSvg && oldSvg.isConnected) {
-            oldSvg.replaceWith(createMemoryDatabaseSvg());
-          }
-        }
         for (let i = 0; i < plans.length; i += 1) {
           const plan = plans[i];
           if (!plan || !plan.el.isConnected) continue;
@@ -1164,37 +1169,51 @@ export function createSidebarOverviewModule(): SlateModule {
       if (!record) continue;
       const el = record.target instanceof Element ? record.target : record.target.parentElement;
       if (!el) continue;
-      if (el.closest('.sv2-ov-embed')) continue;
-      if (el.closest(HOST_SEL.autoscrollViewport)) continue;
+      if (el.closest('.sv2-ov-embed') || el.closest(STREAM_CHAT_IGNORE_SEL)) continue;
       if (el.closest(HOST_SEL.baseUiPortal)) {
         if (
           config.flatOverview &&
           !needOv &&
           (el.closest(HOST_SEL.overviewPanel) !== null ||
-            (record.type === 'childList' && el.querySelector(HOST_SEL.overviewPanel) !== null))
+            (record.type === 'childList' && mutationNodesTouch(record, HOST_SEL.overviewPanel)))
         ) {
           needOv = true;
         }
         continue;
       }
 
+      const inSidebar = el.closest(HOST_SEL.sidebar) !== null;
+      const inOverview =
+        el.matches(HOST_SEL.overviewPanelHost) ||
+        el.closest(HOST_SEL.overviewPanel) !== null ||
+        el.closest(HOST_SEL.overviewGutter) !== null;
+      const inConversation = el.closest(HOST_SEL.conversationView) !== null;
+
       if (config.sidebarPolish && !needRows) {
-        if (el.closest(HOST_SEL.sidebar)) {
+        if (inSidebar) {
           needRows = true;
-        } else if (record.type === 'childList' && !el.closest(HOST_SEL.conversationView)) {
+        } else if (
+          record.type === 'childList' &&
+          !inConversation &&
+          !inOverview &&
+          mutationNodesTouch(record, SIDEBAR_TOUCH_SEL)
+        ) {
           needRows = true;
         }
       }
 
       if (config.flatOverview && !needOv) {
         if (
-          el.matches(HOST_SEL.overviewPanelHost) ||
-          el.closest(HOST_SEL.overviewPanel) !== null ||
-          el.closest(HOST_SEL.overviewGutter) !== null ||
-          el.matches(HOST_SEL.conversationView) ||
-          (record.type === 'childList' &&
-            !el.closest(HOST_SEL.conversationView) &&
-            !el.closest(HOST_SEL.sidebar))
+          inOverview ||
+          (el.matches(HOST_SEL.conversationView) &&
+            (record.type !== 'attributes' || record.attributeName !== 'style'))
+        ) {
+          needOv = true;
+        } else if (
+          record.type === 'childList' &&
+          !inConversation &&
+          !inSidebar &&
+          mutationNodesTouch(record, OVERVIEW_TOUCH_SEL)
         ) {
           needOv = true;
         }

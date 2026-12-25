@@ -1,4 +1,4 @@
-import { HOST_SEL, isHostStreaming } from '../../core/host-dom';
+import { HOST_SEL, RUNNING_STATUS_SEL, isHostStreaming } from '../../core/host-dom';
 import type { RuntimeContext, SlateModule } from '../../core/module';
 import type { CornerStyle, DensityScale, SlateConfig } from '../../shared/config';
 import type { ResolvedLang } from '../../shared/i18n';
@@ -37,6 +37,8 @@ const SCROLL_BOTTOM_SEL = '.agy-scroll-bottom';
 const QUEUED_BTN_SEL = '[data-testid="queued-messages-card"] button';
 
 const MIN_FOLD_LINES = 48;
+const CODE_STREAM_THROTTLE_MS = 420;
+const DOM_STREAMING_SEL = `${HOST_SEL.inputCancelButton}:not([hidden]), ${HOST_SEL.stopButton}:not([hidden]), ${HOST_SEL.conversationView} ${RUNNING_STATUS_SEL}, ${HOST_SEL.sidebarRow}[data-selected="true"] ${RUNNING_STATUS_SEL}`;
 const SONAR_DURATION_MS = 700;
 const QUEUED_FLASH_MS = 220;
 const GLIDE_DURATION_MS = 140;
@@ -179,14 +181,10 @@ function countCodeLines(body: HTMLElement): number {
 function findStreamingTailPre(): HTMLElement | null {
   const root = document.querySelector(HOST_SEL.conversationView) ?? document;
   const containers = root.querySelectorAll<HTMLElement>(STREAM_CODE_SCOPE_SEL);
-  for (let i = containers.length - 1; i >= 0; i -= 1) {
-    const container = containers[i];
-    if (!container) continue;
-    const pres = container.querySelectorAll<HTMLElement>('pre');
-    const last = pres[pres.length - 1];
-    if (last) return last;
-  }
-  return null;
+  const lastContainer = containers[containers.length - 1];
+  if (!lastContainer) return null;
+  const pres = lastContainer.querySelectorAll<HTMLElement>('pre');
+  return pres[pres.length - 1] ?? null;
 }
 
 function isOnlyFoldButtonNodes(nodes: NodeList): boolean {
@@ -200,9 +198,22 @@ function isOnlyFoldButtonNodes(nodes: NodeList): boolean {
   return true;
 }
 
+function targetIn(el: Element, selector: string): boolean {
+  return el.matches(selector) || el.closest(selector) !== null;
+}
+
 function nodeTouches(node: Node, selector: string): boolean {
   if (!(node instanceof Element)) return false;
   return node.matches(selector) || node.closest(selector) !== null || node.querySelector(selector) !== null;
+}
+
+function nodeTouchesPre(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  return (
+    node.tagName === 'PRE' ||
+    node.closest('pre') !== null ||
+    node.getElementsByTagName('pre').length > 0
+  );
 }
 
 function resolveEffortTone(raw: string): string | null {
@@ -217,6 +228,20 @@ function resolveEffortTone(raw: string): string | null {
   if (EFFORT_MED_RE.test(norm)) return 'med';
   if (EFFORT_LOW_RE.test(norm)) return 'low';
   return null;
+}
+
+function isOpenPopupElement(el: HTMLElement | null): el is HTMLElement {
+  if (
+    !el ||
+    !el.isConnected ||
+    el.hidden ||
+    el.classList.contains('hidden') ||
+    el.hasAttribute('data-ending-style') ||
+    el.style.display === 'none'
+  ) {
+    return false;
+  }
+  return el.closest('.hidden, [hidden], [inert], [aria-hidden="true"], [data-ending-style]') === null;
 }
 
 export function createWorkbenchModule(): SlateModule {
@@ -240,9 +265,20 @@ export function createWorkbenchModule(): SlateModule {
   let activeSonarEl: HTMLElement | null = null;
   let sonarTimer: ReturnType<typeof setTimeout> | null = null;
   let effortClickTimer: ReturnType<typeof setTimeout> | null = null;
+  let codeThrottleTimer = 0;
+  let lastCodeScanMs = 0;
+  let cachedStreaming = false;
+  let pendingCodeRescan = false;
 
   let glideRaf = 0;
   let glideAbortListening = false;
+
+  const clearCodeThrottleTimer = (): void => {
+    if (codeThrottleTimer !== 0) {
+      window.clearTimeout(codeThrottleTimer);
+      codeThrottleTimer = 0;
+    }
+  };
 
   const stopGlide = (): void => {
     if (glideRaf !== 0) {
@@ -359,6 +395,7 @@ export function createWorkbenchModule(): SlateModule {
   const readCodeFoldCandidates = (): CodeFoldCandidate[] => {
     if (!mounted) return [];
     const streaming = isHostStreaming();
+    cachedStreaming = streaming;
     const tailPre = streaming ? findStreamingTailPre() : null;
     const scopes = document.querySelectorAll<HTMLElement>(CODE_SCOPE_SEL);
     const out: CodeFoldCandidate[] = [];
@@ -371,7 +408,12 @@ export function createWorkbenchModule(): SlateModule {
         if (!pre || processedPres.has(pre)) continue;
         if (streaming && pre === tailPre) continue;
         const parts = findCodeParts(pre);
-        if (!parts) continue;
+        if (!parts) {
+          if (!streaming && pre.childElementCount > 0) {
+            processedPres.add(pre);
+          }
+          continue;
+        }
         const lineCount = countCodeLines(parts.body);
         processedPres.add(pre);
         if (lineCount >= MIN_FOLD_LINES) {
@@ -448,11 +490,43 @@ export function createWorkbenchModule(): SlateModule {
 
   const scheduleCodeFoldScan = (): void => {
     if (!ctx || !mounted) return;
+    lastCodeScanMs = Date.now();
+    pendingCodeRescan = false;
     ctx.scheduler.schedule<CodeFoldCandidate[]>({
       id: JOB_CODE,
       read: readCodeFoldCandidates,
       write: applyFoldCandidates,
     });
+  };
+
+  const requestCodeFoldScan = (forceImmediate = false): void => {
+    if (!ctx || !mounted) return;
+    if (forceImmediate) {
+      clearCodeThrottleTimer();
+      scheduleCodeFoldScan();
+      return;
+    }
+    const elapsed = Date.now() - lastCodeScanMs;
+    if (elapsed >= CODE_STREAM_THROTTLE_MS) {
+      clearCodeThrottleTimer();
+      scheduleCodeFoldScan();
+      return;
+    }
+    const streamingActive = cachedStreaming || document.querySelector(DOM_STREAMING_SEL) !== null;
+    if (!streamingActive) {
+      clearCodeThrottleTimer();
+      scheduleCodeFoldScan();
+      return;
+    }
+    pendingCodeRescan = true;
+    if (codeThrottleTimer === 0) {
+      codeThrottleTimer = window.setTimeout(() => {
+        codeThrottleTimer = 0;
+        if (mounted && (pendingCodeRescan || cachedStreaming)) {
+          scheduleCodeFoldScan();
+        }
+      }, Math.max(16, CODE_STREAM_THROTTLE_MS - elapsed));
+    }
   };
 
   const syncFoldLabels = (): void => {
@@ -477,7 +551,8 @@ export function createWorkbenchModule(): SlateModule {
     const permToSet: HTMLElement[] = [];
 
     const staleSep = document.querySelectorAll<HTMLElement>(`[${ATTR_HIDE_SEP}]`);
-    const panel = document.querySelector<HTMLElement>(HOST_SEL.modelSelectorPanel);
+    const rawPanel = document.querySelector<HTMLElement>(HOST_SEL.modelSelectorPanel);
+    const panel = isOpenPopupElement(rawPanel) ? rawPanel : null;
     const usage = panel?.querySelector<HTMLElement>(MODEL_VIEW_USAGE_SEL) ?? null;
     const hideTargets = new Set<HTMLElement>();
     let cur: HTMLElement | null = usage;
@@ -502,7 +577,11 @@ export function createWorkbenchModule(): SlateModule {
         while (sib) {
           if (sib.matches('[role="separator"]')) break;
           if (
-            (!(sib instanceof HTMLElement) || !hideTargets.has(sib)) &&
+            (!(sib instanceof HTMLElement) ||
+              (!hideTargets.has(sib) &&
+                !sib.hidden &&
+                !sib.classList.contains('hidden') &&
+                sib.style.display !== 'none')) &&
             getComputedStyle(sib).display !== 'none' &&
             sib.getBoundingClientRect().height > 0.5
           ) {
@@ -766,45 +845,60 @@ export function createWorkbenchModule(): SlateModule {
     if (!mounted) return;
     let shouldSidecar = false;
     let shouldCode = false;
+    let forceCodeImmediate = false;
     let shouldPerms = false;
     for (let i = 0; i < records.length; i += 1) {
       const rec = records[i];
       if (!rec) continue;
-      if (rec.type === 'characterData') {
-        if (!shouldPerms) {
-          const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
-          if (
-            target &&
-            target.closest(HOST_SEL.autoscrollViewport) === null &&
-            target.closest(HOST_SEL.modelSelectorTrigger) !== null
-          ) {
-            shouldPerms = true;
+      const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+      if (!target) continue;
+      if (target.closest(HOST_SEL.sidebar) !== null) {
+        if (
+          !forceCodeImmediate &&
+          rec.type === 'childList' &&
+          rec.removedNodes.length > 0 &&
+          target.closest(`${HOST_SEL.sidebarRow}[data-selected="true"]`) !== null
+        ) {
+          for (let j = 0; j < rec.removedNodes.length; j += 1) {
+            const n = rec.removedNodes[j];
+            if (n && nodeTouches(n, RUNNING_STATUS_SEL)) {
+              shouldCode = true;
+              forceCodeImmediate = true;
+              break;
+            }
           }
         }
         continue;
       }
+      const inViewport = target.closest(HOST_SEL.autoscrollViewport) !== null;
+
+      if (rec.type === 'characterData') {
+        if (!inViewport && !shouldPerms && target.closest(HOST_SEL.modelSelectorTrigger) !== null) {
+          shouldPerms = true;
+        }
+        continue;
+      }
       if (rec.type === 'attributes') {
-        const target = rec.target instanceof Element ? rec.target : null;
-        if (!target) continue;
-        if (target === document.documentElement) {
+        if (!inViewport && target === document.documentElement) {
           shouldSidecar = true;
         }
-        const inViewport = target.closest(HOST_SEL.autoscrollViewport) !== null;
         if (
           !shouldPerms &&
           !inViewport &&
-          (rec.attributeName === 'data-popup-open' ||
-            rec.attributeName === 'aria-expanded' ||
-            rec.attributeName === 'data-cascade-id' ||
-            (rec.attributeName === 'data-selected' && target.matches(HOST_SEL.sidebarRow)) ||
-            nodeTouches(target, HOST_SEL.permissionsMenu) ||
-            nodeTouches(target, HOST_SEL.modelSelectorPanel) ||
-            nodeTouches(target, HOST_SEL.modelSelectorTrigger))
+          (targetIn(target, HOST_SEL.permissionsMenu) ||
+            targetIn(target, HOST_SEL.permissionsTrigger) ||
+            targetIn(target, HOST_SEL.modelSelectorPanel) ||
+            targetIn(target, HOST_SEL.modelSelectorTrigger) ||
+            (rec.attributeName === 'data-cascade-id' && target.matches(HOST_SEL.conversationView)))
         ) {
           shouldPerms = true;
         }
-        if (target.matches(HOST_SEL.inputCancelButton) || target.matches(HOST_SEL.stopButton)) {
+        if (
+          !inViewport &&
+          (target.matches(HOST_SEL.inputCancelButton) || target.matches(HOST_SEL.stopButton))
+        ) {
           shouldCode = true;
+          forceCodeImmediate = true;
         }
         continue;
       }
@@ -812,18 +906,39 @@ export function createWorkbenchModule(): SlateModule {
         if (rec.removedNodes.length === 0 && isOnlyFoldButtonNodes(rec.addedNodes)) {
           continue;
         }
-        const target = rec.target instanceof Element ? rec.target : null;
-        const inViewport = target !== null && target.closest(HOST_SEL.autoscrollViewport) !== null;
-        if (target && nodeTouches(target, CODE_SCOPE_SEL)) {
+        if (inViewport) {
+          if (!shouldCode && targetIn(target, CODE_SCOPE_SEL)) {
+            if (target.closest('pre') !== null) {
+              shouldCode = true;
+            } else {
+              for (let j = 0; j < rec.addedNodes.length; j += 1) {
+                const n = rec.addedNodes[j];
+                if (n && nodeTouchesPre(n)) {
+                  shouldCode = true;
+                  break;
+                }
+              }
+            }
+          } else if (!shouldCode) {
+            for (let j = 0; j < rec.addedNodes.length; j += 1) {
+              const n = rec.addedNodes[j];
+              if (n && nodeTouchesPre(n)) {
+                shouldCode = true;
+                break;
+              }
+            }
+          }
+          continue;
+        }
+
+        if (targetIn(target, CODE_SCOPE_SEL) && target.closest('pre') !== null) {
           shouldCode = true;
         }
         if (
           !shouldPerms &&
-          !inViewport &&
-          target &&
-          (nodeTouches(target, HOST_SEL.modelSelectorTrigger) ||
-            nodeTouches(target, HOST_SEL.modelSelectorPanel) ||
-            nodeTouches(target, HOST_SEL.permissionsMenu))
+          (targetIn(target, HOST_SEL.modelSelectorTrigger) ||
+            targetIn(target, HOST_SEL.modelSelectorPanel) ||
+            targetIn(target, HOST_SEL.permissionsMenu))
         ) {
           shouldPerms = true;
         }
@@ -831,12 +946,17 @@ export function createWorkbenchModule(): SlateModule {
           const n = rec.addedNodes[j];
           if (!n) continue;
           if (!shouldSidecar && nodeTouches(n, SIDECAR_IFRAME_SEL)) shouldSidecar = true;
-          if (!shouldCode && (nodeTouches(n, CODE_SCOPE_SEL) || nodeTouches(n, HOST_SEL.conversationView))) {
+          if (
+            !shouldCode &&
+            (nodeTouchesPre(n) ||
+              ((nodeTouches(n, CODE_SCOPE_SEL) || nodeTouches(n, HOST_SEL.conversationView)) &&
+                n instanceof Element &&
+                n.getElementsByTagName('pre').length > 0))
+          ) {
             shouldCode = true;
           }
           if (
             !shouldPerms &&
-            !inViewport &&
             (nodeTouches(n, HOST_SEL.permissionsMenu) ||
               nodeTouches(n, HOST_SEL.modelSelectorPanel) ||
               nodeTouches(n, HOST_SEL.modelSelectorTrigger))
@@ -848,14 +968,15 @@ export function createWorkbenchModule(): SlateModule {
           const n = rec.removedNodes[j];
           if (!n) continue;
           if (
-            !shouldCode &&
-            (nodeTouches(n, HOST_SEL.inputCancelButton) || nodeTouches(n, HOST_SEL.stopButton))
+            nodeTouches(n, HOST_SEL.inputCancelButton) ||
+            nodeTouches(n, HOST_SEL.stopButton) ||
+            nodeTouches(n, RUNNING_STATUS_SEL)
           ) {
             shouldCode = true;
+            forceCodeImmediate = true;
           }
           if (
             !shouldPerms &&
-            !inViewport &&
             (nodeTouches(n, HOST_SEL.permissionsMenu) ||
               nodeTouches(n, HOST_SEL.modelSelectorPanel) ||
               nodeTouches(n, HOST_SEL.modelSelectorTrigger))
@@ -866,13 +987,13 @@ export function createWorkbenchModule(): SlateModule {
       }
     }
     if (shouldSidecar) scheduleSidecarSync(false);
-    if (shouldCode) scheduleCodeFoldScan();
+    if (shouldCode) requestCodeFoldScan(forceCodeImmediate);
     if (shouldPerms) schedulePermissionsSync();
   };
 
   const handleRouteChange = (): void => {
     scheduleSidecarSync(false);
-    scheduleCodeFoldScan();
+    requestCodeFoldScan(true);
     schedulePermissionsSync();
   };
 
@@ -892,7 +1013,7 @@ export function createWorkbenchModule(): SlateModule {
       lastCornerStyle = cfg.cornerStyle;
       lastLang = nextCtx.getLanguage();
       scheduleSidecarSync(true);
-      scheduleCodeFoldScan();
+      requestCodeFoldScan(true);
       schedulePermissionsSync();
       unsubMutation = nextCtx.scheduler.onMutation(MUTATION_ID, handleMutations);
       unsubRoute = nextCtx.scheduler.onRouteChange(ROUTE_ID, handleRouteChange);
@@ -937,6 +1058,10 @@ export function createWorkbenchModule(): SlateModule {
       ctx?.scheduler.cancel(JOB_SIDECAR);
       ctx?.scheduler.cancel(JOB_CODE);
       ctx?.scheduler.cancel(JOB_PERMS);
+      clearCodeThrottleTimer();
+      lastCodeScanMs = 0;
+      cachedStreaming = false;
+      pendingCodeRescan = false;
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('click', onCaptureClick, true);
       stopGlide();
@@ -961,37 +1086,17 @@ export function createWorkbenchModule(): SlateModule {
         rec.card.removeAttribute(ATTR_CODE_FOLDED);
       }
       foldRecords.clear();
-      const leftoverBtns = document.querySelectorAll(`.${CODE_FOLD_BTN_CLASS}`);
-      for (let i = 0; i < leftoverBtns.length; i += 1) {
-        leftoverBtns[i]?.remove();
-      }
-      const leftoverSticky = document.querySelectorAll(`[${ATTR_CODE_STICKY}]`);
-      for (let i = 0; i < leftoverSticky.length; i += 1) {
-        leftoverSticky[i]?.removeAttribute(ATTR_CODE_STICKY);
-      }
-      const leftoverFolded = document.querySelectorAll(`[${ATTR_CODE_FOLDED}]`);
-      for (let i = 0; i < leftoverFolded.length; i += 1) {
-        leftoverFolded[i]?.removeAttribute(ATTR_CODE_FOLDED);
-      }
-      const leftoverPerm = document.querySelectorAll(`[${ATTR_PERM_SELECTED}]`);
-      for (let i = 0; i < leftoverPerm.length; i += 1) {
-        leftoverPerm[i]?.removeAttribute(ATTR_PERM_SELECTED);
-      }
-      const leftoverSep = document.querySelectorAll(`[${ATTR_HIDE_SEP}]`);
-      for (let i = 0; i < leftoverSep.length; i += 1) {
-        leftoverSep[i]?.removeAttribute(ATTR_HIDE_SEP);
-      }
-      const leftoverEffort = document.querySelectorAll(`[${ATTR_EFFORT}]`);
-      for (let i = 0; i < leftoverEffort.length; i += 1) {
-        leftoverEffort[i]?.removeAttribute(ATTR_EFFORT);
-      }
-      const leftoverQueued = document.querySelectorAll(`[${ATTR_QUEUED_ACT}]`);
-      for (let i = 0; i < leftoverQueued.length; i += 1) {
-        leftoverQueued[i]?.removeAttribute(ATTR_QUEUED_ACT);
-      }
-      const leftoverSonar = document.querySelectorAll(`[${ATTR_SONAR}]`);
-      for (let i = 0; i < leftoverSonar.length; i += 1) {
-        leftoverSonar[i]?.removeAttribute(ATTR_SONAR);
+      document.querySelectorAll(`.${CODE_FOLD_BTN_CLASS}`).forEach((el) => el.remove());
+      for (const attr of [
+        ATTR_CODE_STICKY,
+        ATTR_CODE_FOLDED,
+        ATTR_PERM_SELECTED,
+        ATTR_HIDE_SEP,
+        ATTR_EFFORT,
+        ATTR_QUEUED_ACT,
+        ATTR_SONAR,
+      ]) {
+        document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
       }
       processedPres = new WeakSet<HTMLElement>();
       lastDensity = null;

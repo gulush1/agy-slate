@@ -6,6 +6,12 @@ export interface ScheduledJob<T = unknown> {
   write(measured: T): void;
 }
 
+export interface SchedulerTaskSample {
+  readonly id: string;
+  readonly startMs: number;
+  readonly ms: number;
+}
+
 export interface DomScheduler {
   start(): void;
   stop(): void;
@@ -13,6 +19,16 @@ export interface DomScheduler {
   cancel(id: string): void;
   onMutation(id: string, cb: (records: MutationRecord[]) => void): () => void;
   onRouteChange(id: string, cb: (pathname: string) => void): () => void;
+  getRecentTasks(sincePerfMs: number): SchedulerTaskSample[];
+}
+
+const TASK_RING_CAPACITY = 64;
+const SLOW_TASK_THRESHOLD_MS = 1.5;
+
+function readPerfNow(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
 }
 
 const OBSERVED_ATTRS = [
@@ -102,7 +118,10 @@ export function createDomScheduler(): DomScheduler {
   const queue = new Map<string, ScheduledJob<unknown>>();
   const mutationListeners = new Map<string, (records: MutationRecord[]) => void>();
   const routeListeners = new Map<string, (pathname: string) => void>();
+  const taskRing: Array<SchedulerTaskSample | undefined> = new Array(TASK_RING_CAPACITY);
 
+  let taskRingWrite = 0;
+  let taskRingCount = 0;
   let observer: MutationObserver | null = null;
   let rootObserver: MutationObserver | null = null;
   let rafId = 0;
@@ -131,7 +150,38 @@ export function createDomScheduler(): DomScheduler {
     notifyRouteChange();
   };
 
+  const recordTask = (id: string, startMs: number, ms: number): void => {
+    if (ms < SLOW_TASK_THRESHOLD_MS) return;
+    taskRing[taskRingWrite] = { id, startMs, ms };
+    taskRingWrite = (taskRingWrite + 1) % TASK_RING_CAPACITY;
+    if (taskRingCount < TASK_RING_CAPACITY) {
+      taskRingCount += 1;
+    }
+  };
+
+  const clearTaskRing = (): void => {
+    taskRing.fill(undefined);
+    taskRingWrite = 0;
+    taskRingCount = 0;
+  };
+
+  const getRecentTasks = (sincePerfMs: number): SchedulerTaskSample[] => {
+    if (taskRingCount === 0) return [];
+    const minStart = Number.isFinite(sincePerfMs) ? sincePerfMs : Number.NEGATIVE_INFINITY;
+    const out: SchedulerTaskSample[] = [];
+    const startIdx = (taskRingWrite - taskRingCount + TASK_RING_CAPACITY) % TASK_RING_CAPACITY;
+    for (let i = 0; i < taskRingCount; i += 1) {
+      const sample = taskRing[(startIdx + i) % TASK_RING_CAPACITY];
+      if (sample && sample.startMs >= minStart) {
+        out.push(sample);
+      }
+    }
+    return out;
+  };
+
   const onMutations = (records: MutationRecord[]): void => {
+    if (records.length === 0) return;
+    const t0 = readPerfNow();
     const filtered: MutationRecord[] = [];
     for (let i = 0; i < records.length; i += 1) {
       const record = records[i];
@@ -139,14 +189,16 @@ export function createDomScheduler(): DomScheduler {
         filtered.push(record);
       }
     }
-    if (filtered.length === 0) return;
-    for (const cb of Array.from(mutationListeners.values())) {
-      try {
-        cb(filtered);
-      } catch {
-        void 0;
+    if (filtered.length > 0) {
+      for (const cb of Array.from(mutationListeners.values())) {
+        try {
+          cb(filtered);
+        } catch {
+          void 0;
+        }
       }
     }
+    recordTask('scheduler:mutations', t0, readPerfNow() - t0);
   };
 
   const flush = (): void => {
@@ -159,23 +211,36 @@ export function createDomScheduler(): DomScheduler {
     const jobs = Array.from(queue.values());
     queue.clear();
     const measured: unknown[] = new Array(jobs.length);
+    const startTimes: number[] = new Array(jobs.length);
+    const readDurs: number[] = new Array(jobs.length);
     for (let i = 0; i < jobs.length; i += 1) {
       const job = jobs[i];
-      if (!job?.read) continue;
+      if (!job?.read) {
+        startTimes[i] = -1;
+        readDurs[i] = 0;
+        continue;
+      }
+      const t0 = readPerfNow();
+      startTimes[i] = t0;
       try {
         measured[i] = job.read();
       } catch {
         measured[i] = undefined;
       }
+      readDurs[i] = readPerfNow() - t0;
     }
     for (let i = 0; i < jobs.length; i += 1) {
       const job = jobs[i];
       if (!job) continue;
+      const w0 = readPerfNow();
+      const startMs = (startTimes[i] ?? -1) >= 0 ? (startTimes[i] as number) : w0;
       try {
         job.write(measured[i]);
       } catch {
         void 0;
       }
+      const totalMs = (readDurs[i] ?? 0) + (readPerfNow() - w0);
+      recordTask(job.id, startMs, totalMs);
     }
   };
 
@@ -246,6 +311,7 @@ export function createDomScheduler(): DomScheduler {
   };
 
   const stop = (): void => {
+    clearTaskRing();
     if (!started) return;
     started = false;
     if (observer) {
@@ -307,5 +373,5 @@ export function createDomScheduler(): DomScheduler {
     };
   };
 
-  return { start, stop, schedule, cancel, onMutation, onRouteChange };
+  return { start, stop, schedule, cancel, onMutation, onRouteChange, getRecentTasks };
 }

@@ -7,6 +7,7 @@ import {
   type BridgeResponse,
   type FileReadPayload,
   type FileReadResult,
+  type FreezeReportPayload,
   type HomeUsageRollup,
   type MemoryProxyPayload,
   type SwarmOverviewPayload,
@@ -22,6 +23,7 @@ export interface BridgeClient {
   readSwarmOverview(payload: SwarmOverviewPayload): Promise<BridgeResponse<SwarmOverviewResponse>>;
   readUsageRollup(payload?: UsageRollupPayload): Promise<BridgeResponse<HomeUsageRollup>>;
   readLocalFile(payload: FileReadPayload): Promise<BridgeResponse<FileReadResult>>;
+  reportFreeze(payload: FreezeReportPayload): void;
   destroy(): void;
 }
 
@@ -113,10 +115,26 @@ export function createBridgeClient(): BridgeClient {
 
   const readUsageRollup = (
     payload?: UsageRollupPayload,
-  ): Promise<BridgeResponse<HomeUsageRollup>> => call<HomeUsageRollup>('usage:rollup', payload);
+  ): Promise<BridgeResponse<HomeUsageRollup>> => call<HomeUsageRollup>('usage:rollup', payload, 15_000);
 
   const readLocalFile = (payload: FileReadPayload): Promise<BridgeResponse<FileReadResult>> =>
     call<FileReadResult>('file:read', payload);
+
+  const reportFreeze = (payload: FreezeReportPayload): void => {
+    if (destroyed) return;
+    const binding = win[BRIDGE_BINDING];
+    if (typeof binding !== 'function') return;
+    const req: BridgeRequest = {
+      id: `ff_${++seq}`,
+      method: 'telemetry:freeze',
+      payload,
+    };
+    try {
+      (binding as (raw: string) => void)(JSON.stringify(req));
+    } catch {
+      void 0;
+    }
+  };
 
   const destroy = (): void => {
     if (destroyed) return;
@@ -139,6 +157,7 @@ export function createBridgeClient(): BridgeClient {
     readSwarmOverview,
     readUsageRollup,
     readLocalFile,
+    reportFreeze,
     destroy,
   };
 }

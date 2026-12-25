@@ -104,8 +104,12 @@ class MiniCdp {
     return res?.result?.value;
   }
 
-  async clickPoint(x, y) {
+  async mouseMove(x, y) {
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 });
+  }
+
+  async clickPoint(x, y) {
+    await this.mouseMove(x, y);
     await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
     await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
   }
@@ -159,6 +163,72 @@ const HELPERS_SRC = `
     if (!el || !isVisible(el)) return null;
     const r = el.getBoundingClientRect();
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  };
+  const isZeroDuration = (s) => {
+    if (typeof s !== 'string' || !s.trim()) return false;
+    return s.split(',').every((part) => {
+      const v = parseFloat(part.trim());
+      return Number.isFinite(v) && v === 0;
+    });
+  };
+  const SKIP_BOLD_TAGS = new Set([
+    'SVG', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'ELLIPSE', 'G', 'DEFS', 'USE', 'CLIPPATH', 'MASK',
+    'CANVAS', 'IMG', 'VIDEO', 'AUDIO', 'IFRAME', 'SCRIPT', 'STYLE', 'LINK', 'META', 'BR', 'HR', 'NOSCRIPT', 'TEMPLATE',
+  ]);
+  const PROSE_ROOT_SEL = '[data-testid="agent-response"], [data-testid="planner-response-text"], [data-testid="artifact-view"], [data-testid="user-message-bubble"]';
+  const PROSE_BOLD_SEL = 'strong, b, h1, h2, h3, h4, h5, h6';
+  const INLINE_UI_CHIP_SEL = 'code:not(pre code), .inline-pill, [data-testid="entity-pill"], [data-testid="resource-link"], button';
+  const collectBoldChromeViolations = (rootNode, isPortal = false) => {
+    if (!rootNode) return [];
+    const offenders = [];
+    const all = rootNode.querySelectorAll('*');
+    for (const el of all) {
+      if (SKIP_BOLD_TAGS.has(el.tagName)) continue;
+      if (!isPortal && el.id === 'slate-v2-portal') continue;
+      if (el.closest && el.closest('svg')) continue;
+      if (!isVisible(el)) continue;
+      if (!isPortal) {
+        const proseRoot = el.closest(PROSE_ROOT_SEL);
+        if (proseRoot) {
+          const pre = el.closest('pre');
+          if (pre && proseRoot.contains(pre)) continue;
+          const boldAnc = el.closest(PROSE_BOLD_SEL);
+          if (boldAnc && proseRoot.contains(boldAnc)) {
+            const chipAnc = el.closest(INLINE_UI_CHIP_SEL);
+            const isInlineChip = el.matches(INLINE_UI_CHIP_SEL) || Boolean(chipAnc && boldAnc.contains(chipAnc));
+            if (!isInlineChip) continue;
+          }
+        }
+      } else {
+        const mdProse = el.closest('.sl-md-prose');
+        if (mdProse) {
+          const pre = el.closest('pre');
+          if (pre && mdProse.contains(pre)) continue;
+          const boldAnc = el.closest(PROSE_BOLD_SEL);
+          if (boldAnc && mdProse.contains(boldAnc) && !el.matches('code:not(pre code)')) continue;
+        }
+      }
+      let hasDirectText = false;
+      for (let i = 0; i < el.childNodes.length; i += 1) {
+        const n = el.childNodes[i];
+        if (n.nodeType === 3 && n.nodeValue && n.nodeValue.trim().length > 0) {
+          hasDirectText = true;
+          break;
+        }
+      }
+      const isFormField = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
+      if (!hasDirectText && !isFormField) continue;
+      const fw = Number.parseInt(getComputedStyle(el).fontWeight, 10);
+      if (Number.isFinite(fw) && fw >= 500) {
+        offenders.push({
+          tag: el.tagName.toLowerCase(),
+          cls: String(el.getAttribute?.('class') || '').trim().slice(0, 64),
+          fw,
+          txt: String(el.textContent || el.getAttribute?.('placeholder') || '').trim().replace(/\\s+/g, ' ').slice(0, 44),
+        });
+      }
+    }
+    return offenders;
   };
   const countNestedBorders = (rootEl, ignoreOpacity = false) => {
     const visFn = ignoreOpacity ? isDisplayed : isVisible;
@@ -266,9 +336,9 @@ const BASE_SNAPSHOT_EXPR = `(() => {
   const composerCapsule = [...document.querySelectorAll('.surface-composer')].find(isVisible) || null;
   const workedBtns = [...document.querySelectorAll('[data-testid="worked-for-collapsible"]')];
   const workedVisible = workedBtns.filter(isVisible).length;
-  const workedBodyPls = workedBtns.slice(0, 5).map((b) => {
-    const next = b.nextElementSibling;
-    return next ? parseFloat(getComputedStyle(next).paddingLeft) : null;
+  const workedBodyPls = workedBtns.slice(0, 5).map((btn) => {
+    const body = btn?.closest('div.relative')?.querySelector(':scope > div.bleed-contain') ?? btn?.nextElementSibling;
+    return body ? parseFloat(getComputedStyle(body).paddingLeft) : null;
   });
   const viewport = document.querySelector('[data-testid="autoscroll-viewport"]');
   const viewportInner = viewport?.querySelector(':scope > div > div') || null;
@@ -468,10 +538,27 @@ const BASE_SNAPSHOT_EXPR = `(() => {
   // Interactive target coordinates
   const plusBtn = document.querySelector('[data-testid="add-context-button"]');
   const ctxRing = [...document.querySelectorAll('.sv2-ctx-ring')].find(isVisible) || null;
+  const sidebarRowsVis = [...document.querySelectorAll('[data-testid="conversation-row-sidebar"]')].filter((r) => {
+    if (!isVisible(r)) return false;
+    const br = r.getBoundingClientRect();
+    return br.top >= 0 && br.bottom <= window.innerHeight;
+  });
+  const targetSidebarRow =
+    sidebarRowsVis.find((r) => r.getAttribute('data-selected') === 'true') ||
+    sidebarRowsVis.find((r) => r.getAttribute('data-slate-v2-row') === 'running') ||
+    sidebarRowsVis[0] ||
+    null;
+  const targetRowRect = targetSidebarRow ? targetSidebarRow.getBoundingClientRect() : null;
   out.targets = {
     modelTrigger: centerOf(modelTrigger),
     plusBtn: centerOf(plusBtn),
     ctxRing: centerOf(ctxRing),
+    sidebarRowHover: targetRowRect
+      ? {
+          x: Math.round(targetRowRect.left + Math.min(72, targetRowRect.width * 0.35)),
+          y: Math.round(targetRowRect.top + targetRowRect.height / 2),
+        }
+      : null,
   };
 
   // Visible tablists
@@ -480,6 +567,167 @@ const BASE_SNAPSHOT_EXPR = `(() => {
     const tabs = [...tl.querySelectorAll('[role="tab"]')].filter(isVisible).map((t) => parseFloat(getComputedStyle(t).borderTopLeftRadius));
     return { radius: parseFloat(cs.borderTopLeftRadius), tabRadii: tabs };
   });
+
+  // 9. Zero bold UI chrome scan (host DOM)
+  out.boldChrome = collectBoldChromeViolations(document.body, false);
+
+  // 10. Worked-for zero dropdown / staggered list animation
+  const workedAnimViolations = [];
+  let workedNextChecked = 0;
+  let workedLiChecked = 0;
+  for (let idx = 0; idx < workedBtns.length; idx += 1) {
+    const btn = workedBtns[idx];
+    const body = btn?.closest('div.relative')?.querySelector(':scope > div.bleed-contain') ?? btn?.nextElementSibling;
+    if (!body) continue;
+    workedNextChecked += 1;
+    const ncs = getComputedStyle(body);
+    const transOk = isZeroDuration(ncs.transitionDuration);
+    const transformOk = ncs.transform === 'none';
+    const animOk = ncs.animationName === 'none';
+    const lis = [...body.querySelectorAll('li')];
+    workedLiChecked += lis.length;
+    const badLis = lis.filter((li) => getComputedStyle(li).animationName !== 'none');
+    if (!transOk || !transformOk || !animOk || badLis.length > 0) {
+      workedAnimViolations.push({
+        idx,
+        transitionDuration: ncs.transitionDuration,
+        transform: ncs.transform,
+        animationName: ncs.animationName,
+        badLiCount: badLis.length,
+        badLiAnim: badLis[0] ? getComputedStyle(badLis[0]).animationName : null,
+      });
+    }
+  }
+  out.workedAnim = {
+    workedTotal: workedBtns.length,
+    workedNextChecked,
+    workedLiChecked,
+    cssKillRulePresent: /worked-for-collapsible[\\s\\S]{0,1200}animation(?:-name)?\\s*:\\s*none/i.test(allCssText),
+    violations: workedAnimViolations,
+  };
+
+  // 11. Sidebar nav clean, model trigger gauge-free, left scrollbar hidden & row hover fade
+  const newConvBtn = document.querySelector('[data-testid="new-conversation-button"]');
+  const newConvCs = newConvBtn ? getComputedStyle(newConvBtn) : null;
+  const newConvShortcuts = newConvBtn
+    ? [...newConvBtn.querySelectorAll('kbd, [data-testid="new-conversation-shortcut"], .agy-sidebar-shortcut-hint, .agy-shortcut-keycap')].filter(isVisible).length
+    : -1;
+  const navSpecs = [
+    ['new-conversation-button', '[data-testid="new-conversation-button"]'],
+    ['automations-button', '[data-testid="automations-button"]'],
+    ['plugins-button', '[data-testid="plugins-button"]'],
+    ['sv2-sb-btn', '.sv2-sb-btn'],
+  ];
+  const navIcons = navSpecs.map(([id, sel]) => {
+    const btn = document.querySelector(sel);
+    const svg = btn?.querySelector('svg') || null;
+    const sr = btn && isVisible(btn) && svg && isVisible(svg) ? svg.getBoundingClientRect() : null;
+    return {
+      id,
+      present: Boolean(sr),
+      w: sr ? Math.round(sr.width * 10) / 10 : null,
+      h: sr ? Math.round(sr.height * 10) / 10 : null,
+    };
+  });
+  const extraModelTriggerChildren = modelTrigger
+    ? [...modelTrigger.children]
+        .filter((ch) => isVisible(ch) && ch.getAttribute('data-testid') !== 'model-selector-trigger-label')
+        .map((ch) => ({
+          tag: ch.tagName.toLowerCase(),
+          testId: ch.getAttribute('data-testid') || '',
+          cls: String(ch.className || '').slice(0, 48),
+        }))
+    : [];
+  const rowTruncates = [...document.querySelectorAll('[data-testid="conversation-row-sidebar"] span.truncate')]
+    .filter(isVisible)
+    .slice(0, 4)
+    .map((sp) => {
+      const cs = getComputedStyle(sp);
+      const mask = cs.maskImage || cs.webkitMaskImage || 'none';
+      return {
+        textOverflow: cs.textOverflow,
+        hasFadeMask: mask.includes('linear-gradient'),
+      };
+    });
+  out.sidebarNav = {
+    newConvPresent: Boolean(newConvBtn && isVisible(newConvBtn)),
+    newConvBorderTopWidth: newConvCs ? parseFloat(newConvCs.borderTopWidth) || 0 : null,
+    newConvBgAlpha: newConvCs ? parseRgba(newConvCs.backgroundColor).a : null,
+    newConvVisibleShortcuts: newConvShortcuts,
+    navIcons,
+    modelTriggerPresent: Boolean(modelTrigger),
+    extraModelTriggerChildren,
+    sidebarScrollbarWidth: sidebarList ? getComputedStyle(sidebarList).scrollbarWidth : null,
+    visibleOverlayScrollbars: [...document.querySelectorAll('[data-testid="overlay-scrollbar"]')].filter(isVisible).length,
+    rowTruncates,
+  };
+
+  // 12. Addendum #149 checks: main-content margin, message toolbar flush rail, project-child kebab padding, Swarm card dots/short models, Lightbox no-drag
+  const mainBody = document.querySelector('[data-main-content-body="true"]');
+  const mainBodyCs = mainBody ? getComputedStyle(mainBody) : null;
+
+  const sysToolbars = [...document.querySelectorAll('[data-testid="cascade-system-message-toolbar"]')];
+  const activeToolbar =
+    [...sysToolbars].reverse().find(isVisible) ||
+    [...sysToolbars].reverse().find(isDisplayed) ||
+    null;
+  const toolbarPaddingLeft = activeToolbar ? getComputedStyle(activeToolbar).paddingLeft : null;
+  const toolbarFirstSvg = activeToolbar ? [...activeToolbar.querySelectorAll('svg')].find(isDisplayed) || null : null;
+  const toolbarSvgLeft = toolbarFirstSvg ? Math.round(toolbarFirstSvg.getBoundingClientRect().left * 10) / 10 : null;
+  const refRailLeft =
+    out.chat.agentRespPX ??
+    out.chat.plannerTextPX ??
+    (out.chat.agentResp ? out.chat.agentResp.x : null);
+  const toolbarRailDelta =
+    toolbarSvgLeft !== null && refRailLeft !== null
+      ? Math.round(Math.abs(toolbarSvgLeft - refRailLeft) * 10) / 10
+      : null;
+
+  const projKebabs = [...document.querySelectorAll('[data-slate-v2-proj-child="1"] [data-testid="conversation-kebab"]')];
+  const allKebabs = projKebabs.length > 0 ? projKebabs : [...document.querySelectorAll('[data-testid="conversation-kebab"]')];
+  const kebabPaddingLefts = allKebabs.slice(0, 8).map((kb) => getComputedStyle(kb).paddingLeft);
+
+  const swarmCardPresent = Boolean(ovSwarm && !ovSwarm.hasAttribute('hidden'));
+  const swarmDotCount = swarmCardPresent ? ovSwarm.querySelectorAll('.sv2-ov-swm-dot').length : 0;
+  const swarmLiveEl = swarmCardPresent ? ovSwarm.querySelector('.sv2-ov-swm-live[data-live="1"]') : null;
+  const swarmLiveBeforeContent = swarmLiveEl ? getComputedStyle(swarmLiveEl, '::before').content : 'none';
+  const swarmModels = swarmCardPresent
+    ? [...ovSwarm.querySelectorAll('.sv2-ov-swm-model')].map((el) => (el.textContent || '').trim()).filter(Boolean)
+    : [];
+  const badSwarmModels = swarmModels.filter((m) =>
+    /(?:-(?:xhigh|high|medium|med|low)\\b|\\((?:xhigh|high|medium|med|low)\\)|^gemini-|^claude-)/i.test(m),
+  );
+
+  const portalSr = document.getElementById('slate-v2-portal')?.shadowRoot || null;
+  let lbBarAppRegion = null;
+  if (portalSr) {
+    const probe = document.createElement('div');
+    probe.className = 'sl-lb-bar';
+    probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;pointer-events:none;visibility:hidden';
+    portalSr.appendChild(probe);
+    const pcs = getComputedStyle(probe);
+    lbBarAppRegion = (pcs.webkitAppRegion || pcs.getPropertyValue('-webkit-app-region') || pcs.getPropertyValue('app-region') || '').trim() || null;
+    probe.remove();
+  }
+
+  out.polishAddendum = {
+    mainBodyPresent: Boolean(mainBody),
+    mainBodyMarginLeft: mainBodyCs ? mainBodyCs.marginLeft : null,
+    toolbarPresent: Boolean(activeToolbar),
+    toolbarPaddingLeft,
+    toolbarSvgLeft,
+    refRailLeft,
+    toolbarRailDelta,
+    projKebabCount: projKebabs.length,
+    checkedKebabCount: kebabPaddingLefts.length,
+    kebabPaddingLefts,
+    swarmCardPresent,
+    swarmDotCount,
+    swarmLiveBeforeContent,
+    swarmModels,
+    badSwarmModels,
+    lbBarAppRegion,
+  };
 
   return out;
 })()`;
@@ -537,6 +785,19 @@ const INSPECT_PULSE_POPOVER_EXPR = `(() => {
     };
   });
   const fullWidthBtn = [...pop.querySelectorAll('button')].some((b) => b.getBoundingClientRect().width > 180);
+  const pctWeights = [...pop.querySelectorAll('.sl-ctx-pct')]
+    .filter(isVisible)
+    .map((el) => Number.parseInt(getComputedStyle(el).fontWeight, 10));
+  const qNameWeights = [...pop.querySelectorAll('.sl-ctx-q-name')]
+    .filter(isVisible)
+    .map((el) => Number.parseInt(getComputedStyle(el).fontWeight, 10));
+  const metaRows = [...pop.querySelectorAll('.sl-ctx-mrow')]
+    .filter(isVisible)
+    .map((row) => ({
+      label: (row.querySelector('.sl-ctx-mlbl')?.textContent || '').trim(),
+      value: (row.querySelector('.sl-ctx-mval')?.textContent || '').trim(),
+    }));
+  const portalBold = collectBoldChromeViolations(sr, true);
   return {
     opened: true,
     width: Math.round(pr.width * 10) / 10,
@@ -547,6 +808,43 @@ const INSPECT_PULSE_POPOVER_EXPR = `(() => {
     distinctSegColors: new Set(segs.slice(0, 3).map(rgbKey)).size,
     segDotMatch: segs.length >= 3 && dots.length >= 3 && [0, 1, 2].every((i) => rgbKey(segs[i]) === rgbKey(dots[i].bg)),
     dots,
+    pctWeights,
+    qNameWeights,
+    metaRows,
+    portalBold,
+    portalHostAppRegion: (getComputedStyle(portal).webkitAppRegion || portal.style.getPropertyValue('-webkit-app-region') || '').trim() || null,
+  };
+})()`;
+
+const INSPECT_SIDEBAR_KEBAB_OPEN_EXPR = `(() => {
+  ${HELPERS_SRC}
+  const openMenu = [...document.querySelectorAll('.agy-overlay[data-open], [role="menu"][data-open]')].find(isDisplayed) || null;
+  const row =
+    document.querySelector('[data-testid="conversation-row-sidebar"][data-slate-v2-po="1"]') ||
+    [...document.querySelectorAll('[data-testid="conversation-row-sidebar"]')].find((r) => {
+      const kb = r.querySelector('[data-testid="conversation-kebab"]');
+      return kb && (kb.hasAttribute('data-popup-open') || kb.getAttribute('aria-expanded') === 'true');
+    }) ||
+    null;
+  if (!openMenu || !row) {
+    return { opened: Boolean(openMenu), rowFound: Boolean(row) };
+  }
+  const poAttr = row.getAttribute('data-slate-v2-po') || '';
+  const trunc = row.querySelector('span.truncate');
+  const kebab = row.querySelector('[data-testid="conversation-kebab"]');
+  const tr = trunc ? trunc.getBoundingClientRect() : null;
+  const kr = kebab ? kebab.getBoundingClientRect() : null;
+  const truncRight = tr ? Math.round(tr.right * 10) / 10 : null;
+  const kebabLeft = kr ? Math.round(kr.left * 10) / 10 : null;
+  const kebabPadLeft = kebab ? getComputedStyle(kebab).paddingLeft : null;
+  return {
+    opened: true,
+    rowFound: true,
+    poAttr,
+    truncRight,
+    kebabLeft,
+    kebabPadLeft,
+    noOverlap: tr !== null && kr !== null && kr.width > 0 && tr.right <= kr.left + 0.5,
   };
 })()`;
 
@@ -566,7 +864,7 @@ async function main() {
 
   const cdp = new MiniCdp(target.webSocketDebuggerUrl);
   let data;
-  const overlays = { modelSelector: null, addContext: null, pulsePopover: null };
+  const overlays = { modelSelector: null, addContext: null, pulsePopover: null, sidebarKebab: null };
   try {
     await cdp.connect();
     const readyExpr = `(() => {
@@ -586,6 +884,8 @@ async function main() {
       await sleep(Math.min(250, remaining));
     }
 
+    await cdp.mouseMove(2, 2);
+    await sleep(40);
     data = await cdp.eval(BASE_SNAPSHOT_EXPR);
 
     if (data.targets.modelTrigger) {
@@ -614,6 +914,31 @@ async function main() {
       if (stillOpen) {
         await cdp.clickPoint(data.targets.ctxRing.x, data.targets.ctxRing.y);
         await sleep(100);
+      }
+    }
+
+    if (data.targets.sidebarRowHover) {
+      await cdp.mouseMove(data.targets.sidebarRowHover.x, data.targets.sidebarRowHover.y);
+      await sleep(110);
+      const kebabPt = await cdp.eval(`(() => {
+        ${HELPERS_SRC}
+        const rows = [...document.querySelectorAll('[data-testid="conversation-row-sidebar"]')].filter(isVisible);
+        const row =
+          rows.find((r) => r.getAttribute('data-selected') === 'true') ||
+          rows.find((r) => r.getAttribute('data-slate-v2-row') === 'running') ||
+          rows[0] ||
+          null;
+        const kb = row?.querySelector('[data-testid="conversation-kebab"]') || null;
+        return centerOf(kb);
+      })()`);
+      if (kebabPt) {
+        await cdp.clickPoint(kebabPt.x, kebabPt.y);
+        await sleep(180);
+        await cdp.mouseMove(2, 2);
+        await sleep(120);
+        overlays.sidebarKebab = await cdp.eval(INSPECT_SIDEBAR_KEBAB_OPEN_EXPR);
+        await cdp.pressEscape();
+        await sleep(140);
       }
     }
   } finally {
@@ -798,6 +1123,8 @@ async function main() {
 
   // Overlays: Pulse Popover
   const pp = overlays.pulsePopover;
+  const ppPctNonBold = Array.isArray(pp?.pctWeights) && pp.pctWeights.length > 0 && pp.pctWeights.every((w) => w <= 400);
+  const ppQNameNonBold = Array.isArray(pp?.qNameWeights) && pp.qNameWeights.every((w) => w <= 400);
   const ppOk = Boolean(
     pp &&
       pp.opened &&
@@ -807,13 +1134,29 @@ async function main() {
       (pp.cmpHeight === null || pp.cmpHeight <= 24) &&
       pp.distinctSegColors === 3 &&
       pp.segDotMatch &&
-      pp.dots.every((d) => d.w <= 8 && d.h <= 8 && d.radius <= 2.5),
+      pp.dots.every((d) => d.w <= 8 && d.h <= 8 && d.radius <= 2.5) &&
+      ppPctNonBold &&
+      ppQNameNonBold,
   );
+  const ppSummary = pp
+    ? {
+        opened: pp.opened,
+        width: pp.width,
+        height: pp.height,
+        cmpHeight: pp.cmpHeight,
+        hasGiantFullWidthBtn: pp.hasGiantFullWidthBtn,
+        distinctSegColors: pp.distinctSegColors,
+        segDotMatch: pp.segDotMatch,
+        pctWeights: pp.pctWeights,
+        qNameWeights: pp.qNameWeights,
+        metaRows: pp.metaRows,
+      }
+    : null;
   assertCheck(
     results,
     'pulse-popover-1to1-compact-and-3-colors',
     ppOk,
-    JSON.stringify(pp),
+    JSON.stringify(ppSummary),
   );
 
   // Visible tablists
@@ -823,6 +1166,106 @@ async function main() {
     'tablists-unified-radii',
     tlOk,
     JSON.stringify(data.tablists),
+  );
+
+  // Zero bold UI chrome (host DOM + #slate-v2-portal shadowRoot)
+  const hostBold = Array.isArray(data.boldChrome) ? data.boldChrome : [];
+  const portalBold = Array.isArray(pp?.portalBold) ? pp.portalBold : [];
+  const allBoldOffenders = [...hostBold, ...portalBold];
+  assertCheck(
+    results,
+    'ui-zero-bold-chrome',
+    Boolean(pp?.opened) && allBoldOffenders.length === 0,
+    `hostBold=${hostBold.length} portalBold=${portalBold.length} pulseChecked=${Boolean(pp?.opened)} offenders=${JSON.stringify(allBoldOffenders.slice(0, 12))}`,
+  );
+
+  // Worked-for zero dropdown & staggered li fade-in animation
+  const wa = data.workedAnim;
+  const workedAnimOk = Boolean(
+    wa &&
+      wa.violations.length === 0 &&
+      (wa.workedTotal > 0 ? wa.workedNextChecked > 0 : wa.cssKillRulePresent),
+  );
+  assertCheck(
+    results,
+    'worked-for-zero-dropdown-animation',
+    workedAnimOk,
+    `worked=${wa?.workedTotal ?? 0} checkedNext=${wa?.workedNextChecked ?? 0} checkedLis=${wa?.workedLiChecked ?? 0} cssRule=${Boolean(wa?.cssKillRulePresent)} violations=${JSON.stringify(wa?.violations ?? [])}`,
+  );
+
+  // Sidebar nav clean, 4x 16x16 icons, clean model trigger, hidden left scrollbar & row hover fade
+  const sn = data.sidebarNav;
+  const newConvClean = Boolean(
+    sn &&
+      sn.newConvPresent &&
+      sn.newConvBorderTopWidth !== null &&
+      sn.newConvBorderTopWidth < 0.5 &&
+      sn.newConvBgAlpha !== null &&
+      sn.newConvBgAlpha < 0.01 &&
+      sn.newConvVisibleShortcuts === 0,
+  );
+  const navIconsEqual16 = Boolean(
+    sn &&
+      Array.isArray(sn.navIcons) &&
+      sn.navIcons.length === 4 &&
+      sn.navIcons.every((ic) => ic.present && ic.w !== null && ic.h !== null && Math.abs(ic.w - 16) <= 1 && Math.abs(ic.h - 16) <= 1),
+  );
+  const modelTriggerClean = Boolean(
+    sn &&
+      sn.modelTriggerPresent &&
+      Array.isArray(sn.extraModelTriggerChildren) &&
+      sn.extraModelTriggerChildren.length === 0,
+  );
+  const leftScrollbarHidden = Boolean(
+    sn &&
+      sn.sidebarScrollbarWidth === 'none' &&
+      sn.visibleOverlayScrollbars === 0,
+  );
+  const rowFadeOk = Boolean(
+    sn &&
+      Array.isArray(sn.rowTruncates) &&
+      sn.rowTruncates.every((r) => r.hasFadeMask && r.textOverflow === 'clip'),
+  );
+  assertCheck(
+    results,
+    'sidebar-nav-clean-and-hover-fade',
+    newConvClean && navIconsEqual16 && modelTriggerClean && leftScrollbarHidden && rowFadeOk,
+    `newConv(bd=${sn?.newConvBorderTopWidth},bgA=${sn?.newConvBgAlpha},kbd=${sn?.newConvVisibleShortcuts}) icons=${JSON.stringify(sn?.navIcons)} triggerExtra=${JSON.stringify(sn?.extraModelTriggerChildren)} sbScroll=${sn?.sidebarScrollbarWidth} ovScrollbars=${sn?.visibleOverlayScrollbars} rowFade=${JSON.stringify(sn?.rowTruncates)}`,
+  );
+
+  // Addendum #149: main-content margin, toolbar flush rail, project-child kebab centering, kebab-open po="1" no-overlap, Swarm card no-dots & short models, Lightbox no-drag
+  const pa = data.polishAddendum;
+  const mainMarginOk = Boolean(pa && pa.mainBodyPresent && pa.mainBodyMarginLeft === '0px');
+  const toolbarFlushOk = Boolean(
+    pa &&
+      (!pa.toolbarPresent ||
+        (pa.toolbarPaddingLeft === '0px' && (pa.toolbarRailDelta === null || pa.toolbarRailDelta <= 2.0))),
+  );
+  const sk = overlays.sidebarKebab;
+  const kebabCleanAndPoOk = Boolean(
+    pa &&
+      pa.checkedKebabCount > 0 &&
+      pa.kebabPaddingLefts.every((pl) => pl === '0px') &&
+      (!data.targets.sidebarRowHover ||
+        (sk && sk.opened && sk.poAttr === '1' && sk.noOverlap && sk.kebabPadLeft === '0px')),
+  );
+  const swarmCleanOk = Boolean(
+    pa &&
+      (!pa.swarmCardPresent ||
+        (pa.swarmDotCount === 0 &&
+          (pa.swarmLiveBeforeContent === 'none' || pa.swarmLiveBeforeContent === 'normal') &&
+          pa.badSwarmModels.length === 0)),
+  );
+  const lightboxNoDragOk = Boolean(
+    pa &&
+      pa.lbBarAppRegion === 'no-drag' &&
+      (!pp?.opened || pp.portalHostAppRegion === 'no-drag'),
+  );
+  assertCheck(
+    results,
+    'shell-rail-kebab-swarm-lightbox-polish',
+    mainMarginOk && toolbarFlushOk && kebabCleanAndPoOk && swarmCleanOk && lightboxNoDragOk,
+    `mainMl=${pa?.mainBodyMarginLeft} toolbar(present=${pa?.toolbarPresent},pl=${pa?.toolbarPaddingLeft},svgX=${pa?.toolbarSvgLeft},railX=${pa?.refRailLeft},d=${pa?.toolbarRailDelta}) kebabPls=${JSON.stringify(pa?.kebabPaddingLefts)} kebabOpen=${JSON.stringify(sk)} swarm(present=${pa?.swarmCardPresent},dots=${pa?.swarmDotCount},liveBefore=${pa?.swarmLiveBeforeContent},models=${JSON.stringify(pa?.swarmModels)},bad=${JSON.stringify(pa?.badSwarmModels)}) lbAppRegion=${pa?.lbBarAppRegion} portalAppRegion=${pp?.portalHostAppRegion ?? null}`,
   );
 
   let failed = 0;

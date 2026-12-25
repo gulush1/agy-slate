@@ -5,20 +5,34 @@ import type { SlateConfig } from '../../shared/config';
 const SLATE_STYLE_PREFIX = 'slate-v2-';
 const PO_ATTR = 'data-slate-v2-po';
 const PO_CLASS_MARKER = 'has-data-[popup-open]';
+const PO_EXTRA_HOST_SEL = `${HOST_SEL.sidebarRow}, [data-testid="project-header-container"]`;
+const NATIVE_SCROLLBAR_ATTR = 'data-native-scrollbar';
+const NATIVE_SCROLLBAR_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.sidebar}`;
+const OVERLAY_SCROLLBAR_SEL = '[data-testid="overlay-scrollbar"], [data-overlay-scrollbar-track]';
 const WF_SEL = `${HOST_SEL.workedFor}:not(.hidden)`;
 const WF_DONE_ATTR = 'data-slate-v2-wf-done';
+const WF_BODY_ATTR = 'data-slate-v2-wf-body';
 const VEIL_ATTR = 'data-slate-v2-chat-veil';
+const CHAT_STEP_SEL = `[data-testid="user-input-step"], ${HOST_SEL.agentResponse}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.workedFor}`;
+const STREAM_PROSE_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}`;
+const SIDEBAR_PREARM_EXCLUDE_SEL =
+  '[data-testid="conversation-kebab"], .agy-row-actions, input, textarea, [contenteditable="true"]';
 
-const WF_BATCH_LIMIT = 32;
+const WF_BATCH_LIMIT_VEIL = 24;
+const WF_BATCH_LIMIT_LIVE = 8;
 const WF_BATCH_COOLDOWN_MS = 40;
-const WF_CLICK_COOLDOWN_MS = 1500;
-const WF_MAX_CLICKS = 3;
-const VEIL_SETTLE_MS = 80;
-const VEIL_MAX_MS = 280;
+const WF_CLICK_COOLDOWN_MS = 250;
+const WF_MAX_CLICKS = 8;
+const VEIL_SETTLE_MS = 60;
+const VEIL_POLL_MS = 24;
+const VEIL_MAX_MS = 420;
+const WHEEL_GUARD_MS = 135;
+const WHEEL_GUARD_MOVE_PX = 2;
 
 const JOB_CSS = 'perf-guard:css';
 const JOB_PO = 'perf-guard:po';
 const JOB_UNFOLD = 'perf-guard:unfold';
+const JOB_NATIVE_SB = 'perf-guard:native-sb';
 
 const ALERT_CSS_MARKER = 'remark-github-blockquote-alert';
 const ALERT_FALLBACK_RE = /\[data-markdown-root\][^{]*:has\([^{]*\{[^}]*\}/g;
@@ -40,6 +54,7 @@ interface RulePatch {
 interface UnfoldMeasure {
   candidates: HTMLElement[];
   toStamp: HTMLElement[];
+  nextRetryMs: number;
 }
 
 export function rewriteHostHasSelector(css: string): string {
@@ -73,9 +88,12 @@ function isRuleContainer(rule: CSSRule): rule is CSSRule & CssRuleContainer {
 
 function findPopupOpenHosts(el: Element | null): HTMLElement[] {
   const hosts: HTMLElement[] = [];
-  let cur: HTMLElement | null = el ? el.parentElement : null;
+  let cur: HTMLElement | null = el instanceof HTMLElement ? el : el ? el.parentElement : null;
   while (cur) {
-    if (typeof cur.className === 'string' && cur.className.includes(PO_CLASS_MARKER)) {
+    if (
+      (typeof cur.className === 'string' && cur.className.includes(PO_CLASS_MARKER)) ||
+      cur.matches(PO_EXTRA_HOST_SEL)
+    ) {
       hosts.push(cur);
     }
     cur = cur.parentElement;
@@ -105,15 +123,167 @@ export function createPerfGuardModule(): SlateModule {
   const inlineAlertPatches = new Map<HTMLStyleElement, string>();
   const pendingPoHosts = new Set<HTMLElement>();
   const activePoHosts = new Set<HTMLElement>();
+  const stampedNativeScrollbars = new Set<Element>();
   let wfLastClick = new WeakMap<Element, number>();
   let wfClickCount = new WeakMap<Element, number>();
 
   let lastSheetCount = -1;
   let lastAdoptedCount = -1;
   let wfBatchTimer = 0;
+  let wfRetryTimer = 0;
+  let wfRetryDue = 0;
   let veilSettleTimer = 0;
   let veilMaxTimer = 0;
+  let veilAwaitingContent = false;
+  let veilPrevStep: Element | null = null;
+  let veilOriginChatId: string | null = null;
   let lastChatId: string | null = null;
+  let wheelGuardListening = false;
+  let wheelGuardUntil = 0;
+  let wheelGuardX = -9999;
+  let wheelGuardY = -9999;
+
+  const pruneDetachedNativeScrollbars = (): void => {
+    for (const el of Array.from(stampedNativeScrollbars)) {
+      if (!el.isConnected) {
+        el.removeAttribute(NATIVE_SCROLLBAR_ATTR);
+        stampedNativeScrollbars.delete(el);
+      }
+    }
+  };
+
+  const syncNativeScrollbarsNow = (): void => {
+    if (!mounted || !config?.perfGuard) return;
+    pruneDetachedNativeScrollbars();
+    const nodes = document.querySelectorAll(NATIVE_SCROLLBAR_SEL);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const el = nodes[i];
+      if (el && !el.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+        el.setAttribute(NATIVE_SCROLLBAR_ATTR, '1');
+        stampedNativeScrollbars.add(el);
+      }
+    }
+  };
+
+  const scheduleNativeScrollbarSync = (): void => {
+    if (!ctx || !mounted || !config?.perfGuard) return;
+    ctx.scheduler.schedule<Element[]>({
+      id: JOB_NATIVE_SB,
+      read: () => {
+        const out: Element[] = [];
+        const nodes = document.querySelectorAll(NATIVE_SCROLLBAR_SEL);
+        for (let i = 0; i < nodes.length; i += 1) {
+          const el = nodes[i];
+          if (el && !el.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+            out.push(el);
+          }
+        }
+        return out;
+      },
+      write: (targets) => {
+        if (!mounted || !config?.perfGuard) return;
+        pruneDetachedNativeScrollbars();
+        for (let i = 0; i < targets.length; i += 1) {
+          const el = targets[i];
+          if (el && el.isConnected && !el.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+            el.setAttribute(NATIVE_SCROLLBAR_ATTR, '1');
+            stampedNativeScrollbars.add(el);
+          }
+        }
+      },
+    });
+  };
+
+  const restoreNativeScrollbars = (): void => {
+    for (const el of stampedNativeScrollbars) {
+      el.removeAttribute(NATIVE_SCROLLBAR_ATTR);
+    }
+    stampedNativeScrollbars.clear();
+  };
+
+  const onWindowWheel = (ev: WheelEvent): void => {
+    if (!mounted || !config?.perfGuard) return;
+    wheelGuardUntil = performance.now() + WHEEL_GUARD_MS;
+    wheelGuardX = ev.clientX;
+    wheelGuardY = ev.clientY;
+  };
+
+  const onWindowPointerMove = (ev: PointerEvent): void => {
+    if (wheelGuardUntil <= 0) return;
+    if (
+      Math.abs(ev.clientX - wheelGuardX) >= WHEEL_GUARD_MOVE_PX ||
+      Math.abs(ev.clientY - wheelGuardY) >= WHEEL_GUARD_MOVE_PX
+    ) {
+      wheelGuardUntil = 0;
+    }
+  };
+
+  const onWindowPointerOver = (ev: PointerEvent): void => {
+    if (!mounted || !config?.perfGuard || wheelGuardUntil <= 0) return;
+    if (performance.now() >= wheelGuardUntil) {
+      wheelGuardUntil = 0;
+      return;
+    }
+    if (
+      Number.isFinite(wheelGuardX) &&
+      (Math.abs(ev.clientX - wheelGuardX) >= WHEEL_GUARD_MOVE_PX ||
+        Math.abs(ev.clientY - wheelGuardY) >= WHEEL_GUARD_MOVE_PX)
+    ) {
+      wheelGuardUntil = 0;
+      return;
+    }
+    const target = ev.target instanceof Element ? ev.target : null;
+    if (target && target.closest(OVERLAY_SCROLLBAR_SEL) !== null) return;
+    ev.stopImmediatePropagation();
+    ev.stopPropagation();
+  };
+
+  const bindWheelGuard = (): void => {
+    if (wheelGuardListening || typeof window === 'undefined') return;
+    wheelGuardListening = true;
+    window.addEventListener('wheel', onWindowWheel, { capture: true, passive: true });
+    window.addEventListener('pointermove', onWindowPointerMove, { capture: true, passive: true });
+    window.addEventListener('pointerover', onWindowPointerOver, true);
+  };
+
+  const unbindWheelGuard = (): void => {
+    wheelGuardUntil = 0;
+    wheelGuardX = -9999;
+    wheelGuardY = -9999;
+    if (!wheelGuardListening || typeof window === 'undefined') return;
+    wheelGuardListening = false;
+    window.removeEventListener('wheel', onWindowWheel, true);
+    window.removeEventListener('pointermove', onWindowPointerMove, true);
+    window.removeEventListener('pointerover', onWindowPointerOver, true);
+  };
+
+  const findWorkedForBody = (btn: Element): HTMLElement | null => {
+    const host = btn.closest('div.relative');
+    return host?.querySelector<HTMLElement>(':scope > div.bleed-contain') ?? null;
+  };
+
+  const hasUnstampedWorkedForBody = (btn: Element): boolean => {
+    const body = findWorkedForBody(btn);
+    return body !== null && body.getAttribute(WF_BODY_ATTR) !== '1';
+  };
+
+  const stampWorkedForDone = (btn: Element): void => {
+    wfClickCount.delete(btn);
+    if (btn.getAttribute(WF_DONE_ATTR) !== '1') {
+      btn.setAttribute(WF_DONE_ATTR, '1');
+    }
+    const body = findWorkedForBody(btn);
+    if (body && body.getAttribute(WF_BODY_ATTR) !== '1') {
+      body.setAttribute(WF_BODY_ATTR, '1');
+    }
+  };
+
+  const clearWorkedForBodyOnBtn = (btn: Element): void => {
+    const body = findWorkedForBody(btn);
+    if (body && body.hasAttribute(WF_BODY_ATTR)) {
+      body.removeAttribute(WF_BODY_ATTR);
+    }
+  };
 
   const swapRule = (
     parent: CssRuleContainer,
@@ -198,7 +368,8 @@ export function createPerfGuardModule(): SlateModule {
             activePoHosts.delete(host);
             continue;
           }
-          const open = host.querySelector(HOST_SEL.popupOpen) !== null;
+          const open =
+            host.matches(HOST_SEL.popupOpen) || host.querySelector(HOST_SEL.popupOpen) !== null;
           const hasAttr = host.getAttribute(PO_ATTR) === '1';
           if (open !== hasAttr) {
             updates.push({ host, open });
@@ -342,13 +513,21 @@ export function createPerfGuardModule(): SlateModule {
     }
   };
 
+  const clearWfRetryTimer = (): void => {
+    if (wfRetryTimer !== 0) {
+      window.clearTimeout(wfRetryTimer);
+      wfRetryTimer = 0;
+    }
+    wfRetryDue = 0;
+  };
+
   const clearWfAttrs = (): void => {
     clearWfBatchTimer();
+    clearWfRetryTimer();
     wfLastClick = new WeakMap<Element, number>();
     wfClickCount = new WeakMap<Element, number>();
-    const marked = document.querySelectorAll(`[${WF_DONE_ATTR}]`);
-    for (let i = 0; i < marked.length; i += 1) {
-      marked[i]?.removeAttribute(WF_DONE_ATTR);
+    for (const attr of [WF_DONE_ATTR, WF_BODY_ATTR]) {
+      document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
     }
   };
 
@@ -368,6 +547,20 @@ export function createPerfGuardModule(): SlateModule {
     }, WF_BATCH_COOLDOWN_MS);
   };
 
+  const scheduleUnfoldRetry = (delayMs: number): void => {
+    if (!mounted || !config?.alwaysOpenChat) return;
+    const waitMs = Math.max(16, delayMs);
+    const due = Date.now() + waitMs;
+    if (wfRetryTimer !== 0 && wfRetryDue <= due) return;
+    clearWfRetryTimer();
+    wfRetryDue = due;
+    wfRetryTimer = window.setTimeout(() => {
+      wfRetryTimer = 0;
+      wfRetryDue = 0;
+      scheduleUnfold();
+    }, waitMs);
+  };
+
   const scheduleUnfold = (): void => {
     if (!ctx || !mounted || !config?.alwaysOpenChat) return;
     ctx.scheduler.schedule<UnfoldMeasure>({
@@ -376,6 +569,7 @@ export function createPerfGuardModule(): SlateModule {
         const viewports = document.querySelectorAll(HOST_SEL.autoscrollViewport);
         const candidates: HTMLElement[] = [];
         const toStamp: HTMLElement[] = [];
+        let nextRetryMs = 0;
         const now = Date.now();
         for (let v = 0; v < viewports.length; v += 1) {
           const vp = viewports[v];
@@ -387,66 +581,106 @@ export function createPerfGuardModule(): SlateModule {
             const expanded = btn.getAttribute('aria-expanded');
             if (expanded === 'true') {
               wfClickCount.delete(btn);
-              if (btn.getAttribute(WF_DONE_ATTR) !== '1') {
+              if (btn.getAttribute(WF_DONE_ATTR) !== '1' || hasUnstampedWorkedForBody(btn)) {
                 toStamp.push(btn);
               }
               continue;
             }
             if (expanded !== 'false') continue;
             if ((wfClickCount.get(btn) ?? 0) >= WF_MAX_CLICKS) continue;
-            const last = wfLastClick.get(btn) ?? 0;
-            if (now - last < WF_CLICK_COOLDOWN_MS) continue;
+            const last = wfLastClick.get(btn);
+            if (last !== undefined) {
+              const elapsed = now - last;
+              if (elapsed < WF_CLICK_COOLDOWN_MS) {
+                const rem = WF_CLICK_COOLDOWN_MS - elapsed;
+                if (nextRetryMs === 0 || rem < nextRetryMs) {
+                  nextRetryMs = rem;
+                }
+                continue;
+              }
+            }
             candidates.push(btn);
           }
         }
-        return { candidates, toStamp };
+        return { candidates, toStamp, nextRetryMs };
       },
-      write: ({ candidates, toStamp }) => {
+      write: ({ candidates, toStamp, nextRetryMs }) => {
         if (!mounted || !config?.alwaysOpenChat) return;
         for (const btn of toStamp) {
           if (btn.isConnected && btn.getAttribute('aria-expanded') === 'true') {
-            wfClickCount.delete(btn);
-            btn.setAttribute(WF_DONE_ATTR, '1');
+            stampWorkedForDone(btn);
           }
         }
-        if (candidates.length === 0) return;
-        const now = Date.now();
-        let clicked = 0;
         let hasMore = false;
-        for (let i = 0; i < candidates.length; i += 1) {
-          const btn = candidates[i];
-          if (!btn || !btn.isConnected) continue;
-          const expanded = btn.getAttribute('aria-expanded');
-          if (expanded === 'true') {
-            wfClickCount.delete(btn);
-            btn.setAttribute(WF_DONE_ATTR, '1');
-            continue;
+        let retryMs = nextRetryMs;
+        if (candidates.length > 0) {
+          const batchLimit = isChatVeilActive() ? WF_BATCH_LIMIT_VEIL : WF_BATCH_LIMIT_LIVE;
+          const now = Date.now();
+          let clicked = 0;
+          for (let i = 0; i < candidates.length; i += 1) {
+            const btn = candidates[i];
+            if (!btn || !btn.isConnected) continue;
+            const expanded = btn.getAttribute('aria-expanded');
+            if (expanded === 'true') {
+              stampWorkedForDone(btn);
+              continue;
+            }
+            if (expanded !== 'false') continue;
+            if (btn.hasAttribute(WF_DONE_ATTR)) {
+              btn.removeAttribute(WF_DONE_ATTR);
+            }
+            const attempts = wfClickCount.get(btn) ?? 0;
+            if (attempts >= WF_MAX_CLICKS) continue;
+            const last = wfLastClick.get(btn);
+            if (last !== undefined) {
+              const elapsed = now - last;
+              if (elapsed < WF_CLICK_COOLDOWN_MS) {
+                const rem = WF_CLICK_COOLDOWN_MS - elapsed;
+                if (retryMs === 0 || rem < retryMs) {
+                  retryMs = rem;
+                }
+                continue;
+              }
+            }
+            if (clicked >= batchLimit) {
+              hasMore = true;
+              break;
+            }
+            wfLastClick.set(btn, now);
+            wfClickCount.set(btn, attempts + 1);
+            clicked += 1;
+            if (typeof btn.click === 'function') {
+              btn.click();
+            }
+            if (btn.getAttribute('aria-expanded') === 'true') {
+              stampWorkedForDone(btn);
+            } else if (attempts + 1 < WF_MAX_CLICKS) {
+              if (retryMs === 0 || WF_CLICK_COOLDOWN_MS < retryMs) {
+                retryMs = WF_CLICK_COOLDOWN_MS;
+              }
+            }
           }
-          if (expanded !== 'false') continue;
-          if (btn.hasAttribute(WF_DONE_ATTR)) {
-            btn.removeAttribute(WF_DONE_ATTR);
-          }
-          const attempts = wfClickCount.get(btn) ?? 0;
-          if (attempts >= WF_MAX_CLICKS) continue;
-          const last = wfLastClick.get(btn) ?? 0;
-          if (now - last < WF_CLICK_COOLDOWN_MS) continue;
-          if (clicked >= WF_BATCH_LIMIT) {
-            hasMore = true;
-            break;
-          }
-          wfLastClick.set(btn, now);
-          wfClickCount.set(btn, attempts + 1);
-          clicked += 1;
-          if (typeof btn.click === 'function') {
-            btn.click();
-          }
-          if (btn.getAttribute('aria-expanded') === 'true') {
-            wfClickCount.delete(btn);
-            btn.setAttribute(WF_DONE_ATTR, '1');
-          }
+        }
+        if (retryMs > 0) {
+          scheduleUnfoldRetry(retryMs + 4);
         }
         if (hasMore) {
-          scheduleUnfoldCooldown();
+          if (isChatVeilActive()) {
+            clearWfBatchTimer();
+            scheduleUnfold();
+          } else {
+            scheduleUnfoldCooldown();
+          }
+          return;
+        }
+        if (
+          veilAwaitingContent &&
+          veilMaxTimer !== 0 &&
+          hasViewportContent() &&
+          !hasCollapsedWorkedFor()
+        ) {
+          veilAwaitingContent = false;
+          scheduleVeilSettle(VEIL_SETTLE_MS);
         }
       },
     });
@@ -469,6 +703,29 @@ export function createPerfGuardModule(): SlateModule {
     return false;
   };
 
+  const isChatVeilActive = (): boolean =>
+    document.documentElement.getAttribute(VEIL_ATTR) === '1';
+
+  const queryFirstViewportStep = (): Element | null => {
+    const viewports = document.querySelectorAll(HOST_SEL.autoscrollViewport);
+    for (let v = 0; v < viewports.length; v += 1) {
+      const step = viewports[v]?.querySelector(CHAT_STEP_SEL) ?? null;
+      if (step) return step;
+    }
+    return null;
+  };
+
+  const hasViewportContent = (): boolean => {
+    if (veilPrevStep !== null) {
+      if (!veilPrevStep.isConnected) {
+        veilPrevStep = null;
+      } else {
+        return false;
+      }
+    }
+    return queryFirstViewportStep() !== null;
+  };
+
   const releaseChatVeil = (): void => {
     if (veilSettleTimer !== 0) {
       window.clearTimeout(veilSettleTimer);
@@ -478,37 +735,79 @@ export function createPerfGuardModule(): SlateModule {
       window.clearTimeout(veilMaxTimer);
       veilMaxTimer = 0;
     }
+    veilAwaitingContent = false;
+    veilPrevStep = null;
+    veilOriginChatId = null;
     document.documentElement.removeAttribute(VEIL_ATTR);
+  };
+
+  const scheduleVeilSettle = (delayMs: number): void => {
+    if (veilSettleTimer !== 0) {
+      window.clearTimeout(veilSettleTimer);
+    }
+    veilSettleTimer = window.setTimeout(trySettleChatVeil, delayMs);
   };
 
   const trySettleChatVeil = (): void => {
     veilSettleTimer = 0;
-    if (!mounted || !config?.perfGuard || !config.alwaysOpenChat) {
+    if (!mounted || !config?.perfGuard || !config.alwaysOpenChat || veilMaxTimer === 0) {
       releaseChatVeil();
       return;
     }
-    if (veilMaxTimer !== 0 && hasCollapsedWorkedFor()) {
+    if (veilAwaitingContent) {
+      if (!hasViewportContent()) {
+        scheduleVeilSettle(VEIL_POLL_MS);
+        return;
+      }
+      if (hasCollapsedWorkedFor()) {
+        scheduleUnfold();
+        scheduleVeilSettle(VEIL_POLL_MS);
+        return;
+      }
+      veilAwaitingContent = false;
+      scheduleVeilSettle(VEIL_SETTLE_MS);
+      return;
+    }
+    if (hasCollapsedWorkedFor()) {
       scheduleUnfold();
-      veilSettleTimer = window.setTimeout(trySettleChatVeil, WF_BATCH_COOLDOWN_MS);
+      scheduleVeilSettle(VEIL_POLL_MS);
       return;
     }
     releaseChatVeil();
   };
 
-  const armChatVeil = (): void => {
+  const armChatVeil = (awaitContent = false): void => {
     if (!mounted || !config?.perfGuard || !config.alwaysOpenChat) return;
-    if (document.documentElement.getAttribute(VEIL_ATTR) !== '1') {
+    if (awaitContent) {
+      veilAwaitingContent = true;
+    }
+    if (!isChatVeilActive()) {
       document.documentElement.setAttribute(VEIL_ATTR, '1');
     }
     scheduleUnfold();
-    if (veilSettleTimer !== 0) {
-      window.clearTimeout(veilSettleTimer);
-    }
-    veilSettleTimer = window.setTimeout(trySettleChatVeil, VEIL_SETTLE_MS);
+    scheduleVeilSettle(veilAwaitingContent ? VEIL_POLL_MS : VEIL_SETTLE_MS);
     if (veilMaxTimer !== 0) {
       window.clearTimeout(veilMaxTimer);
     }
     veilMaxTimer = window.setTimeout(releaseChatVeil, VEIL_MAX_MS);
+  };
+
+  const handleSidebarPreArm = (event: MouseEvent): void => {
+    if (!mounted || !config?.perfGuard || !config.alwaysOpenChat) return;
+    if (event.button !== 0 || event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest(SIDEBAR_PREARM_EXCLUDE_SEL) !== null) return;
+    const row = target.closest(HOST_SEL.sidebarRow);
+    if (!row || row.getAttribute('data-selected') === 'true') return;
+    const rowCid = row.getAttribute('data-cascade-id');
+    if (rowCid && rowCid === lastChatId) return;
+    const currentCid = getActiveConversationId();
+    if (!isChatVeilActive() || (veilOriginChatId !== null && currentCid === veilOriginChatId)) {
+      veilOriginChatId = currentCid;
+      veilPrevStep = queryFirstViewportStep();
+    }
+    armChatVeil(true);
   };
 
   const handleMutations = (records: readonly MutationRecord[]): void => {
@@ -516,6 +815,7 @@ export function createPerfGuardModule(): SlateModule {
     let needCss = false;
     let needPo = false;
     let needUnfold = false;
+    let needNativeSb = false;
 
     if (config.perfGuard) {
       const adoptedLen = document.adoptedStyleSheets?.length ?? 0;
@@ -527,8 +827,14 @@ export function createPerfGuardModule(): SlateModule {
     for (let i = 0; i < records.length; i += 1) {
       const record = records[i];
       if (!record) continue;
+      const target = record.target instanceof Element ? record.target : record.target.parentElement;
+      const vpAncestor = target ? target.closest(HOST_SEL.autoscrollViewport) : null;
+      const inViewport = vpAncestor !== null;
+
       if (config.perfGuard && record.type === 'attributes' && record.attributeName === 'data-popup-open') {
-        const target = record.target instanceof Element ? record.target : null;
+        if (inViewport && target && target.closest(STREAM_PROSE_SEL) !== null) {
+          continue;
+        }
         for (const host of findPopupOpenHosts(target)) {
           pendingPoHosts.add(host);
           needPo = true;
@@ -536,10 +842,9 @@ export function createPerfGuardModule(): SlateModule {
         continue;
       }
       if (record.type === 'attributes') {
-        const target = record.target instanceof Element ? record.target : null;
         if (
           target &&
-          target.closest(HOST_SEL.autoscrollViewport) === null &&
+          !inViewport &&
           ((record.attributeName === 'data-cascade-id' &&
             (target.matches(HOST_SEL.sidebarRow) || target.matches(HOST_SEL.conversationView))) ||
             (record.attributeName === 'data-selected' &&
@@ -550,9 +855,9 @@ export function createPerfGuardModule(): SlateModule {
           const nextChatId = getActiveConversationId();
           if (nextChatId && nextChatId !== prevChatId) {
             lastChatId = nextChatId;
-            const skipVeil = prevChatId === null && isHostStreaming();
+            const skipVeil = !veilAwaitingContent && prevChatId === null && isHostStreaming();
             if (!skipVeil && config.perfGuard && config.alwaysOpenChat) {
-              armChatVeil();
+              armChatVeil(true);
             } else if (config.alwaysOpenChat) {
               needUnfold = true;
             }
@@ -560,14 +865,13 @@ export function createPerfGuardModule(): SlateModule {
         }
       }
       if (config.alwaysOpenChat && record.type === 'attributes' && record.attributeName === 'aria-expanded') {
-        const target = record.target instanceof Element ? record.target : null;
         if (target && target.matches(HOST_SEL.workedFor)) {
           const expanded = target.getAttribute('aria-expanded');
           if (expanded === 'true') {
-            wfClickCount.delete(target);
-            target.setAttribute(WF_DONE_ATTR, '1');
+            stampWorkedForDone(target);
           } else if (expanded === 'false') {
             target.removeAttribute(WF_DONE_ATTR);
+            clearWorkedForBodyOnBtn(target);
             if ((wfClickCount.get(target) ?? 0) < WF_MAX_CLICKS) {
               needUnfold = true;
             }
@@ -576,10 +880,29 @@ export function createPerfGuardModule(): SlateModule {
         continue;
       }
       if (record.type === 'childList') {
+        const inStreamProse = inViewport && target !== null && target.closest(STREAM_PROSE_SEL) !== null;
+
+        if (config.perfGuard && !needNativeSb && record.addedNodes.length > 0) {
+          if (vpAncestor && !vpAncestor.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+            needNativeSb = true;
+          } else if (!inViewport) {
+            for (let j = 0; j < record.addedNodes.length; j += 1) {
+              const node = record.addedNodes[j];
+              if (
+                node instanceof Element &&
+                (node.matches(NATIVE_SCROLLBAR_SEL) || node.querySelector(NATIVE_SCROLLBAR_SEL) !== null)
+              ) {
+                needNativeSb = true;
+                break;
+              }
+            }
+          }
+        }
+
         if (config.perfGuard && !needCss) {
-          if (record.target === document.head) {
+          if (record.target === document.head || (target && target.tagName === 'STYLE')) {
             needCss = true;
-          } else {
+          } else if (!inViewport) {
             for (let j = 0; j < record.addedNodes.length; j += 1) {
               const node = record.addedNodes[j];
               if (
@@ -594,23 +917,52 @@ export function createPerfGuardModule(): SlateModule {
             }
           }
         }
-        if (config.perfGuard && !needPo && activePoHosts.size > 0 && record.removedNodes.length > 0) {
+
+        if (config.perfGuard && activePoHosts.size > 0 && record.removedNodes.length > 0) {
+          let hasRemovedElement = false;
           for (let j = 0; j < record.removedNodes.length; j += 1) {
             if (record.removedNodes[j] instanceof Element) {
-              for (const host of activePoHosts) {
-                pendingPoHosts.add(host);
-              }
-              needPo = true;
+              hasRemovedElement = true;
               break;
             }
           }
+          if (hasRemovedElement) {
+            for (const host of activePoHosts) {
+              if (!host.isConnected || (target !== null && host.contains(target))) {
+                pendingPoHosts.add(host);
+                needPo = true;
+              }
+            }
+          }
         }
-        if (config.alwaysOpenChat && !needUnfold && record.addedNodes.length > 0) {
+
+        if (
+          veilPrevStep !== null &&
+          inViewport &&
+          (veilOriginChatId === null || getActiveConversationId() !== veilOriginChatId)
+        ) {
+          veilPrevStep = null;
+          veilOriginChatId = null;
+        }
+
+        if (
+          config.alwaysOpenChat &&
+          !needUnfold &&
+          record.addedNodes.length > 0 &&
+          (!inStreamProse || veilAwaitingContent)
+        ) {
+          const stepSel = veilAwaitingContent ? CHAT_STEP_SEL : HOST_SEL.workedFor;
+          const isWorkedForHost =
+            target !== null &&
+            target.classList.contains('relative') &&
+            target.querySelector(HOST_SEL.workedFor) !== null;
           for (let j = 0; j < record.addedNodes.length; j += 1) {
             const node = record.addedNodes[j];
+            if (!(node instanceof Element)) continue;
             if (
-              node instanceof Element &&
-              (node.matches(HOST_SEL.workedFor) || node.querySelector(HOST_SEL.workedFor) !== null)
+              node.matches(stepSel) ||
+              node.querySelector(stepSel) !== null ||
+              (isWorkedForHost && node.classList.contains('bleed-contain'))
             ) {
               needUnfold = true;
               break;
@@ -620,6 +972,7 @@ export function createPerfGuardModule(): SlateModule {
       }
     }
 
+    if (needNativeSb) scheduleNativeScrollbarSync();
     if (needCss) scheduleCssSync();
     if (needPo) flushPopupOpenHosts();
     if (needUnfold) scheduleUnfold();
@@ -631,13 +984,14 @@ export function createPerfGuardModule(): SlateModule {
     const nextChatId = getActiveConversationId();
     lastChatId = nextChatId;
     if (config.perfGuard) {
+      scheduleNativeScrollbarSync();
       scheduleCssSync();
     }
     if (CHAT_ROUTE_RE.test(window.location.pathname) || nextChatId !== null) {
       if (prevChatId !== nextChatId) {
-        const skipVeil = prevChatId === null && isHostStreaming();
+        const skipVeil = !veilAwaitingContent && prevChatId === null && isHostStreaming();
         if (!skipVeil && config.perfGuard && config.alwaysOpenChat) {
-          armChatVeil();
+          armChatVeil(true);
         } else if (config.alwaysOpenChat) {
           scheduleUnfold();
         }
@@ -662,12 +1016,16 @@ export function createPerfGuardModule(): SlateModule {
       lastChatId = getActiveConversationId();
 
       if (config.perfGuard) {
+        syncNativeScrollbarsNow();
+        bindWheelGuard();
         syncHostStyles(true);
       }
       if (config.alwaysOpenChat) {
         scheduleUnfold();
       }
 
+      document.addEventListener('pointerdown', handleSidebarPreArm, true);
+      document.addEventListener('click', handleSidebarPreArm, true);
       unsubMutation = nextCtx.scheduler.onMutation('perf-guard:mut', handleMutations);
       unsubRoute = nextCtx.scheduler.onRouteChange('perf-guard:route', handleRouteChange);
     },
@@ -678,12 +1036,17 @@ export function createPerfGuardModule(): SlateModule {
       if (!mounted || !prev) return;
 
       if (!prev.perfGuard && nextConfig.perfGuard) {
+        syncNativeScrollbarsNow();
+        bindWheelGuard();
         syncHostStyles(true);
       } else if (prev.perfGuard && !nextConfig.perfGuard) {
         ctx?.scheduler.cancel(JOB_CSS);
         ctx?.scheduler.cancel(JOB_PO);
+        ctx?.scheduler.cancel(JOB_NATIVE_SB);
+        unbindWheelGuard();
         releaseChatVeil();
         restoreCssPatches();
+        restoreNativeScrollbars();
       }
 
       if (!prev.alwaysOpenChat && nextConfig.alwaysOpenChat) {
@@ -698,6 +1061,9 @@ export function createPerfGuardModule(): SlateModule {
     destroy(): void {
       if (!mounted) return;
       mounted = false;
+      document.removeEventListener('pointerdown', handleSidebarPreArm, true);
+      document.removeEventListener('click', handleSidebarPreArm, true);
+      unbindWheelGuard();
       unsubMutation?.();
       unsubMutation = null;
       unsubRoute?.();
@@ -705,8 +1071,10 @@ export function createPerfGuardModule(): SlateModule {
       ctx?.scheduler.cancel(JOB_CSS);
       ctx?.scheduler.cancel(JOB_PO);
       ctx?.scheduler.cancel(JOB_UNFOLD);
+      ctx?.scheduler.cancel(JOB_NATIVE_SB);
       releaseChatVeil();
       restoreCssPatches();
+      restoreNativeScrollbars();
       clearWfAttrs();
       lastChatId = null;
       ctx = null;

@@ -20,6 +20,7 @@ import tokensCss from '../tokens/tokens.css';
 import { createPortal, type OverlayId } from '../ui/portal';
 import primitivesCss from '../ui/primitives.css';
 import { createBridgeClient } from './bridge-client';
+import { createFreezeRecorder } from './freeze-recorder';
 import { detectHostLightTheme, isAllowedHostUrl, isAntigravityHostPage } from './host-dom';
 import { ModuleRegistry, type RuntimeContext, type RuntimeEventBus, type RuntimeEventName } from './module';
 import { createPulseStore } from './pulse-store';
@@ -228,6 +229,12 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   };
 
   const pulseStore = createPulseStore(scheduler, () => windowActive, subscribeWindowActive);
+  const freezeRecorder = createFreezeRecorder({
+    scheduler,
+    bridge,
+    isWindowActive: () => windowActive,
+    subscribeWindowActive,
+  });
 
   const registry = new ModuleRegistry();
   registry.register(createPerfGuardModule());
@@ -365,6 +372,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   });
 
   scheduler.start();
+  freezeRecorder.start();
   registry.sync(config, ctx);
 
   const initSeq = localWriteSeq;
@@ -393,6 +401,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       window.removeEventListener('blur', onBlur);
       registry.destroyAll();
       pulseStore.destroy();
+      freezeRecorder.destroy();
       scheduler.stop();
       portal.destroy();
       bridge.destroy();

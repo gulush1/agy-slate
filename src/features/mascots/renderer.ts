@@ -1636,8 +1636,28 @@ export function createMascotStage(
     let lastClientY = 0;
     let lastMoveTs = 0;
     let moved = false;
+    let winDragBound = false;
+
+    const detachWinDrag = (): void => {
+      if (!winDragBound) return;
+      winDragBound = false;
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+
+    const attachWinDrag = (): void => {
+      if (winDragBound) return;
+      winDragBound = true;
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerEnd);
+      window.addEventListener('pointercancel', onPointerEnd);
+      window.addEventListener('blur', onWindowBlur);
+    };
 
     const abortActiveDrag = (): void => {
+      detachWinDrag();
       if (pointerId === null) return;
       if (el.hasPointerCapture(pointerId)) {
         try {
@@ -1665,6 +1685,10 @@ export function createMascotStage(
         pet.y = 0;
         applyActorDomTransform(pet, false, now);
       }
+    };
+
+    const onWindowBlur = (): void => {
+      abortActiveDrag();
     };
 
     pet.cancelDrag = abortActiveDrag;
@@ -1702,7 +1726,9 @@ export function createMascotStage(
       pet.walkTargetX = null;
       pet.seq = null;
 
-      root.insertBefore(el, fxCanvas);
+      if (el.nextSibling !== fxCanvas) {
+        root.insertBefore(el, fxCanvas);
+      }
       if (findDirectRider(pet.species) !== null) {
         syncAllStackedFollowers(lastMoveTs, false);
       }
@@ -1711,18 +1737,22 @@ export function createMascotStage(
       } catch {
         void 0;
       }
+      attachWinDrag();
       onWake();
       scheduleTick();
     };
 
     const onPointerMove = (ev: PointerEvent): void => {
       if (pointerId === null || ev.pointerId !== pointerId) return;
+      if (ev.pointerType === 'mouse' && (ev.buttons & 1) === 0) {
+        onPointerEnd(ev);
+        return;
+      }
       const dist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY);
       if (!moved && dist >= DRAG_THRESHOLD_PX) {
         moved = true;
         pet.dragging = true;
         detachActorFromStack(pet, performance.now());
-        root.insertBefore(el, fxCanvas);
         clearClip(pet);
         el.dataset.dragging = '1';
       }
@@ -1751,6 +1781,7 @@ export function createMascotStage(
 
     const onPointerEnd = (ev: PointerEvent): void => {
       if (pointerId === null || ev.pointerId !== pointerId) return;
+      detachWinDrag();
       if (el.hasPointerCapture(pointerId)) {
         try {
           el.releasePointerCapture(pointerId);
@@ -1867,9 +1898,6 @@ export function createMascotStage(
     };
 
     el.addEventListener('pointerdown', onPointerDown);
-    el.addEventListener('pointermove', onPointerMove);
-    el.addEventListener('pointerup', onPointerEnd);
-    el.addEventListener('pointercancel', onPointerEnd);
     el.addEventListener('dblclick', onDblClick);
     el.addEventListener('contextmenu', onContextMenu);
 
@@ -1877,9 +1905,6 @@ export function createMascotStage(
       abortActiveDrag();
       pet.cancelDrag = null;
       el.removeEventListener('pointerdown', onPointerDown);
-      el.removeEventListener('pointermove', onPointerMove);
-      el.removeEventListener('pointerup', onPointerEnd);
-      el.removeEventListener('pointercancel', onPointerEnd);
       el.removeEventListener('dblclick', onDblClick);
       el.removeEventListener('contextmenu', onContextMenu);
     };

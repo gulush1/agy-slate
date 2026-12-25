@@ -10,7 +10,8 @@ export type BridgeMethod =
   | 'daemon:ping'
   | 'overview:swarm'
   | 'usage:rollup'
-  | 'file:read';
+  | 'file:read'
+  | 'telemetry:freeze';
 
 export interface BridgeRequest {
   id: string;
@@ -278,4 +279,43 @@ export interface FileReadResult {
   size: number;
   encoding: 'utf8' | 'base64';
   content: string;
+}
+
+export interface FreezeScriptFrame {
+  fn: string;
+  inv: string;
+  invType: string;
+  src: string;
+  pos: number;
+  ms: number;
+  fsl: number;
+}
+
+export type FreezeEventKind = 'loaf' | 'longtask' | 'frame-drop' | 'input' | 'cls';
+
+export interface FreezeEvent {
+  k: FreezeEventKind;
+  ts: number;
+  dur: number;
+  block?: number;
+  styleMs?: number;
+  uiWaitMs?: number;
+  dropped?: number;
+  hzEst?: number;
+  delayMs?: number;
+  procMs?: number;
+  paintMs?: number;
+  score?: number;
+  ev?: string;
+  act?: string;
+  tgt?: string;
+  streaming?: boolean;
+  slate?: string;
+  scripts?: FreezeScriptFrame[];
+}
+
+export interface FreezeReportPayload {
+  v: 2;
+  url: string;
+  events: FreezeEvent[];
 }

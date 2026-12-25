@@ -16,7 +16,7 @@ export interface PulsePopoverViewProps {
   loading: boolean;
   lang: ResolvedLang;
   compactNotice?: string | null;
-  onCompact: () => void;
+  onCompact?: () => void;
   onClose: () => void;
   anchor: DOMRect | null;
 }
@@ -207,7 +207,6 @@ export function PulsePopoverView({
   loading,
   lang,
   compactNotice,
-  onCompact,
   onClose,
   anchor,
 }: PulsePopoverViewProps) {
@@ -245,16 +244,6 @@ export function PulsePopoverView({
                 <span class="sl-ctx-summary">
                   {`${formatTokenCount(ctx.usedTokens, { lower: true })} / ${formatTokenCount(ctx.maxTokens, { lower: true })} (${ctxPct}%)`}
                 </span>
-                {ctxPct >= COMPACT_WARN_PCT && ctx.usedTokens > 0 ? (
-                  <button
-                    type="button"
-                    class="sl-ctx-cmp-pill"
-                    title={t(lang, 'overview.compact')}
-                    onClick={onCompact}
-                  >
-                    /compact
-                  </button>
-                ) : null}
               </span>
             ) : null}
           </div>

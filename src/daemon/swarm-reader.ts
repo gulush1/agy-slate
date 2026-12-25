@@ -14,6 +14,9 @@ const CONVERSATION_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_BOARD_TAIL_BYTES = 256 * 1024;
 const MAX_BOARD_LINES = 400;
+const MAX_TRANSCRIPT_TAIL_BYTES = 16 * 1024;
+const MAX_TRANSCRIPT_FALLBACK_BYTES = 48 * 1024;
+const MAX_WORKING_TRANSCRIPTS = 24;
 const MAX_WORKERS = 6;
 const MAX_GROUPS = 6;
 const MAX_CACHE_ENTRIES = 32;
@@ -44,6 +47,81 @@ interface RankedWorker {
   worker: SwarmWorkerSummary;
   rank: number;
   seq: number;
+}
+
+interface WorkingWorkerTranscriptRef {
+  name: string;
+  transcriptPath: string;
+}
+
+interface SwarmCacheEntry {
+  etag: string;
+  baseSig: string;
+  workingWorkers: WorkingWorkerTranscriptRef[];
+  snapshot: SwarmOverviewSnapshot;
+}
+
+const EFFORT_PAREN_SUFFIX_RE =
+  /\s*(?:\(\s*(?:x-?high|extra[\s_-]+high|high|medium|med|low)\s*\)|[（(]\s*(?:超高|极高|超深|高思考|中思考|低思考|极低|最低|深度思考|思考中?|中等|高|中|低|自动)\s*[)）])\s*$/iu;
+const EFFORT_WORD_SUFFIX_RE = /(?:[-_\s]+)(?:x-?high|extra[-_\s]+high|high|medium|med|low)\s*$/i;
+const PROJECT_ROOT_PREFIX_RE =
+  /^(?:\*\*)?(?:project\s+root|workspace|repo(?:sitory)?|working\s+dir(?:ectory)?)(?:\*\*)?\s*:[^.\n]*(?:\.\s*|$)/i;
+const BOILERPLATE_BRIEF_LINE_RE =
+  /^(?:(?:your\s+)?owned\s+files\b|files\s+you\s+own\b|(?:do\s+not|must\s+not)\s+touch\b|forbidden\s+files\b|speed\s*:|domain\s+rules\b|strict\s+rules\b|hard\s+rules\b|contract\s*:|constraints\s*:|exact\s+fixes(?:\s+required)?\s*:?\s*$)/i;
+const SECTION_LABEL_ONLY_RE = /^[A-Z0-9 _/()-]{3,}:\s*$/;
+const BULLET_PATH_LINE_RE =
+  /^(?:[-*•]|\d+[.)])\s+`?(?:[a-zA-Z]:[\\/]|(?:\.\.?[\\/])?(?:src|test|tests|tools|dist|themes|docs|packages|lib|app|scripts)[\\/]|[\w./\\-]+\.(?:ts|tsx|js|mjs|cjs|css|json|md|html|java|py|go|rs)\b)/i;
+
+function hasModelToken(lower: string, token: string): boolean {
+  return new RegExp(`(?:^|[^a-z0-9])${token}(?:$|[^a-z0-9])`).test(lower);
+}
+
+export function formatShortModelName(raw: string): string {
+  let stripped = raw.trim();
+  if (!stripped) return '';
+
+  let prev = '';
+  while (stripped && stripped !== prev) {
+    prev = stripped;
+    stripped = stripped.replace(EFFORT_PAREN_SUFFIX_RE, '').trim();
+  }
+  prev = '';
+  while (stripped && stripped !== prev) {
+    prev = stripped;
+    stripped = stripped.replace(EFFORT_WORD_SUFFIX_RE, '').trim();
+  }
+  if (!stripped) stripped = raw.trim();
+
+  const lower = stripped.toLowerCase();
+
+  if (hasModelToken(lower, 'orchestrator')) return 'Orchestrator';
+  if (hasModelToken(lower, 'carbon')) return 'Carbon';
+  if (hasModelToken(lower, 'helium')) return 'Helium';
+  if (hasModelToken(lower, 'neon')) return 'Neon';
+  if (hasModelToken(lower, 'hydrogen')) return 'Hydrogen';
+  if (hasModelToken(lower, 'argon')) return 'Argon';
+
+  if (hasModelToken(lower, 'opus')) return 'Opus';
+  if (hasModelToken(lower, 'sonnet')) return 'Sonnet';
+  if (hasModelToken(lower, 'haiku')) return 'Haiku';
+
+  if (/(?:^|[^a-z0-9])flash[-_\s]+lite(?:$|[^a-z0-9])/.test(lower)) return 'Flash Lite';
+  if (hasModelToken(lower, 'flash')) return 'Flash';
+  if (hasModelToken(lower, 'gemini') && hasModelToken(lower, 'pro')) return 'Pro';
+
+  if (/^(?:openai[-/\s]*)?gpt[-_\s]*5\.4(?:$|[^0-9])/i.test(stripped)) return 'GPT-5.4';
+  if (/^(?:openai[-/\s]*)?gpt[-_\s]*4o(?:$|[^a-z0-9])/i.test(stripped)) return 'GPT-4o';
+
+  const oExact = /^(?:openai[-/\s]*)?(o[134])$/i.exec(stripped);
+  if (oExact?.[1]) return oExact[1].toUpperCase();
+  if (/^o[134][-_\s]/i.test(stripped)) {
+    return stripped.replace(/^o([134])/i, (_, digit: string) => `O${digit}`);
+  }
+  if (/^gpt[-_\s]/i.test(stripped)) {
+    return stripped.replace(/^gpt[-_\s]*/i, 'GPT-');
+  }
+
+  return stripped;
 }
 
 function defaultBrainRoot(): string {
@@ -77,6 +155,237 @@ function readBoundedJson(filePath: string, size: number): unknown {
     return JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
   } catch {
     return null;
+  }
+}
+
+function cleanBriefCandidate(line: string): string {
+  const cleaned = line
+    .replace(/^(?:[-*•]|\d+[.)])\s+/, '')
+    .replace(/\*\*/g, '')
+    .replace(/:\s*$/, '')
+    .trim();
+  return cleanOneLine(cleaned, 120);
+}
+
+export function extractBriefSummary(body: string): string {
+  const lines = body.split(/\r?\n/);
+  let headingFallback = '';
+
+  for (const rawLine of lines) {
+    let line = rawLine.trim();
+    if (!line) continue;
+    if (/^[-*_]{3,}$/.test(line) || line.startsWith('```')) continue;
+
+    if (PROJECT_ROOT_PREFIX_RE.test(line)) {
+      line = line.replace(PROJECT_ROOT_PREFIX_RE, '').trim();
+      if (!line) continue;
+    }
+
+    const headingMatch = /^#{1,6}\s+(.+)$/.exec(line);
+    if (headingMatch) {
+      if (!headingFallback && headingMatch[1]) {
+        const headingText = headingMatch[1]
+          .replace(/^part\s+\d+\s*:\s*/i, '')
+          .replace(/\*\*/g, '')
+          .trim();
+        if (headingText && !BOILERPLATE_BRIEF_LINE_RE.test(headingText) && !SECTION_LABEL_ONLY_RE.test(`${headingText}:`)) {
+          headingFallback = cleanOneLine(headingText, 120);
+        }
+      }
+      continue;
+    }
+
+    if (BULLET_PATH_LINE_RE.test(line)) continue;
+
+    const unbulleted = line
+      .replace(/^(?:[-*•]|\d+[.)])\s+/, '')
+      .replace(/^\*\*|\*\*$/g, '')
+      .trim();
+    if (!unbulleted) continue;
+    if (PROJECT_ROOT_PREFIX_RE.test(unbulleted)) {
+      const rest = unbulleted.replace(PROJECT_ROOT_PREFIX_RE, '').trim();
+      if (!rest) continue;
+      const candidate = cleanBriefCandidate(rest);
+      if (candidate) return candidate;
+      continue;
+    }
+    if (BOILERPLATE_BRIEF_LINE_RE.test(unbulleted) || SECTION_LABEL_ONLY_RE.test(unbulleted)) continue;
+
+    const candidate = cleanBriefCandidate(line);
+    if (candidate) return candidate;
+  }
+
+  return headingFallback;
+}
+
+function unwrapToolArg(val: unknown): string {
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (typeof parsed === 'string') return parsed.trim();
+    } catch {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
+}
+
+function parseToolArgs(raw: unknown): Record<string, unknown> {
+  if (isRecord(raw)) return raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (isRecord(parsed)) return parsed;
+      } catch {
+        return {};
+      }
+    }
+  }
+  return {};
+}
+
+function extractPathBasename(rawPath: string): string {
+  const cleaned = rawPath.replace(/\\/g, '/').replace(/\/+$/, '').trim();
+  if (!cleaned) return '';
+  const idx = cleaned.lastIndexOf('/');
+  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+}
+
+function formatToolCallEntry(tc: Record<string, unknown>): { isFocus: boolean; text: string } | null {
+  const name = asString(tc.name);
+  if (!name) return null;
+  const args = parseToolArgs(tc.args ?? tc.arguments);
+
+  if (name === 'update_focus') {
+    const focus = cleanOneLine(unwrapToolArg(args.focus ?? args.summary ?? args.status), 120);
+    return focus ? { isFocus: true, text: focus } : null;
+  }
+  if (name === 'edit_file' || name === 'write_file') {
+    const base = extractPathBasename(unwrapToolArg(args.Path ?? args.path ?? args.TargetFile ?? args.file_path));
+    return { isFocus: false, text: base ? `Editing ${base}` : 'Editing file' };
+  }
+  if (name === 'read_file') {
+    const base = extractPathBasename(unwrapToolArg(args.Path ?? args.path ?? args.AbsolutePath ?? args.file_path));
+    return { isFocus: false, text: base ? `Reading ${base}` : 'Reading file' };
+  }
+  if (name === 'mcp_fastsh_run' || name === 'mcp_fastsh_run_batch' || name === 'run_command') {
+    const summary = cleanOneLine(unwrapToolArg(args.toolSummary ?? args.summary ?? args.description), 120);
+    return { isFocus: false, text: summary || 'Running shell command' };
+  }
+  if (name === 'post_message') {
+    return { isFocus: false, text: 'Posting update' };
+  }
+  if (name === 'search_web') {
+    return { isFocus: false, text: 'Searching web' };
+  }
+
+  const humanized = name.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  return humanized ? { isFocus: false, text: `Running ${humanized}` } : null;
+}
+
+function extractFirstSentenceSnippet(raw: string, maxLen = 90): string {
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('```')) continue;
+    const stripped = trimmed
+      .replace(/^(?:#{1,6}\s+|[-*•]\s+)/, '')
+      .replace(/\*\*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!stripped) continue;
+    const sentenceMatch = /^(.+?[.!?])(?:\s|$)/.exec(stripped);
+    const sentence = sentenceMatch?.[1] ? sentenceMatch[1].trim() : stripped;
+    return sentence.length > maxLen ? `${sentence.slice(0, maxLen - 1).trimEnd()}…` : sentence;
+  }
+  return '';
+}
+
+function parseTranscriptActivityChunk(raw: string): string {
+  if (!raw) return '';
+  const lines = raw.split('\n');
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]?.trim();
+    if (!line || line.charCodeAt(0) !== 123) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line) as unknown;
+    } catch {
+      continue;
+    }
+    if (!isRecord(parsed)) continue;
+
+    if (Array.isArray(parsed.tool_calls) && parsed.tool_calls.length > 0) {
+      let fallbackTool = '';
+      let waitFallback = '';
+      for (let j = parsed.tool_calls.length - 1; j >= 0; j -= 1) {
+        const tc = parsed.tool_calls[j];
+        if (!isRecord(tc)) continue;
+        const formatted = formatToolCallEntry(tc);
+        if (!formatted) continue;
+        if (formatted.isFocus) return formatted.text;
+        const tcName = asString(tc.name);
+        if (tcName === 'swarm_wait') {
+          if (!waitFallback) waitFallback = formatted.text;
+          continue;
+        }
+        if (!fallbackTool) fallbackTool = formatted.text;
+      }
+      if (fallbackTool) return fallbackTool;
+      if (waitFallback) return waitFallback;
+    }
+
+    if (asString(parsed.type).toUpperCase() === 'PLANNER_RESPONSE') {
+      const content = asString(parsed.content);
+      if (content) {
+        const snippet = extractFirstSentenceSnippet(content, 90);
+        if (snippet) return snippet;
+      }
+    }
+  }
+  return '';
+}
+
+export function readTranscriptActivityTail(filePath: string, size: number): string {
+  if (size <= 0) return '';
+  let fd = -1;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const readLen = Math.min(size, MAX_TRANSCRIPT_TAIL_BYTES);
+    const offset = size - readLen;
+    const buf = Buffer.allocUnsafe(readLen);
+    const bytesRead = fs.readSync(fd, buf, 0, readLen, offset);
+    const tailRaw = buf.toString('utf8', 0, bytesRead);
+    let candidate = tailRaw;
+    let firstNl = -1;
+    if (offset > 0) {
+      firstNl = tailRaw.indexOf('\n');
+      candidate = firstNl >= 0 ? tailRaw.slice(firstNl + 1) : '';
+    }
+    const found = parseTranscriptActivityChunk(candidate);
+    if (found || offset <= 0) return found;
+
+    const prevLen = Math.min(offset, MAX_TRANSCRIPT_FALLBACK_BYTES);
+    const prevOffset = offset - prevLen;
+    const prevBuf = Buffer.allocUnsafe(prevLen);
+    const prevRead = fs.readSync(fd, prevBuf, 0, prevLen, prevOffset);
+    const prevHead = firstNl >= 0 ? tailRaw.slice(0, firstNl) : tailRaw;
+    let combined = prevBuf.toString('utf8', 0, prevRead) + prevHead;
+    if (prevOffset > 0) {
+      const nl = combined.indexOf('\n');
+      combined = nl >= 0 ? combined.slice(nl + 1) : '';
+    }
+    return parseTranscriptActivityChunk(combined);
+  } catch {
+    return '';
+  } finally {
+    if (fd >= 0) {
+      try { fs.closeSync(fd); } catch { void 0; }
+    }
   }
 }
 
@@ -126,8 +435,8 @@ function readBoardTail(filePath: string, size: number): ParsedBoard {
     if (mentionMatch && (kind === 'brief' || agent === 'coordinator')) {
       const target = mentionMatch[1] ?? '';
       const body = mentionMatch[2] ?? '';
-      const firstLine = (body.split('\n')[0] ?? '').trim();
-      if (target && firstLine) briefs.set(target, cleanOneLine(firstLine, 120));
+      const briefSummary = extractBriefSummary(body);
+      if (target && briefSummary) briefs.set(target, briefSummary);
     }
     if (kind === 'brief') continue;
     const hasDonePost = /(?:^|\s)\[done\](?:\s|$|:)/i.test(text);
@@ -206,7 +515,16 @@ function collectRawMembers(sources: Array<Record<string, unknown> | null>): Map<
 
 export function createSwarmReader(brainRoot?: string): SwarmReader {
   const resolvedRoot = path.resolve(brainRoot ?? defaultBrainRoot());
-  const cache = new Map<string, { etag: string; snapshot: SwarmOverviewSnapshot }>();
+  const cache = new Map<string, SwarmCacheEntry>();
+
+  const resolveWorkerTranscriptPath = (rec: Record<string, unknown>): string | null => {
+    const workerCid = asString(rec.conversation_id) || asString(rec.conversationId);
+    if (!workerCid || !CONVERSATION_ID_RE.test(workerCid)) return null;
+    const txPath = path.resolve(resolvedRoot, workerCid, '.system_generated', 'logs', 'transcript.jsonl');
+    const relTx = path.relative(resolvedRoot, txPath);
+    if (!relTx || relTx.startsWith('..') || path.isAbsolute(relTx)) return null;
+    return txPath;
+  };
 
   const read = (payload: SwarmOverviewPayload): SwarmOverviewResponse => {
     if (typeof payload !== 'object' || payload === null || typeof payload.conversationId !== 'string') {
@@ -250,15 +568,6 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
 
     if (fileStats.size === 0) return { swarm: null, etag: 'none' };
 
-    const etag = crypto.createHash('sha256').update(sigParts.join('|')).digest('hex').slice(0, 16);
-    if (typeof payload.etag === 'string' && payload.etag.length > 0 && payload.etag === etag) {
-      return { swarm: null, etag, unchanged: true };
-    }
-    const hit = cache.get(conversationId);
-    if (hit && hit.etag === etag) {
-      return { swarm: hit.snapshot, etag };
-    }
-
     const readJsonIfPresent = (name: string): Record<string, unknown> | null => {
       const meta = fileStats.get(name);
       if (!meta) return null;
@@ -266,17 +575,84 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
       return isRecord(parsed) ? parsed : null;
     };
 
-    const plan = readJsonIfPresent('plan.json');
-    const membersDoc = readJsonIfPresent('members.json');
-    const rosterDoc = readJsonIfPresent('roster.json');
-    const stateDoc = readJsonIfPresent('state.json');
-    const boardMeta = fileStats.get('board.jsonl');
-    const board = boardMeta ? readBoardTail(boardMeta.fullPath, boardMeta.size) : { agents: new Map<string, BoardAgentInfo>(), briefs: new Map<string, string>() };
+    const baseSig = sigParts.join('|');
+    const hit = cache.get(conversationId);
 
-    const rawMembers = collectRawMembers([stateDoc, rosterDoc, membersDoc]);
-    const memberStates = new Map<string, SwarmWorkerSummary['state']>();
-    for (const [name, rec] of rawMembers) {
-      memberStates.set(name, resolveMemberState(rec, board.agents.get(name)));
+    let preloaded: {
+      membersDoc: Record<string, unknown> | null;
+      rosterDoc: Record<string, unknown> | null;
+      stateDoc: Record<string, unknown> | null;
+      board: ParsedBoard;
+      rawMembers: Map<string, Record<string, unknown>>;
+      memberStates: Map<string, SwarmWorkerSummary['state']>;
+    } | null = null;
+
+    const loadMemberContext = () => {
+      if (preloaded) return preloaded;
+      const membersDoc = readJsonIfPresent('members.json');
+      const rosterDoc = readJsonIfPresent('roster.json');
+      const stateDoc = readJsonIfPresent('state.json');
+      const boardMeta = fileStats.get('board.jsonl');
+      const board = boardMeta
+        ? readBoardTail(boardMeta.fullPath, boardMeta.size)
+        : { agents: new Map<string, BoardAgentInfo>(), briefs: new Map<string, string>() };
+      const rawMembers = collectRawMembers([stateDoc, rosterDoc, membersDoc]);
+      const memberStates = new Map<string, SwarmWorkerSummary['state']>();
+      for (const [name, rec] of rawMembers) {
+        memberStates.set(name, resolveMemberState(rec, board.agents.get(name)));
+      }
+      preloaded = { membersDoc, rosterDoc, stateDoc, board, rawMembers, memberStates };
+      return preloaded;
+    };
+
+    let workingWorkers: WorkingWorkerTranscriptRef[];
+    if (hit && hit.baseSig === baseSig) {
+      workingWorkers = hit.workingWorkers;
+    } else {
+      const ctx = loadMemberContext();
+      workingWorkers = [];
+      for (const [name, rec] of ctx.rawMembers) {
+        const role = asString(rec.role).toLowerCase();
+        if (role === 'coordinator' || name === 'coordinator') continue;
+        if (ctx.memberStates.get(name) !== 'working') continue;
+        const transcriptPath = resolveWorkerTranscriptPath(rec);
+        if (transcriptPath) workingWorkers.push({ name, transcriptPath });
+      }
+      workingWorkers.sort((a, b) => a.name.localeCompare(b.name));
+      if (workingWorkers.length > MAX_WORKING_TRANSCRIPTS) {
+        workingWorkers = workingWorkers.slice(0, MAX_WORKING_TRANSCRIPTS);
+      }
+    }
+
+    const txStats = new Map<string, { fullPath: string; size: number; mtimeMs: number }>();
+    for (const item of workingWorkers) {
+      try {
+        const st = fs.statSync(item.transcriptPath);
+        if (!st.isFile()) continue;
+        const mtimeMs = Math.trunc(st.mtimeMs);
+        txStats.set(item.name, { fullPath: item.transcriptPath, size: st.size, mtimeMs });
+        sigParts.push(`tx:${item.name}:${mtimeMs}:${st.size}`);
+        if (st.mtimeMs > latestMtimeMs) latestMtimeMs = st.mtimeMs;
+      } catch {
+        void 0;
+      }
+    }
+
+    const etag = crypto.createHash('sha256').update(sigParts.join('|')).digest('hex').slice(0, 16);
+    if (typeof payload.etag === 'string' && payload.etag.length > 0 && payload.etag === etag) {
+      return { swarm: null, etag, unchanged: true };
+    }
+    if (hit && hit.etag === etag) {
+      return { swarm: hit.snapshot, etag };
+    }
+
+    const plan = readJsonIfPresent('plan.json');
+    const { membersDoc, rosterDoc, stateDoc, board, rawMembers, memberStates } = loadMemberContext();
+
+    const liveActivities = new Map<string, string>();
+    for (const [name, txMeta] of txStats) {
+      const activity = readTranscriptActivityTail(txMeta.fullPath, txMeta.size);
+      if (activity) liveActivities.set(name, activity);
     }
 
     const ownerTasks = new Map<string, string>();
@@ -381,9 +757,13 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
       if (role === 'coordinator' || name === 'coordinator') continue;
       const state = memberStates.get(name) ?? 'stopped';
       if (state === 'working' || state === 'waiting') liveCount += 1;
-      const model = asString(rec.applied_model) || asString(rec.model) || asString(rec.desired_model);
+      const model = formatShortModelName(
+        asString(rec.applied_model) || asString(rec.model) || asString(rec.desired_model),
+      );
       const bInfo = board.agents.get(name);
+      const liveActivity = state === 'working' ? (liveActivities.get(name) ?? '') : '';
       const summary =
+        liveActivity ||
         cleanOneLine(asString(rec.summary), 120) ||
         bInfo?.lastSummary ||
         cleanOneLine(ownerTasks.get(name) ?? '', 120) ||
@@ -432,7 +812,7 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
       const oldestKey = cache.keys().next().value;
       if (typeof oldestKey === 'string') cache.delete(oldestKey);
     }
-    cache.set(conversationId, { etag, snapshot });
+    cache.set(conversationId, { etag, baseSig, workingWorkers, snapshot });
 
     return { swarm: snapshot, etag };
   };

@@ -737,7 +737,7 @@ export function MemoryModalView({ bridge, onClose, onToast }: MemoryModalViewPro
                   <>
                     <Card>
                       <Row
-                        label={scopeDetail?.meta.title || selectedScopeId}
+                        label={scopeDetail?.meta.title || overview?.scopes.find((s) => s.scopeId === selectedScopeId)?.title || selectedScopeId}
                         description={scopeDetail?.meta.cwd || undefined}
                         trailing={(
                           <>

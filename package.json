@@ -13,6 +13,7 @@
     "lint:design": "node tools/lint-design-system.mjs",
     "build": "node tools/build.mjs",
     "test": "node --test test/*.test.mjs",
+    "freezes": "node tools/check-freezes.mjs",
     "check": "npm run typecheck && npm run lint:design && npm run build && npm test",
     "smoke:live": "node tools/smoke-live-cdp.mjs",
     "dev": "node dist/daemon.mjs --watch",

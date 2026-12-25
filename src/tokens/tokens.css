@@ -30,19 +30,24 @@
   --sl-accent-bd: color-mix(in srgb, var(--sl-accent) 32%, transparent);
   --sl-link: var(--link, var(--sl-accent));
 
-  --sl-success: var(--success, #22c55e);
+  --sl-success: #22c55e;
   --sl-success-soft: color-mix(in srgb, var(--sl-success) 14%, transparent);
   --sl-success-bd: color-mix(in srgb, var(--sl-success) 30%, transparent);
 
-  --sl-warning: var(--warning, #f59e0b);
+  --sl-warning: #f59e0b;
   --sl-warning-soft: color-mix(in srgb, var(--sl-warning) 15%, transparent);
   --sl-warning-hover: color-mix(in srgb, var(--sl-warning) 24%, transparent);
   --sl-warning-bd: color-mix(in srgb, var(--sl-warning) 32%, transparent);
 
-  --sl-danger: var(--error, #ef4444);
+  --sl-danger: #ef4444;
   --sl-danger-fg: #ffffff;
   --sl-danger-soft: color-mix(in srgb, var(--sl-danger) 14%, transparent);
   --sl-danger-bd: color-mix(in srgb, var(--sl-danger) 32%, transparent);
+
+  --sl-swm-done: #22c55e;
+  --sl-swm-run: #3b82f6;
+  --sl-swm-wait: #f59e0b;
+  --sl-swm-err: #ef4444;
 
   --sl-info: #38bdf8;
   --sl-info-soft: color-mix(in srgb, var(--sl-info) 14%, transparent);
@@ -166,7 +171,7 @@
   --sl-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
   --sl-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
   --sl-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.54), 0 4px 14px rgba(0, 0, 0, 0.30);
-  --sl-shimmer-base: color-mix(in srgb, var(--sl-fg) 56%, transparent);
+  --sl-shimmer-base: color-mix(in srgb, var(--sl-fg) 62%, var(--sl-bg));
   --sl-shimmer-hi: #ffffff;
 }
 
@@ -178,9 +183,13 @@
   --sl-tooltip-bg: color-mix(in srgb, var(--sl-bg) 12%, #ffffff);
   --sl-accent: var(--primary, #2563eb);
   --sl-accent-fg: var(--primary-foreground, #ffffff);
-  --sl-success: var(--success, #16a34a);
-  --sl-warning: var(--warning, #d97706);
-  --sl-danger: var(--error, #dc2626);
+  --sl-success: #16a34a;
+  --sl-warning: #d97706;
+  --sl-danger: #dc2626;
+  --sl-swm-done: #16a34a;
+  --sl-swm-run: #2563eb;
+  --sl-swm-wait: #d97706;
+  --sl-swm-err: #dc2626;
   --sl-info: #0284c7;
   --sl-purple: #7c3aed;
   --sl-brand-claude: #c25d3c;
@@ -205,7 +214,7 @@
   --sl-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.08);
   --sl-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
   --sl-shadow-lg: 0 18px 44px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08);
-  --sl-shimmer-base: color-mix(in srgb, var(--sl-fg) 48%, transparent);
+  --sl-shimmer-base: color-mix(in srgb, var(--sl-fg) 42%, var(--sl-bg));
   --sl-shimmer-hi: #000000;
 }
 

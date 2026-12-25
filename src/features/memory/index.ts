@@ -1,39 +1,41 @@
 import { createElement } from 'preact';
 import type { RuntimeContext, SlateModule } from '../../core/module';
 import {
-  createLineIconSvg,
   mountSidebarOverlayButton,
   type SidebarButtonHandle,
 } from '../../core/sidebar-button';
 import { MemoryModalView } from './MemoryView';
 
 const HEALTH_TIMEOUT_MS = 3000;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
-const createMemoryIcon = (): SVGSVGElement =>
-  createLineIconSvg([
-    {
-      tag: 'ellipse',
-      attrs: {
-        cx: '8',
-        cy: '4',
-        rx: '5',
-        ry: '2',
-        stroke: 'currentColor',
-        'stroke-width': '1.5',
-        'stroke-linejoin': 'round',
-      },
-    },
-    {
-      tag: 'path',
-      attrs: {
-        d: 'M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2',
-        stroke: 'currentColor',
-        'stroke-width': '1.5',
-        'stroke-linecap': 'round',
-        'stroke-linejoin': 'round',
-      },
-    },
-  ]);
+function createMemoryIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const ellipse = document.createElementNS(SVG_NS, 'ellipse');
+  ellipse.setAttribute('cx', '12');
+  ellipse.setAttribute('cy', '5');
+  ellipse.setAttribute('rx', '8.5');
+  ellipse.setAttribute('ry', '2.8');
+
+  const body = document.createElementNS(SVG_NS, 'path');
+  body.setAttribute('d', 'M3.5 5v14a8.5 2.8 0 0 0 17 0V5');
+
+  const mid = document.createElementNS(SVG_NS, 'path');
+  mid.setAttribute('d', 'M3.5 12a8.5 2.8 0 0 0 17 0');
+
+  svg.append(ellipse, body, mid);
+  return svg;
+}
 
 function isMemoryShortcut(event: KeyboardEvent): boolean {
   return (

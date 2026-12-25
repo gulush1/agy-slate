@@ -24,6 +24,70 @@ export interface ContextMenuViewProps {
 const VIEWPORT_MARGIN = 8;
 const MAX_QUOTE_CHARS = 46;
 
+function renderItemIcon(id: string) {
+  const base = {
+    width: 15,
+    height: 15,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': 1.8,
+    'stroke-linecap': 'round' as const,
+    'stroke-linejoin': 'round' as const,
+    class: 'sl-ctx-item-ico',
+    'aria-hidden': true,
+  };
+  if (id === 'copy') {
+    return (
+      <svg {...base}>
+        <rect x="9" y="9" width="13" height="13" rx="2" />
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+      </svg>
+    );
+  }
+  if (id === 'btw') {
+    return (
+      <svg {...base}>
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <path d="M15 3v18" />
+      </svg>
+    );
+  }
+  if (id === 'plan') {
+    return (
+      <svg {...base}>
+        <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+      </svg>
+    );
+  }
+  if (id === 'compact') {
+    return (
+      <svg {...base}>
+        <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+      </svg>
+    );
+  }
+  if (id === 'learn') {
+    return (
+      <svg {...base}>
+        <path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+      </svg>
+    );
+  }
+  if (id === 'grill-me') {
+    return (
+      <svg {...base}>
+        <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...base}>
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
 function isSeparator(entry: ContextMenuEntry): entry is { type: 'sep'; id: string } {
   return 'type' in entry && entry.type === 'sep';
 }
@@ -159,13 +223,13 @@ export function ContextMenuView({
             role="menuitem"
             data-highlighted={highlighted ? '1' : '0'}
             data-danger={entry.danger ? '1' : undefined}
-            style={entry.primary ? { fontWeight: 600 } : undefined}
             onMouseEnter={() => setHighlightIdx(idx)}
             onClick={() => {
               onClose();
               entry.onSelect();
             }}
           >
+            {renderItemIcon(entry.id)}
             <span class="sl-ctx-item-main">{entry.label}</span>
             {entry.kbd ? <span class="sl-ctx-item-kbd">{entry.kbd}</span> : null}
           </button>

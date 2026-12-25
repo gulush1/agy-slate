@@ -13,9 +13,13 @@ const COMPOSER_CAPSULE_SEL = ':scope > div.relative.w-full > div.w-full.rounded-
 const ATTACHMENT_STRIP_SEL = ':scope > div.relative.w-full > div.border-b, :scope > div.border-b';
 const POPUP_TRIGGER_IN_CARD_SEL = `${COMPOSER_CAPSULE_SEL} [data-popup-open]:not([data-tooltip-id]), ${HOST_SEL.composerFooter} [data-popup-open]:not([data-tooltip-id]), ${HOST_SEL.inputBottomToolbar} [data-popup-open]:not([data-tooltip-id])`;
 const GLOBAL_COMPOSER_POPUP_SEL = `${HOST_SEL.modelSelectorPanel}, [data-testid="slash-command-menu"], ${HOST_SEL.permissionsMenu}`;
+const TAKEOVER_CARD_SEL = '[data-testid="interaction-takeover-card"], [data-testid="queued-messages-card"], [data-testid="side-question-panel"]';
+const MASCOT_IGNORED_MUTATION_SCOPE_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}, ${HOST_SEL.sidebar}, ${HOST_SEL.overviewPanel}`;
+const MASCOT_RELEVANT_TOUCH_SEL = `${HOST_SEL.agentInputBox}, ${HOST_SEL.composerCard}, ${HOST_SEL.stopButton}, ${HOST_SEL.inputCancelButton}, ${GLOBAL_COMPOSER_POPUP_SEL}, ${TAKEOVER_CARD_SEL}`;
 const THUMB_SAFE_PAD_PX = 12;
 const PER_MASCOT_SPAN_PX = 68;
 const BASE_REQUIRED_SPAN_PX = 40;
+const capsuleClips = new WeakMap<HTMLElement, boolean>();
 
 interface StageTargetMeasurement {
   readonly anchor: HTMLElement;
@@ -79,7 +83,64 @@ function isComposerPopupOpen(card: HTMLElement): boolean {
   return document.querySelector(GLOBAL_COMPOSER_POPUP_SEL) !== null;
 }
 
-function measureStageAnchor(speciesCount: number): StageTargetMeasurement | null {
+function isTakeoverCardOpen(): boolean {
+  return document.querySelector(TAKEOVER_CARD_SEL) !== null;
+}
+
+function doesCapsuleClip(cand: HTMLElement): boolean {
+  const cached = capsuleClips.get(cand);
+  if (cached !== undefined) return cached;
+  const cs = getComputedStyle(cand);
+  const clips =
+    cs.overflowX === 'hidden' ||
+    cs.overflowX === 'clip' ||
+    cs.overflowY === 'hidden' ||
+    cs.overflowY === 'clip';
+  capsuleClips.set(cand, clips);
+  return clips;
+}
+
+function listTouchesMascotTarget(nodes: NodeList): boolean {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (
+      node instanceof Element &&
+      (node.matches(MASCOT_RELEVANT_TOUCH_SEL) ||
+        node.querySelector(MASCOT_RELEVANT_TOUCH_SEL) !== null)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isRelevantMascotMutation(records: readonly MutationRecord[]): boolean {
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    if (!record) continue;
+    if (record.type === 'attributes' && record.attributeName === 'data-popup-open') {
+      return true;
+    }
+    const target = record.target instanceof Element ? record.target : record.target.parentElement;
+    if (!target) continue;
+    if (target.closest(MASCOT_RELEVANT_TOUCH_SEL) !== null) {
+      return true;
+    }
+    if (
+      record.type === 'childList' &&
+      (listTouchesMascotTarget(record.addedNodes) || listTouchesMascotTarget(record.removedNodes))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function measureStageAnchor(
+  speciesCount: number,
+  knownCard: HTMLElement | null,
+  knownWidth: number,
+): StageTargetMeasurement | null {
   const card = findComposerCardAnchor();
   if (!card) return null;
 
@@ -89,16 +150,13 @@ function measureStageAnchor(speciesCount: number): StageTargetMeasurement | null
   let capsule: HTMLElement | null = null;
   if (card.classList.contains('surface-composer-card')) {
     const cand = card.querySelector<HTMLElement>(COMPOSER_CAPSULE_SEL);
-    if (cand) {
-      const cs = getComputedStyle(cand);
-      const clips =
-        cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.overflowY === 'hidden' || cs.overflowY === 'clip';
-      if (!clips) capsule = cand;
+    if (cand && !doesCapsuleClip(cand)) {
+      capsule = cand;
     }
   }
 
   const baseAnchor = capsule ?? wrapper ?? card;
-  const width = baseAnchor.clientWidth || card.clientWidth;
+  const width = card === knownCard && knownWidth > 0 ? knownWidth : baseAnchor.clientWidth || card.clientWidth;
   const strip = card.querySelector<HTMLElement>(ATTACHMENT_STRIP_SEL);
 
   if (!strip || strip.children.length === 0) {
@@ -145,6 +203,7 @@ export function createMascotsModule(): SlateModule {
   let observedStrip: HTMLElement | null = null;
   let localMutObserver: MutationObserver | null = null;
   let cardResizeObserver: ResizeObserver | null = null;
+  let observedCardWidth = 0;
   let lastWidth = 0;
   let lastMinSafeX = -1;
   let species: MascotSpecies[] = [];
@@ -182,6 +241,7 @@ export function createMascotsModule(): SlateModule {
     observedCard = null;
     observedWrapper = null;
     observedStrip = null;
+    observedCardWidth = 0;
   };
 
   const scheduleDoze = (): void => {
@@ -251,7 +311,14 @@ export function createMascotsModule(): SlateModule {
     }
 
     if (typeof ResizeObserver === 'function') {
-      cardResizeObserver = new ResizeObserver(() => {
+      cardResizeObserver = new ResizeObserver((entries) => {
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i];
+          if (entry && entry.target === observedCard) {
+            const w = Math.round(entry.contentRect.width);
+            if (w > 0) observedCardWidth = w;
+          }
+        }
         queueCheck();
       });
       cardResizeObserver.observe(target.card);
@@ -266,13 +333,14 @@ export function createMascotsModule(): SlateModule {
     ctx.scheduler.schedule({
       id: JOB_SYNC,
       read: () => {
-        const target = measureStageAnchor(species.length);
+        const target = measureStageAnchor(species.length, observedCard, observedCardWidth);
         const streaming = target ? isHostStreaming() : false;
         const popupOpen = target ? isComposerPopupOpen(target.card) : false;
+        const takeoverOpen = target ? isTakeoverCardOpen() : false;
         const active = ctx?.isWindowActive() ?? false;
-        return { target, streaming, popupOpen, active };
+        return { target, streaming, popupOpen, takeoverOpen, active };
       },
-      write: ({ target, streaming, popupOpen, active }) => {
+      write: ({ target, streaming, popupOpen, takeoverOpen, active }) => {
         if (!ctx) return;
         if (!target) {
           anchor = null;
@@ -304,6 +372,12 @@ export function createMascotsModule(): SlateModule {
           lastMinSafeX = -1;
         }
 
+        if (takeoverOpen) {
+          stage.root.setAttribute('data-takeover-hidden', '1');
+        } else {
+          stage.root.removeAttribute('data-takeover-hidden');
+        }
+
         const widthChanged = target.width > 0 && Math.abs(target.width - lastWidth) >= 2;
         const safeChanged = target.minSafeX !== lastMinSafeX;
         if (widthChanged || safeChanged) {
@@ -318,8 +392,8 @@ export function createMascotsModule(): SlateModule {
           return;
         }
 
-        if (streaming) applyState('work');
-        else if (popupOpen) applyState('peek');
+        if (takeoverOpen || popupOpen) applyState('peek');
+        else if (streaming) applyState('work');
         else if (sleeping) applyState('sleep');
         else applyState('idle');
       },
@@ -340,7 +414,11 @@ export function createMascotsModule(): SlateModule {
       currentState = 'idle';
 
       window.addEventListener('resize', queueCheck, { passive: true });
-      unsubMutation = runtimeCtx.scheduler.onMutation(MUTATION_ID, queueCheck);
+      unsubMutation = runtimeCtx.scheduler.onMutation(MUTATION_ID, (records) => {
+        if (isRelevantMascotMutation(records)) {
+          queueCheck();
+        }
+      });
       unsubRoute = runtimeCtx.scheduler.onRouteChange(ROUTE_ID, () => {
         sleeping = false;
         syncStage();

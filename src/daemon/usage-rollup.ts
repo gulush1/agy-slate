@@ -8,19 +8,20 @@ import type {
   UsageRollupPayload,
 } from '../shared/protocol';
 
-const MAX_CONVERSATION_DIRS = 300;
-const MAX_READDIR_ENTRIES = 4000;
-const MAX_TRANSCRIPT_CACHE = 600;
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_CONVERSATION_DIRS = 10_000;
+const MAX_READDIR_ENTRIES = 20_000;
+const MAX_TRANSCRIPT_CACHE = 10_000;
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const READ_CHUNK_BYTES = 64 * 1024;
-const MAX_INLINE_LINE_BYTES = 8192;
-const HEAD_SLICE_BYTES = 4096;
-const TAIL_SLICE_BYTES = 1024;
+const MAX_INLINE_LINE_BYTES = 64 * 1024;
+const HEAD_SLICE_BYTES = 96 * 1024;
+const TAIL_SLICE_BYTES = 2048;
 const HEATMAP_DAYS = 182;
 const ROLLUP_CACHE_TTL_MS = 30_000;
-const FAST_STAT_CHECK_LIMIT = 8;
-const MAX_IO_CONCURRENCY = 6;
+const FAST_STAT_CHECK_LIMIT = 16;
+const MAX_IO_CONCURRENCY = 8;
 const YIELD_EVERY_CHUNKS = 8;
+const YIELD_EVERY_STAT_BATCHES = 8;
 const DAY_MS = 86_400_000;
 
 const SOURCE_RE = /"source"\s*:\s*"([A-Z_]+)"/;
@@ -28,15 +29,24 @@ const TYPE_RE = /"type"\s*:\s*"([A-Z_]+)"/;
 const ROLE_RE = /"role"\s*:\s*"([a-zA-Z_]+)"/;
 const CREATED_AT_STR_RE = /"created_at"\s*:\s*"([^"]{10,40})"/;
 const CREATED_AT_NUM_RE = /"created_at"\s*:\s*(\d{10,13})/;
-const MODEL_RE = /"model"\s*:\s*"([^"]{1,120})"/;
+const MODEL_RE = /"model"\s*:\s*"([a-zA-Z0-9][^"\\]{0,119})"/;
 const INPUT_TOKENS_RE = /"input_tokens"\s*:\s*(\d+)/;
 const OUTPUT_TOKENS_RE = /"output_tokens"\s*:\s*(\d+)/;
 const CACHE_TOKENS_RE = /"cache_read_tokens"\s*:\s*(\d+)/;
+const HAS_TOOL_CALLS_RE = /"tool_calls"\s*:\s*\[(?!\s*\])/;
+const HAS_CONTENT_KEY_RE = /"content"\s*:/;
+const HAS_CONTENT_RE = /"content"\s*:\s*"(?:[ \t\r\n]|\\[nrt])*(?:[^"\\\s]|\\[^nrt\s])/;
 
 const CLAUDE_BRAND_RE = /\b(?:claude|anthropic|sonnet|opus|haiku)\b/i;
 const OPENAI_BRAND_RE = /\b(?:gpt|openai|o[134]|codex|deepseek)\b|^gpt-/i;
 const ORCHESTRATOR_RE = /\borchestrator\b/i;
 const GEMINI_HINT_RE = /\b(?:gemini|neon|argon|carbon|hydrogen|helium|flash|pro)\b/i;
+
+const PAREN_EFFORT_SUFFIX_RE =
+  /\s*[（(]\s*(?:extra\s+high|xhigh|high|medium|med|low|auto|minimal|超高|极高|超深|高思考|中思考|低思考|极低|最低|深度思考|思考中?|中等|高|中|低|自动)\s*[)）]\s*$/i;
+const WORD_EFFORT_SUFFIX_RE =
+  /(?:[-\s]+(?:tiered|thinking))?[-\s]+(?:extra[-\s]+high|xhigh|high|medium|med|low|minimal)\s*$/i;
+const DATE_STAMP_SUFFIX_RE = /[-_\s]+20\d{6}\b/g;
 
 export interface UsageRollupReader {
   read(payload?: UsageRollupPayload): Promise<HomeUsageRollup>;
@@ -45,6 +55,7 @@ export interface UsageRollupReader {
 interface DayConversationStats {
   messages: number;
   tokens: number;
+  turns: number;
   hours: Map<number, number>;
   models: Map<string, number>;
 }
@@ -52,6 +63,7 @@ interface DayConversationStats {
 interface TranscriptSummary {
   days: Map<string, DayConversationStats>;
   hasActivity: boolean;
+  hasUserInput: boolean;
 }
 
 interface CachedTranscript {
@@ -62,18 +74,21 @@ interface CachedTranscript {
 
 interface TrackedTranscriptDir {
   id: string;
-  dirPath: string;
   transcriptPath: string;
-  dirMtimeMs: number;
   transcriptMtimeMs: number;
   transcriptSize: number;
-  sortMtimeMs: number;
 }
 
 interface CachedRollupEntry {
   cachedAt: number;
   signature: string;
   rollup: HomeUsageRollup;
+}
+
+interface WorkerBuffers {
+  readBuf: Buffer;
+  headBuf: Buffer;
+  tailBuf: Buffer;
 }
 
 function defaultBrainRoot(): string {
@@ -102,6 +117,70 @@ function epochDayToDayString(epochDay: number): string {
   return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
 }
 
+export function normalizeModelName(raw: string): string {
+  let cleaned = raw.replace(/^[\s"'\\]+|[\s"'\\]+$/g, '').replace(/\s+/g, ' ');
+  if (!cleaned || !/[a-zA-Z0-9]/.test(cleaned)) return '';
+
+  if (ORCHESTRATOR_RE.test(cleaned)) return 'Orchestrator';
+
+  cleaned = cleaned.replace(DATE_STAMP_SUFFIX_RE, '').trim();
+  for (let i = 0; i < 2; i += 1) {
+    const next = cleaned.replace(PAREN_EFFORT_SUFFIX_RE, '').replace(WORD_EFFORT_SUFFIX_RE, '').trim();
+    if (next === cleaned || !next) break;
+    cleaned = next;
+  }
+
+  if (/\bcarbon\b/i.test(cleaned)) return 'Carbon';
+  if (/\bneon\b/i.test(cleaned)) return 'Neon';
+  if (/\bhydrogen\b/i.test(cleaned)) return 'Hydrogen';
+  if (/\bhelium\b/i.test(cleaned)) return 'Helium';
+  if (/\bargon\b/i.test(cleaned)) return 'Argon';
+
+  if (/\bflash[-\s]?lite\b/i.test(cleaned)) {
+    const ver = /\b(\d+(?:\.\d+)?)\b/.exec(cleaned)?.[1];
+    return ver ? `Flash Lite ${ver}` : 'Flash Lite';
+  }
+  if (/\bflash\b/i.test(cleaned)) {
+    const ver = /\b(\d+(?:\.\d+)?)\b/.exec(cleaned)?.[1];
+    return ver ? `Flash ${ver}` : 'Flash';
+  }
+  if (/\bgemini\b/i.test(cleaned) && /\bpro\b/i.test(cleaned)) {
+    const ver = /\b(\d+(?:\.\d+)?)\b/.exec(cleaned)?.[1];
+    return ver ? `Gemini ${ver} Pro` : 'Gemini Pro';
+  }
+
+  const claudeTierMatch = /\b(opus|sonnet|haiku)\b/i.exec(cleaned);
+  if (claudeTierMatch?.[1]) {
+    const tierLower = claudeTierMatch[1].toLowerCase();
+    const tier = `${tierLower.charAt(0).toUpperCase()}${tierLower.slice(1)}`;
+    const verPair = /\b(\d+)[.-](\d)\b/.exec(cleaned);
+    if (verPair) return `${tier} ${verPair[1]}.${verPair[2]}`;
+    const verSingle = /\b(\d+)\b/.exec(cleaned);
+    if (verSingle) return `${tier} ${verSingle[1]}`;
+    return tier;
+  }
+
+  const gptMatch = /^gpt[-\s]?(\d+(?:\.\d+)?o?)(?:[-\s]+(codex|mini|nano|pro|turbo))?$/i.exec(cleaned);
+  if (gptMatch?.[1]) {
+    const ver = gptMatch[1].toLowerCase();
+    const suffix = gptMatch[2];
+    if (!suffix) return `GPT-${ver}`;
+    const lowerSuffix = suffix.toLowerCase();
+    const fmtSuffix =
+      lowerSuffix === 'codex' ? ' Codex' : lowerSuffix === 'pro' ? ' Pro' : ` ${lowerSuffix}`;
+    return `GPT-${ver}${fmtSuffix}`;
+  }
+
+  const oSeriesMatch = /^(o[134])(?:[-\s]+(mini|pro))?$/i.exec(cleaned);
+  if (oSeriesMatch?.[1]) {
+    const base = oSeriesMatch[1].toLowerCase();
+    const suffix = oSeriesMatch[2]?.toLowerCase();
+    return suffix ? `${base}-${suffix}` : base;
+  }
+
+  return cleaned;
+}
+
 export function classifyModelBrand(modelName: string): HomeModelUsage['brand'] {
   const trimmed = modelName.trim();
   if (CLAUDE_BRAND_RE.test(trimmed)) return 'claude';
@@ -128,72 +207,99 @@ function parseTimestamp(line: string, fallbackMs: number): { day: string; hour: 
   return { day: formatLocalDay(dt), hour: dt.getHours() };
 }
 
-function processTranscriptLine(line: string, fallbackMs: number, days: Map<string, DayConversationStats>): boolean {
-  if (!line || line.length < 10) return false;
+function processTranscriptLine(line: string, fallbackMs: number, summary: TranscriptSummary): void {
+  if (!line || line.length < 10) return;
   const source = SOURCE_RE.exec(line)?.[1] ?? '';
   const type = TYPE_RE.exec(line)?.[1] ?? '';
+  if (source === 'SYSTEM' || type === 'SYSTEM_MESSAGE' || type === 'GENERIC') return;
+
   const role = (ROLE_RE.exec(line)?.[1] ?? '').toLowerCase();
-
-  const inMatch = INPUT_TOKENS_RE.exec(line);
-  const outMatch = OUTPUT_TOKENS_RE.exec(line);
-  const cacheMatch = CACHE_TOKENS_RE.exec(line);
-  const hasTokens = inMatch !== null || outMatch !== null || cacheMatch !== null;
-  const tokens =
-    (inMatch?.[1] ? Number.parseInt(inMatch[1], 10) : 0) +
-    (outMatch?.[1] ? Number.parseInt(outMatch[1], 10) : 0) +
-    (cacheMatch?.[1] ? Number.parseInt(cacheMatch[1], 10) : 0);
-
   const isUser =
     source === 'USER' ||
     source === 'USER_EXPLICIT' ||
     type === 'USER_INPUT' ||
     type === 'USER_MESSAGE' ||
     role === 'user';
-  const isModel =
+
+  const inMatch = INPUT_TOKENS_RE.exec(line);
+  const outMatch = OUTPUT_TOKENS_RE.exec(line);
+  const cacheMatch = inMatch === null && outMatch === null ? CACHE_TOKENS_RE.exec(line) : null;
+  const hasTokens = inMatch !== null || outMatch !== null || cacheMatch !== null;
+  const tokens =
+    (inMatch?.[1] ? Number.parseInt(inMatch[1], 10) : 0) +
+    (outMatch?.[1] ? Number.parseInt(outMatch[1], 10) : 0);
+
+  const isExplicitModelTurn =
     !isUser &&
-    ((source === 'MODEL' && type !== 'GENERIC') ||
+    (source === 'MODEL' ||
       type === 'PLANNER_RESPONSE' ||
       type === 'MODEL_RESPONSE' ||
       role === 'model' ||
-      role === 'assistant' ||
-      hasTokens);
+      role === 'assistant');
+  const isModel = isExplicitModelTurn || (!isUser && hasTokens);
 
-  if (!isUser && !isModel && !hasTokens) return false;
+  if (!isUser && !isModel && !hasTokens) return;
+
+  let isConversationalMessage = false;
+  if (isUser) {
+    summary.hasUserInput = true;
+    isConversationalMessage = true;
+  } else if (isExplicitModelTurn && !HAS_TOOL_CALLS_RE.test(line)) {
+    if (type === 'PLANNER_RESPONSE' || HAS_CONTENT_KEY_RE.test(line)) {
+      isConversationalMessage = HAS_CONTENT_RE.test(line);
+    } else {
+      isConversationalMessage = true;
+    }
+  }
 
   const { day, hour } = parseTimestamp(line, fallbackMs);
-  let bucket = days.get(day);
+  let bucket = summary.days.get(day);
   if (!bucket) {
-    bucket = { messages: 0, tokens: 0, hours: new Map<number, number>(), models: new Map<string, number>() };
-    days.set(day, bucket);
+    bucket = {
+      messages: 0,
+      tokens: 0,
+      turns: 0,
+      hours: new Map<number, number>(),
+      models: new Map<string, number>(),
+    };
+    summary.days.set(day, bucket);
+  }
+
+  summary.hasActivity = true;
+  bucket.turns += 1;
+  if (isConversationalMessage) {
+    bucket.messages += 1;
   }
   if (isUser || isModel) {
-    bucket.messages += 1;
     bucket.hours.set(hour, (bucket.hours.get(hour) ?? 0) + 1);
   }
   if (tokens > 0 && Number.isFinite(tokens)) {
     bucket.tokens += tokens;
   }
-  const modelName = MODEL_RE.exec(line)?.[1]?.trim() ?? '';
+  const rawModel = MODEL_RE.exec(line)?.[1] ?? '';
+  const modelName = rawModel ? normalizeModelName(rawModel) : '';
   if (modelName) {
-    bucket.models.set(modelName, (bucket.models.get(modelName) ?? 0) + (tokens > 0 ? tokens : 0));
+    const addTokens = tokens > 0 && Number.isFinite(tokens) ? tokens : 0;
+    bucket.models.set(modelName, (bucket.models.get(modelName) ?? 0) + addTokens);
   }
-  return true;
 }
 
 async function parseTranscriptBounded(
   filePath: string,
   fileSize: number,
   fallbackMs: number,
-  readBuf: Buffer,
+  bufs: WorkerBuffers,
 ): Promise<TranscriptSummary> {
-  const days = new Map<string, DayConversationStats>();
-  if (fileSize <= 0) return { days, hasActivity: false };
+  const summary: TranscriptSummary = {
+    days: new Map<string, DayConversationStats>(),
+    hasActivity: false,
+    hasUserInput: false,
+  };
+  if (fileSize <= 0) return summary;
   const maxRead = Math.min(fileSize, MAX_FILE_BYTES);
   let fh: fs.promises.FileHandle | null = null;
-  let hasActivity = false;
 
-  const headBuf = Buffer.allocUnsafe(HEAD_SLICE_BYTES);
-  const tailBuf = Buffer.allocUnsafe(TAIL_SLICE_BYTES);
+  const { readBuf, headBuf, tailBuf } = bufs;
   let headLen = 0;
   let tailLen = 0;
   let totalLineBytes = 0;
@@ -225,15 +331,17 @@ async function parseTranscriptBounded(
     if (totalLineBytes === 0) return;
     let lineStr: string;
     if (totalLineBytes <= HEAD_SLICE_BYTES) {
-      lineStr = headBuf.toString('utf8', 0, headLen);
+      const trimmedHeadLen = headLen > 0 && headBuf[headLen - 1] === 13 ? headLen - 1 : headLen;
+      lineStr = headBuf.toString('utf8', 0, trimmedHeadLen);
     } else {
       const overlap = Math.max(0, HEAD_SLICE_BYTES + tailLen - totalLineBytes);
-      lineStr = `${headBuf.toString('utf8', 0, headLen)} ${tailBuf.toString('utf8', overlap, tailLen)}`;
+      const trimmedTailLen = tailLen > overlap && tailBuf[tailLen - 1] === 13 ? tailLen - 1 : tailLen;
+      lineStr = `${headBuf.toString('utf8', 0, headLen)} ${tailBuf.toString('utf8', overlap, trimmedTailLen)}`;
     }
     headLen = 0;
     tailLen = 0;
     totalLineBytes = 0;
-    if (processTranscriptLine(lineStr, fallbackMs, days)) hasActivity = true;
+    processTranscriptLine(lineStr, fallbackMs, summary);
   };
 
   try {
@@ -257,7 +365,7 @@ async function parseTranscriptBounded(
           const end = nl > cursor && readBuf[nl - 1] === 13 ? nl - 1 : nl;
           if (end > cursor) {
             const lineStr = readBuf.toString('utf8', cursor, end);
-            if (processTranscriptLine(lineStr, fallbackMs, days)) hasActivity = true;
+            processTranscriptLine(lineStr, fallbackMs, summary);
           }
         } else {
           appendSpan(readBuf, cursor, nl);
@@ -280,10 +388,13 @@ async function parseTranscriptBounded(
     }
   }
 
-  return { days, hasActivity };
+  return summary;
 }
 
-function buildHeatmapDaily(todayEpoch: number, dailyMap: Map<string, { messages: number; tokens: number; sessions: number }>): HomeDailyBucket[] {
+function buildHeatmapDaily(
+  todayEpoch: number,
+  dailyMap: Map<string, { messages: number; tokens: number; sessions: number }>,
+): HomeDailyBucket[] {
   const out: HomeDailyBucket[] = [];
   const startEpoch = todayEpoch - (HEATMAP_DAYS - 1);
   for (let ep = startEpoch; ep <= todayEpoch; ep += 1) {
@@ -327,7 +438,11 @@ function computeStreaks(sortedEpochDays: number[], todayEpoch: number): { curren
 
 export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
   const resolvedRoot = path.resolve(brainRoot ?? defaultBrainRoot());
-  const workerBufs = Array.from({ length: MAX_IO_CONCURRENCY }, () => Buffer.allocUnsafe(READ_CHUNK_BYTES));
+  const workerBufs: WorkerBuffers[] = Array.from({ length: MAX_IO_CONCURRENCY }, () => ({
+    readBuf: Buffer.allocUnsafe(READ_CHUNK_BYTES),
+    headBuf: Buffer.allocUnsafe(HEAD_SLICE_BYTES),
+    tailBuf: Buffer.allocUnsafe(TAIL_SLICE_BYTES),
+  }));
   const perDirCache = new Map<string, CachedTranscript>();
   const rollupCache = new Map<number, CachedRollupEntry>();
   const inFlight = new Map<number, Promise<HomeUsageRollup>>();
@@ -352,19 +467,18 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
       const entry = entries[i];
       if (entry && entry.isDirectory()) dirNames.push(entry.name);
     }
-    const candidates: Array<{ id: string; dirPath: string; transcriptPath: string; transcriptMtimeMs: number; transcriptSize: number }> = [];
+    const candidates: TrackedTranscriptDir[] = [];
+    let batchIdx = 0;
     for (let i = 0; i < dirNames.length; i += MAX_IO_CONCURRENCY) {
       const batch = dirNames.slice(i, i + MAX_IO_CONCURRENCY);
       const batchCandidates = await Promise.all(
         batch.map(async (name) => {
-          const dirPath = path.join(resolvedRoot, name);
-          const transcriptPath = path.join(dirPath, '.system_generated', 'logs', 'transcript.jsonl');
+          const transcriptPath = path.join(resolvedRoot, name, '.system_generated', 'logs', 'transcript.jsonl');
           try {
             const tStat = await fs.promises.stat(transcriptPath);
             if (tStat.isFile()) {
               return {
                 id: name,
-                dirPath,
                 transcriptPath,
                 transcriptMtimeMs: Math.trunc(tStat.mtimeMs),
                 transcriptSize: tStat.size,
@@ -379,38 +493,22 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
       for (const item of batchCandidates) {
         if (item !== null) candidates.push(item);
       }
-      if (i + MAX_IO_CONCURRENCY < dirNames.length) {
+      batchIdx += 1;
+      if (batchIdx % YIELD_EVERY_STAT_BATCHES === 0 && i + MAX_IO_CONCURRENCY < dirNames.length) {
         await new Promise<void>((r) => setImmediate(r));
       }
     }
     candidates.sort((a, b) => b.transcriptMtimeMs - a.transcriptMtimeMs);
-    const selected = candidates.slice(0, MAX_CONVERSATION_DIRS);
-    const nextTracked: TrackedTranscriptDir[] = [];
-    for (let i = 0; i < selected.length; i += MAX_IO_CONCURRENCY) {
-      const batch = selected.slice(i, i + MAX_IO_CONCURRENCY);
-      const batchTracked = await Promise.all(
-        batch.map(async (item) => {
-          let dirMtimeMs = item.transcriptMtimeMs;
-          try {
-            const dStat = await fs.promises.stat(item.dirPath);
-            dirMtimeMs = Math.trunc(dStat.mtimeMs);
-          } catch {
-            void 0;
-          }
-          return {
-            ...item,
-            dirMtimeMs,
-            sortMtimeMs: Math.max(item.transcriptMtimeMs, dirMtimeMs),
-          };
-        }),
-      );
-      nextTracked.push(...batchTracked);
-      if (i + MAX_IO_CONCURRENCY < selected.length) {
-        await new Promise<void>((r) => setImmediate(r));
+    trackedDirs = candidates.length > MAX_CONVERSATION_DIRS ? candidates.slice(0, MAX_CONVERSATION_DIRS) : candidates;
+
+    if (perDirCache.size > trackedDirs.length) {
+      const keepIds = new Set<string>();
+      for (const item of trackedDirs) keepIds.add(item.id);
+      for (const key of perDirCache.keys()) {
+        if (!keepIds.has(key)) perDirCache.delete(key);
       }
     }
-    nextTracked.sort((a, b) => b.sortMtimeMs - a.sortMtimeMs);
-    trackedDirs = nextTracked;
+
     lastBrainMtimeMs = brainMtimeMs;
     lastFullScanAt = now;
   };
@@ -427,17 +525,13 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
         batch.map(async (item) => {
           try {
             const tStat = await fs.promises.stat(item.transcriptPath);
-            const dStat = await fs.promises.stat(item.dirPath);
             const tMtime = Math.trunc(tStat.mtimeMs);
-            const dMtime = Math.trunc(dStat.mtimeMs);
-            if (tMtime !== item.transcriptMtimeMs || tStat.size !== item.transcriptSize || dMtime !== item.dirMtimeMs) {
+            if (tMtime !== item.transcriptMtimeMs || tStat.size !== item.transcriptSize) {
               item.transcriptMtimeMs = tMtime;
               item.transcriptSize = tStat.size;
-              item.dirMtimeMs = dMtime;
-              item.sortMtimeMs = Math.max(tMtime, dMtime);
               changed = true;
             }
-            return `${item.id}:${tMtime}:${tStat.size}:${dMtime}`;
+            return `${item.id}:${tMtime}:${tStat.size}`;
           } catch {
             changed = true;
             missing = true;
@@ -494,16 +588,24 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
         }
       }
 
+      if (staleDirs.length > 0) {
+        rollupCache.clear();
+      }
+
       for (let i = 0; i < staleDirs.length; i += MAX_IO_CONCURRENCY) {
         const batch = staleDirs.slice(i, i + MAX_IO_CONCURRENCY);
         const parsedBatch = await Promise.all(
           batch.map(async (dir, idx) => {
-            const buf = workerBufs[idx] ?? Buffer.allocUnsafe(READ_CHUNK_BYTES);
+            const bufs = workerBufs[idx] ?? {
+              readBuf: Buffer.allocUnsafe(READ_CHUNK_BYTES),
+              headBuf: Buffer.allocUnsafe(HEAD_SLICE_BYTES),
+              tailBuf: Buffer.allocUnsafe(TAIL_SLICE_BYTES),
+            };
             const summary = await parseTranscriptBounded(
               dir.transcriptPath,
               dir.transcriptSize,
               dir.transcriptMtimeMs,
-              buf,
+              bufs,
             );
             return { dir, summary };
           }),
@@ -575,12 +677,14 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
       const cached = perDirCache.get(dir.id);
       if (!cached || !cached.summary.hasActivity) continue;
 
+      const isUserSession = cached.summary.hasUserInput;
       let activeInRange = false;
       const modelsUsedInSession = new Set<string>();
 
       for (const [dayStr, stats] of cached.summary.days) {
         const ep = dayStringToEpochDay(dayStr);
         if (ep === null) continue;
+        if (stats.turns === 0 && stats.messages === 0 && stats.tokens === 0 && stats.models.size === 0) continue;
 
         if (ep >= heatmapCutoffEpoch && ep <= todayEpoch) {
           let hm = heatmapMap.get(dayStr);
@@ -588,17 +692,20 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
             hm = { messages: 0, tokens: 0, sessions: 0 };
             heatmapMap.set(dayStr, hm);
           }
-          hm.messages += stats.messages;
+          if (isUserSession) {
+            hm.messages += stats.messages;
+            hm.sessions += 1;
+          }
           hm.tokens += stats.tokens;
-          if (stats.messages > 0 || stats.tokens > 0) hm.sessions += 1;
         }
 
         if (ep < cutoffEpoch || ep > todayEpoch + 1) continue;
-        if (stats.messages === 0 && stats.tokens === 0 && stats.models.size === 0) continue;
 
         activeInRange = true;
         activeEpochSet.add(ep);
-        messages += stats.messages;
+        if (isUserSession) {
+          messages += stats.messages;
+        }
         totalTokens += stats.tokens;
 
         for (const [hr, cnt] of stats.hours) {
@@ -615,7 +722,7 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
         }
       }
 
-      if (activeInRange) {
+      if (activeInRange && isUserSession) {
         sessions += 1;
         for (const mName of modelsUsedInSession) {
           const entry = modelTotals.get(mName);

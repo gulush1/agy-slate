@@ -169,6 +169,20 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
     close();
   };
 
+  const syncAppRegion = (noDrag: boolean): void => {
+    if (noDrag) {
+      host.style.setProperty('-webkit-app-region', 'no-drag');
+      host.style.setProperty('app-region', 'no-drag');
+      mount.style.setProperty('-webkit-app-region', 'no-drag');
+      mount.style.setProperty('app-region', 'no-drag');
+    } else {
+      host.style.removeProperty('-webkit-app-region');
+      host.style.removeProperty('app-region');
+      mount.style.removeProperty('-webkit-app-region');
+      mount.style.removeProperty('app-region');
+    }
+  };
+
   const syncKeyListener = (enabled: boolean): void => {
     if (enabled && !keyListening) {
       window.addEventListener('keydown', onKeyDown, true);
@@ -181,14 +195,17 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
 
   const renderActive = (): void => {
     if (active === null) {
+      syncAppRegion(false);
       render(null, mount);
       return;
     }
     const view = views.get(active);
     if (!view) {
+      syncAppRegion(false);
       render(null, mount);
       return;
     }
+    syncAppRegion(true);
     render(Fragment({ children: view({ onClose: close, anchor, data: activeData }) }), mount);
   };
 
@@ -212,6 +229,7 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
     active = null;
     anchor = null;
     activeData = undefined;
+    syncAppRegion(false);
     syncKeyListener(false);
     render(null, mount);
     notifyActive();
@@ -272,6 +290,7 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
     anchor = null;
     activeData = undefined;
     escapeGuard = null;
+    syncAppRegion(false);
     syncKeyListener(false);
     for (const timer of toastTimers.values()) {
       clearTimeout(timer);

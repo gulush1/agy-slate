@@ -17,6 +17,7 @@ import {
 import { CdpSession, discoverCdpPort, isEligibleTarget, listTargets, serializeJsonForEval, type CdpTargetInfo } from './cdp';
 import { createConfigStore } from './config-store';
 import { readLocalFileSafe } from './file-reader';
+import { createFreezeLogWriter } from './freeze-log';
 import { createMemoryClient, redactSecrets } from './memory-client';
 import { createSwarmReader } from './swarm-reader';
 import { createUsageRollupReader } from './usage-rollup';
@@ -226,6 +227,7 @@ async function runWatch(): Promise<void> {
   const memoryClient = createMemoryClient();
   const swarmReader = createSwarmReader();
   const usageRollup = createUsageRollupReader();
+  const freezeLog = createFreezeLogWriter(PLUGIN_ROOT);
   const attached = new Map<string, AttachedTarget>();
   let currentBundle = loadRuntimeBundle();
   let shuttingDown = false;
@@ -268,6 +270,10 @@ async function runWatch(): Promise<void> {
     const reqContextId = source.mainExecutionContextId;
     const req = parseBridgeRequest(params.payload);
     if (!req) return;
+    if (req.method === 'telemetry:freeze') {
+      void freezeLog.enqueue(req.payload, { targetId: source.targetId });
+      return;
+    }
     let response: BridgeResponse;
     try {
       if (req.method === 'config:get') {
@@ -451,10 +457,14 @@ async function runWatch(): Promise<void> {
     }, RELOAD_DEBOUNCE_MS);
   });
   const pollTimer = setInterval(() => void syncTargets(), POLL_INTERVAL_MS);
+  const warmupTimer = setTimeout(() => {
+    if (!shuttingDown) void usageRollup.read({ rangeDays: 0 }).catch(() => void 0);
+  }, 1000);
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(pollTimer);
+    clearTimeout(warmupTimer);
     if (configTimer) clearTimeout(configTimer);
     if (runtimeTimer) clearTimeout(runtimeTimer);
     configWatcher?.close();

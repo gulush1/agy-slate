@@ -362,7 +362,14 @@ export function getActiveModelLabel(): string {
 
 export function isHostStreaming(): boolean {
   const stopBtn = findFirstVisible(BUSY_CONTROL_SEL);
-  if (stopBtn && stopBtn.getClientRects().length > 0) return true;
+  if (
+    stopBtn &&
+    !stopBtn.hidden &&
+    !stopBtn.classList.contains('hidden') &&
+    !stopBtn.hasAttribute('disabled')
+  ) {
+    return true;
+  }
   const activeRow = document.querySelector(`${HOST_SEL.sidebarRow}[data-selected="true"]`);
   if (activeRow?.querySelector(RUNNING_STATUS_SEL)) return true;
   const cv = document.querySelector(HOST_SEL.conversationView);
