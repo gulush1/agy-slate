@@ -286,7 +286,14 @@ export function createSettingsModule(): SlateModule {
       const rec = records[i];
       if (!rec) continue;
       const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
-      if (target && target.closest(`#${NATIVE_HOST_ID}`)) continue;
+      if (
+        target &&
+        (target.closest(HOST_SEL.autoscrollViewport) !== null ||
+          target.closest(HOST_SEL.sidebar) !== null ||
+          target.closest(`#${NATIVE_HOST_ID}`) !== null)
+      ) {
+        continue;
+      }
       if (target && target.closest(SETTINGS_ROOT_SEL)) return true;
       if (rec.type === 'childList') {
         for (let j = 0; j < rec.addedNodes.length; j += 1) {

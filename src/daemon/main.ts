@@ -71,7 +71,7 @@ function loadRuntimeBundle(): RuntimeBundle | null {
 }
 
 const buildInjectionScript = (bundle: RuntimeBundle, config: SlateConfig): string =>
-  `window.__SLATE_V2_INIT__ = ${serializeJsonForEval({ config, codeHash: bundle.codeHash })};\n${bundle.code}`;
+  `window.__SLATE_V2_INIT__ = ${serializeJsonForEval({ config, codeHash: bundle.codeHash })};\n${bundle.code}\n//# sourceURL=slate-v2-runtime.js`;
 const buildApplyConfigExpr = (config: SlateConfig): string =>
   `window[${serializeJsonForEval(RUNTIME_GLOBAL)}]?.applyConfig?.(${serializeJsonForEval(config)})`;
 const buildDestroyExpr = (): string => `window[${serializeJsonForEval(RUNTIME_GLOBAL)}]?.destroy?.()`;

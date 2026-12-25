@@ -693,14 +693,25 @@ export function createIconsModule(): SlateModule {
   };
 
   const collectCandidateSvgs = (root: Element): void => {
-    if (!root.isConnected || root.closest(SKIP_CLOSEST_SEL)) return;
+    if (fullScanPending || !root.isConnected) return;
     if (isSvgElement(root)) {
       if (root.matches(CANDIDATE_SEL)) {
-        pendingSvgs.add(root);
+        if (pendingSvgs.size >= 64) {
+          fullScanPending = true;
+          pendingSvgs.clear();
+        } else {
+          pendingSvgs.add(root);
+        }
       }
       return;
     }
-    if (root.getElementsByTagName('svg').length === 0) return;
+    const rawSvgs = root.getElementsByTagName('svg');
+    if (rawSvgs.length === 0) return;
+    if (pendingSvgs.size + rawSvgs.length > 64) {
+      fullScanPending = true;
+      pendingSvgs.clear();
+      return;
+    }
     const list = root.querySelectorAll<SVGElement>(CANDIDATE_SEL);
     for (let i = 0; i < list.length; i += 1) {
       const svg = list[i];
@@ -785,8 +796,13 @@ export function createIconsModule(): SlateModule {
 
   const handleMutations = (records: readonly MutationRecord[]): void => {
     if (!mounted) return;
+    if (records.length > 64 && !fullScanPending) {
+      fullScanPending = true;
+      pendingSvgs.clear();
+    }
     let shouldScanModels = false;
     for (let i = 0; i < records.length; i += 1) {
+      if (fullScanPending && shouldScanModels) break;
       const record = records[i];
       if (!record) continue;
       const target = record.target instanceof Element ? record.target : record.target.parentElement;
@@ -800,16 +816,23 @@ export function createIconsModule(): SlateModule {
         }
         if (
           !inViewport &&
+          !shouldScanModels &&
           (target.matches(HOST_SEL.modelSelectorPanel) ||
             target.closest(HOST_SEL.modelSelectorPanel) !== null)
         ) {
           shouldScanModels = true;
         }
+        if (fullScanPending && (inViewport || shouldScanModels)) continue;
         for (let j = 0; j < record.addedNodes.length; j += 1) {
+          if (fullScanPending && (inViewport || shouldScanModels)) break;
           const node = record.addedNodes[j];
           if (!(node instanceof Element)) continue;
           if (!inViewport && !shouldScanModels && addedNodeTouchesModelPanel(node)) {
             shouldScanModels = true;
+          }
+          if (fullScanPending) {
+            if (inViewport || shouldScanModels) break;
+            continue;
           }
           if (node.closest(STREAM_PROSE_SEL) !== null || node.closest(SKIP_CLOSEST_SEL) !== null) {
             continue;
@@ -819,12 +842,14 @@ export function createIconsModule(): SlateModule {
       } else if (record.type === 'attributes') {
         if (
           !inViewport &&
+          !shouldScanModels &&
           (record.attributeName === 'data-popup-open' ||
             target.matches(HOST_SEL.modelSelectorPanel) ||
             target.closest(HOST_SEL.modelSelectorPanel) !== null)
         ) {
           shouldScanModels = true;
         }
+        if (fullScanPending) continue;
         if (target.closest(SKIP_CLOSEST_SEL)) continue;
         if (isSvgElement(target) || target.matches(HOST_SEL.toggleMaximizePane)) {
           collectCandidateSvgs(target);

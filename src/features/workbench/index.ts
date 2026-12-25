@@ -848,6 +848,7 @@ export function createWorkbenchModule(): SlateModule {
     let forceCodeImmediate = false;
     let shouldPerms = false;
     for (let i = 0; i < records.length; i += 1) {
+      if (shouldSidecar && shouldPerms && shouldCode && forceCodeImmediate) break;
       const rec = records[i];
       if (!rec) continue;
       const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
@@ -872,12 +873,6 @@ export function createWorkbenchModule(): SlateModule {
       }
       const inViewport = target.closest(HOST_SEL.autoscrollViewport) !== null;
 
-      if (rec.type === 'characterData') {
-        if (!inViewport && !shouldPerms && target.closest(HOST_SEL.modelSelectorTrigger) !== null) {
-          shouldPerms = true;
-        }
-        continue;
-      }
       if (rec.type === 'attributes') {
         if (!inViewport && target === document.documentElement) {
           shouldSidecar = true;

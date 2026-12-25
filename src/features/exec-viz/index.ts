@@ -1770,10 +1770,21 @@ export function createExecVizModule(): SlateModule {
   const handleMutations = (records: readonly MutationRecord[]): void => {
     if (!mounted) return;
     let relevant = false;
+    const seenChildTargets = records.length > 8 ? new Set<Element>() : null;
     for (let i = 0; i < records.length; i += 1) {
       const rec = records[i];
       if (!rec) continue;
+      if (relevant && rec.type !== 'childList') continue;
       const recTarget = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+      if (
+        recTarget &&
+        seenChildTargets &&
+        relevant &&
+        hookScanDirty &&
+        seenChildTargets.has(recTarget)
+      ) {
+        continue;
+      }
       if (recTarget && (recTarget.classList.contains(TG_LABEL_CLASS) || recTarget.closest(`.${TG_LABEL_CLASS}`))) {
         continue;
       }
@@ -1786,7 +1797,13 @@ export function createExecVizModule(): SlateModule {
       ) {
         continue;
       }
-      if (rec.type === 'childList' && rec.addedNodes.length > 0 && recTarget) {
+      if (
+        rec.type === 'childList' &&
+        rec.addedNodes.length > 0 &&
+        recTarget &&
+        !seenChildTargets?.has(recTarget)
+      ) {
+        let cacheTarget = true;
         const hostGroup = recTarget.closest(HOST_SEL.toolGroup);
         if (hostGroup) {
           memChecked.delete(hostGroup);
@@ -1813,6 +1830,8 @@ export function createExecVizModule(): SlateModule {
                 hookChecked.delete(anc);
                 anc = anc.parentElement?.closest('div.w-full') ?? null;
               }
+            } else {
+              cacheTarget = false;
             }
           }
         } else if (!hookScanDirty) {
@@ -1827,6 +1846,12 @@ export function createExecVizModule(): SlateModule {
               break;
             }
           }
+          if (!hookScanDirty) {
+            cacheTarget = false;
+          }
+        }
+        if (cacheTarget) {
+          seenChildTargets?.add(recTarget);
         }
       }
       relevant = true;

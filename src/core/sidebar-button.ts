@@ -95,6 +95,9 @@ export function mountSidebarOverlayButton(
       const rec = records[i];
       if (!rec) continue;
       const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+      if (target && (target.closest(HOST_SEL.conversationView) !== null || target.closest(HOST_SEL.baseUiPortal) !== null)) {
+        continue;
+      }
       if (target && (target.matches(HOST_SEL.sidebarNavItems) || target.closest(HOST_SEL.sidebarNavItems) !== null)) {
         return true;
       }
