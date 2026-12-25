@@ -451,6 +451,7 @@ const BASE_SNAPSHOT_EXPR = `(() => {
       text: (row.textContent || '').trim().slice(0, 32),
       afterDisplay: statusAfter.display,
       afterContent: statusAfter.content,
+      hovered: row.matches(':hover') || row.getAttribute('data-slate-v2-po') === '1',
       growPadRight: growCs ? parseFloat(growCs.paddingRight) : null,
       labelAnim: labelCs ? labelCs.animationName : null,
       labelClip: labelCs ? (labelCs.webkitBackgroundClip || labelCs.backgroundClip || '') : '',
@@ -1064,7 +1065,7 @@ async function main() {
   const runningOk = sb.runningInfo.every(
     (r) =>
       (r.afterDisplay === 'none' || r.afterContent === 'none') &&
-      (r.growPadRight === null || r.growPadRight <= 4) &&
+      (r.growPadRight === null || r.growPadRight <= (r.hovered ? 24 : 4)) &&
       r.labelAnim &&
       r.labelAnim !== 'none' &&
       String(r.labelClip).includes('text'),

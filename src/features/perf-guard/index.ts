@@ -245,15 +245,24 @@ export function createPerfGuardModule(): SlateModule {
     if (btn.matches(HOST_SEL.workedFor)) {
       return btn.closest<HTMLElement>('div.relative');
     }
-    const rel = btn.closest<HTMLElement>('div.relative');
-    if (rel && rel.querySelector(HOST_SEL.workedFor) !== null) {
+    const p = btn.parentElement;
+    if (!p) return null;
+    if (p.querySelector(HOST_SEL.workedFor) !== null) {
+      return p.closest<HTMLElement>('div.relative');
+    }
+    const gp = p.parentElement;
+    if (gp && gp.matches('[data-step-list]')) {
+      return gp;
+    }
+    const rel = p.closest<HTMLElement>('div.relative');
+    if (
+      rel &&
+      rel.querySelector(`:scope > ${HOST_SEL.workedFor}, :scope > div > ${HOST_SEL.workedFor}`) !==
+        null
+    ) {
       return rel;
     }
-    const p = btn.parentElement;
-    if (p && p.parentElement && p.parentElement.querySelector(HOST_SEL.stepPlan) !== null) {
-      return p.parentElement;
-    }
-    return rel;
+    return gp && gp.querySelector(HOST_SEL.stepPlan) !== null ? gp : null;
   };
 
   const findPlanChipWrap = (btn: Element): HTMLElement | null => {
