@@ -8,13 +8,14 @@ const JOB_SYNC = 'mascots:sync';
 const MUTATION_ID = 'mascots:mutation';
 const ROUTE_ID = 'mascots:route';
 const CHECK_DEBOUNCE_MS = 90;
+const TAKEOVER_ATTR = 'data-takeover-hidden';
 const COMPOSER_WRAPPER_SEL = ':scope > div.relative.w-full';
-const COMPOSER_CAPSULE_SEL = ':scope > div.relative.w-full > div.w-full.rounded-lg';
-const ATTACHMENT_STRIP_SEL = ':scope > div.relative.w-full > div.border-b, :scope > div.border-b';
-const POPUP_TRIGGER_IN_CARD_SEL = `${COMPOSER_CAPSULE_SEL} [data-popup-open]:not([data-tooltip-id]), ${HOST_SEL.composerFooter} [data-popup-open]:not([data-tooltip-id]), ${HOST_SEL.inputBottomToolbar} [data-popup-open]:not([data-tooltip-id])`;
-const GLOBAL_COMPOSER_POPUP_SEL = `${HOST_SEL.modelSelectorPanel}, [data-testid="slash-command-menu"], ${HOST_SEL.permissionsMenu}`;
-const TAKEOVER_CARD_SEL = '[data-testid="interaction-takeover-card"], [data-testid="queued-messages-card"], [data-testid="side-question-panel"]';
-const MASCOT_RELEVANT_TOUCH_SEL = `${HOST_SEL.agentInputBox}, ${HOST_SEL.composerCard}, ${HOST_SEL.stopButton}, ${HOST_SEL.inputCancelButton}, ${GLOBAL_COMPOSER_POPUP_SEL}, ${TAKEOVER_CARD_SEL}`;
+const COMPOSER_CAPSULE_SEL = `${COMPOSER_WRAPPER_SEL} > div.w-full.rounded-lg`;
+const ATTACHMENT_STRIP_SEL = `${COMPOSER_WRAPPER_SEL} > div.border-b, :scope > div.border-b`;
+const POPUP_TRIGGER_IN_CARD_SEL = `:is(${COMPOSER_CAPSULE_SEL},${HOST_SEL.composerFooter},${HOST_SEL.inputBottomToolbar}) [data-popup-open]:not([data-tooltip-id])`;
+const GLOBAL_COMPOSER_POPUP_SEL = `${HOST_SEL.modelSelectorPanel},[data-testid="slash-command-menu"],${HOST_SEL.permissionsMenu}`;
+const TAKEOVER_CARD_SEL = '[data-testid="interaction-takeover-card"],[data-testid="queued-messages-card"],[data-testid="side-question-panel"],[data-mention-menu]';
+const MASCOT_RELEVANT_TOUCH_SEL = `${HOST_SEL.agentInputBox},${HOST_SEL.composerCard},${HOST_SEL.stopButton},${HOST_SEL.inputCancelButton},${GLOBAL_COMPOSER_POPUP_SEL},${TAKEOVER_CARD_SEL}`;
 const THUMB_SAFE_PAD_PX = 12;
 const PER_MASCOT_SPAN_PX = 68;
 const BASE_REQUIRED_SPAN_PX = 40;
@@ -143,16 +144,10 @@ function measureStageAnchor(
   const card = findComposerCardAnchor();
   if (!card) return null;
 
-  const wrapper = card.classList.contains('surface-composer-card')
-    ? card.querySelector<HTMLElement>(COMPOSER_WRAPPER_SEL)
-    : null;
-  let capsule: HTMLElement | null = null;
-  if (card.classList.contains('surface-composer-card')) {
-    const cand = card.querySelector<HTMLElement>(COMPOSER_CAPSULE_SEL);
-    if (cand && !doesCapsuleClip(cand)) {
-      capsule = cand;
-    }
-  }
+  const isComposer = card.classList.contains('surface-composer-card');
+  const wrapper = isComposer ? card.querySelector<HTMLElement>(COMPOSER_WRAPPER_SEL) : null;
+  const cand = isComposer ? card.querySelector<HTMLElement>(COMPOSER_CAPSULE_SEL) : null;
+  const capsule = cand && !doesCapsuleClip(cand) ? cand : null;
 
   const baseAnchor = capsule ?? wrapper ?? card;
   const width = card === knownCard && knownWidth > 0 ? knownWidth : baseAnchor.clientWidth || card.clientWidth;
@@ -198,6 +193,7 @@ export function createMascotsModule(): SlateModule {
   let stage: MascotStageController | null = null;
   let anchor: HTMLElement | null = null;
   let observedCard: HTMLElement | null = null;
+  let observedCardParent: HTMLElement | null = null;
   let observedWrapper: HTMLElement | null = null;
   let observedStrip: HTMLElement | null = null;
   let localMutObserver: MutationObserver | null = null;
@@ -211,12 +207,7 @@ export function createMascotsModule(): SlateModule {
   let currentState: MascotState = 'idle';
   let dozeTimer: number | null = null;
   let checkTimer: number | null = null;
-  let unsubMutation: (() => void) | null = null;
-  let unsubRoute: (() => void) | null = null;
-  let unsubActive: (() => void) | null = null;
-  let unsubFiles: (() => void) | null = null;
-  let unsubStreamDone: (() => void) | null = null;
-  let unsubContextHigh: (() => void) | null = null;
+  let unsubs: Array<() => void> = [];
 
   const clearDozeTimer = (): void => {
     if (dozeTimer !== null) {
@@ -238,6 +229,7 @@ export function createMascotsModule(): SlateModule {
     cardResizeObserver?.disconnect();
     cardResizeObserver = null;
     observedCard = null;
+    observedCardParent = null;
     observedWrapper = null;
     observedStrip = null;
     observedCardWidth = 0;
@@ -276,6 +268,12 @@ export function createMascotsModule(): SlateModule {
     scheduleDoze();
   };
 
+  const applyTakeoverAttr = (open: boolean): void => {
+    if (!stage || open === stage.root.hasAttribute(TAKEOVER_ATTR)) return;
+    if (open) stage.root.setAttribute(TAKEOVER_ATTR, '1');
+    else stage.root.removeAttribute(TAKEOVER_ATTR);
+  };
+
   const queueCheck = (): void => {
     if (checkTimer !== null || !ctx || !ctx.isWindowActive()) return;
     checkTimer = window.setTimeout(() => {
@@ -286,23 +284,33 @@ export function createMascotsModule(): SlateModule {
   };
 
   const syncLocalObservers = (target: StageTargetMeasurement): void => {
-    const sameTargets =
+    const cardParent = target.card.parentElement;
+    if (
       observedCard === target.card &&
+      observedCardParent === cardParent &&
       observedWrapper === target.wrapper &&
-      observedStrip === target.strip;
-    if (sameTargets) return;
+      observedStrip === target.strip
+    ) {
+      return;
+    }
 
     disconnectLocalObservers();
     observedCard = target.card;
+    observedCardParent = cardParent;
     observedWrapper = target.wrapper;
     observedStrip = target.strip;
 
     if (typeof MutationObserver === 'function') {
       localMutObserver = new MutationObserver(() => {
+        applyTakeoverAttr(isTakeoverCardOpen());
         queueCheck();
       });
-      if (target.wrapper) {
+      localMutObserver.observe(target.card, { childList: true });
+      if (target.wrapper && target.wrapper !== target.card) {
         localMutObserver.observe(target.wrapper, { childList: true });
+      }
+      if (cardParent && cardParent !== target.wrapper && cardParent !== target.card) {
+        localMutObserver.observe(cardParent, { childList: true });
       }
       if (target.strip) {
         localMutObserver.observe(target.strip, { childList: true, subtree: true });
@@ -371,11 +379,7 @@ export function createMascotsModule(): SlateModule {
           lastMinSafeX = -1;
         }
 
-        if (takeoverOpen) {
-          stage.root.setAttribute('data-takeover-hidden', '1');
-        } else {
-          stage.root.removeAttribute('data-takeover-hidden');
-        }
+        applyTakeoverAttr(takeoverOpen);
 
         const widthChanged = target.width > 0 && Math.abs(target.width - lastWidth) >= 2;
         const safeChanged = target.minSafeX !== lastMinSafeX;
@@ -413,40 +417,43 @@ export function createMascotsModule(): SlateModule {
       currentState = 'idle';
 
       window.addEventListener('resize', queueCheck, { passive: true });
-      unsubMutation = runtimeCtx.scheduler.onMutation(MUTATION_ID, (records) => {
-        if (isRelevantMascotMutation(records)) {
-          queueCheck();
-        }
-      });
-      unsubRoute = runtimeCtx.scheduler.onRouteChange(ROUTE_ID, () => {
-        sleeping = false;
-        syncStage();
-      });
-      unsubActive = runtimeCtx.subscribeWindowActive((active) => {
-        if (!active) {
-          stage?.setPaused(true);
-          clearDozeTimer();
-          clearCheckTimer();
-          return;
-        }
-        syncStage();
-      });
-      unsubFiles = runtimeCtx.events.on('files-changed', () => {
-        if (ctx?.isWindowActive()) stage?.triggerReaction('files');
-      });
-      unsubStreamDone = runtimeCtx.events.on('stream-done', (detail) => {
-        if (!ctx?.isWindowActive()) return;
-        if (currentState === 'work') applyState('idle');
-        const hasError =
-          typeof detail === 'object' &&
-          detail !== null &&
-          'error' in detail &&
-          Boolean((detail as { error?: unknown }).error);
-        stage?.triggerReaction(hasError ? 'error' : 'complete');
-      });
-      unsubContextHigh = runtimeCtx.events.on('context-high', () => {
-        if (ctx?.isWindowActive()) stage?.triggerReaction('warn');
-      });
+      unsubs = [
+        runtimeCtx.scheduler.onMutation(MUTATION_ID, (records) => {
+          if (isRelevantMascotMutation(records)) {
+            applyTakeoverAttr(isTakeoverCardOpen());
+            queueCheck();
+          }
+        }),
+        runtimeCtx.scheduler.onRouteChange(ROUTE_ID, () => {
+          sleeping = false;
+          syncStage();
+        }),
+        runtimeCtx.subscribeWindowActive((active) => {
+          if (!active) {
+            stage?.setPaused(true);
+            clearDozeTimer();
+            clearCheckTimer();
+            return;
+          }
+          syncStage();
+        }),
+        runtimeCtx.events.on('files-changed', () => {
+          if (ctx?.isWindowActive()) stage?.triggerReaction('files');
+        }),
+        runtimeCtx.events.on('stream-done', (detail) => {
+          if (!ctx?.isWindowActive()) return;
+          if (currentState === 'work') applyState('idle');
+          const hasError =
+            typeof detail === 'object' &&
+            detail !== null &&
+            'error' in detail &&
+            Boolean((detail as { error?: unknown }).error);
+          stage?.triggerReaction(hasError ? 'error' : 'complete');
+        }),
+        runtimeCtx.events.on('context-high', () => {
+          if (ctx?.isWindowActive()) stage?.triggerReaction('warn');
+        }),
+      ];
       syncStage();
     },
     update(cfg: SlateConfig): void {
@@ -462,18 +469,7 @@ export function createMascotsModule(): SlateModule {
       clearDozeTimer();
       clearCheckTimer();
       disconnectLocalObservers();
-      unsubMutation?.();
-      unsubMutation = null;
-      unsubRoute?.();
-      unsubRoute = null;
-      unsubActive?.();
-      unsubActive = null;
-      unsubFiles?.();
-      unsubFiles = null;
-      unsubStreamDone?.();
-      unsubStreamDone = null;
-      unsubContextHigh?.();
-      unsubContextHigh = null;
+      for (const fn of unsubs.splice(0)) fn();
       ctx?.scheduler.cancel(JOB_SYNC);
       stage?.destroy();
       stage = null;
