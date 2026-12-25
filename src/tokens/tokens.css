@@ -142,6 +142,7 @@
   --sl-r-pill: 999px;
   --sl-r-menu-item: calc(var(--sl-r-lg) - var(--sl-s-1));
   --sl-r-seg-item: calc(var(--sl-r-md) - 2px);
+  --sl-r-code-inner: calc(var(--sl-r-md) - 1px);
   --sl-r-tooltip: var(--sl-r-sm);
 
   --sl-z-sticky: 20;
@@ -173,6 +174,16 @@
   --sl-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.54), 0 4px 14px rgba(0, 0, 0, 0.30);
   --sl-shimmer-base: color-mix(in srgb, var(--sl-fg) 62%, var(--sl-bg));
   --sl-shimmer-hi: #ffffff;
+}
+
+:root[data-slate-v2="1"] {
+  --radius-xs: var(--sl-r-2xs);
+  --radius-sm: var(--sl-r-xs);
+  --radius-md: var(--sl-r-sm);
+  --radius-lg: var(--sl-r-md);
+  --radius-xl: var(--sl-r-lg);
+  --radius-2xl: var(--sl-r-lg);
+  --radius-3xl: var(--sl-r-lg);
 }
 
 :root[data-slate-v2-theme="light"],
