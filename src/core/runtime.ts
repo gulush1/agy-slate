@@ -203,6 +203,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   let isLight = detectHostLightTheme();
   let windowActive = readWindowActive();
   let localWriteSeq = 0;
+  let resizeTimer: number | null = null;
   let destroyed = false;
 
   const configListeners = new Set<(cfg: SlateConfig) => void>();
@@ -260,7 +261,11 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
     portal.syncHostState(isLight, config.density, config.cornerStyle);
     registry.sync(config, ctx);
     if (config.density !== prevDensity || config.cornerStyle !== prevCorners) {
-      window.dispatchEvent(new Event('resize'));
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        if (!destroyed) window.dispatchEvent(new Event('resize'));
+      }, 0);
     }
     for (const cb of Array.from(configListeners)) {
       try {
@@ -393,6 +398,10 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
       cancelPendingBoot();
       themeObserver.disconnect();
       scheduler.cancel('core:theme');
