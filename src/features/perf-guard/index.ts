@@ -9,11 +9,15 @@ const PO_EXTRA_HOST_SEL = `${HOST_SEL.sidebarRow}, [data-testid="project-header-
 const NATIVE_SCROLLBAR_ATTR = 'data-native-scrollbar';
 const NATIVE_SCROLLBAR_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.sidebar}`;
 const OVERLAY_SCROLLBAR_SEL = '[data-testid="overlay-scrollbar"], [data-overlay-scrollbar-track]';
-const WF_SEL = `${HOST_SEL.workedFor}:not(.hidden)`;
+const STEP_PLAN_CHIP_SEL = '[data-testid="step-plan-chip"]';
+const UNFOLD_TRIGGER_SEL = `${HOST_SEL.workedFor}, ${STEP_PLAN_CHIP_SEL}`;
+const WF_SEL = `${HOST_SEL.workedFor}:not(.hidden), ${STEP_PLAN_CHIP_SEL}:not(.hidden)`;
 const WF_DONE_ATTR = 'data-slate-v2-wf-done';
 const WF_BODY_ATTR = 'data-slate-v2-wf-body';
+const WF_WRAP_ATTR = 'data-slate-v2-wf-wrap';
+const PLAN_CHIP_WRAP_ATTR = 'data-slate-v2-plan-chip-wrap';
 const VEIL_ATTR = 'data-slate-v2-chat-veil';
-const CHAT_STEP_SEL = `[data-testid="user-input-step"], ${HOST_SEL.agentResponse}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.workedFor}`;
+const CHAT_STEP_SEL = `[data-testid="user-input-step"], ${HOST_SEL.agentResponse}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.workedFor}, ${STEP_PLAN_CHIP_SEL}`;
 const STREAM_PROSE_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}`;
 const SIDEBAR_PREARM_EXCLUDE_SEL =
   '[data-testid="conversation-kebab"], .agy-row-actions, input, textarea, [contenteditable="true"]';
@@ -262,9 +266,48 @@ export function createPerfGuardModule(): SlateModule {
     return host?.querySelector<HTMLElement>(':scope > div.bleed-contain') ?? null;
   };
 
+  const findUnfoldWrap = (btn: Element): HTMLElement | null => {
+    if (btn.matches(HOST_SEL.workedFor)) {
+      return btn.closest<HTMLElement>('div.relative');
+    }
+    const rel = btn.closest<HTMLElement>('div.relative');
+    if (rel && rel.querySelector(HOST_SEL.workedFor) !== null) {
+      return rel;
+    }
+    const p = btn.parentElement;
+    if (p && p.parentElement && p.parentElement.querySelector(HOST_SEL.stepPlan) !== null) {
+      return p.parentElement;
+    }
+    return rel;
+  };
+
+  const findPlanChipWrap = (btn: Element): HTMLElement | null => {
+    const p = btn.parentElement;
+    if (!p) return null;
+    if (btn.matches(STEP_PLAN_CHIP_SEL)) {
+      const siblingWf = p.querySelector(HOST_SEL.workedFor);
+      if (siblingWf) {
+        return siblingWf.getAttribute('aria-expanded') === 'true' ? p : null;
+      }
+      if (p.children.length === 1) return p;
+      return null;
+    }
+    const siblingChip = p.querySelector(STEP_PLAN_CHIP_SEL);
+    if (siblingChip && siblingChip.getAttribute('aria-expanded') === 'true') {
+      return p;
+    }
+    return null;
+  };
+
   const hasUnstampedWorkedForBody = (btn: Element): boolean => {
-    const body = findWorkedForBody(btn);
-    return body !== null && body.getAttribute(WF_BODY_ATTR) !== '1';
+    if (btn.matches(HOST_SEL.workedFor)) {
+      const body = findWorkedForBody(btn);
+      if (body !== null && body.getAttribute(WF_BODY_ATTR) !== '1') return true;
+    }
+    const wrap = findUnfoldWrap(btn);
+    if (wrap !== null && wrap.getAttribute(WF_WRAP_ATTR) !== '1') return true;
+    const chipWrap = findPlanChipWrap(btn);
+    return chipWrap !== null && chipWrap.getAttribute(PLAN_CHIP_WRAP_ATTR) !== '1';
   };
 
   const stampWorkedForDone = (btn: Element): void => {
@@ -272,9 +315,19 @@ export function createPerfGuardModule(): SlateModule {
     if (btn.getAttribute(WF_DONE_ATTR) !== '1') {
       btn.setAttribute(WF_DONE_ATTR, '1');
     }
-    const body = findWorkedForBody(btn);
-    if (body && body.getAttribute(WF_BODY_ATTR) !== '1') {
-      body.setAttribute(WF_BODY_ATTR, '1');
+    if (btn.matches(HOST_SEL.workedFor)) {
+      const body = findWorkedForBody(btn);
+      if (body && body.getAttribute(WF_BODY_ATTR) !== '1') {
+        body.setAttribute(WF_BODY_ATTR, '1');
+      }
+    }
+    const wrap = findUnfoldWrap(btn);
+    if (wrap && wrap.getAttribute(WF_WRAP_ATTR) !== '1') {
+      wrap.setAttribute(WF_WRAP_ATTR, '1');
+    }
+    const chipWrap = findPlanChipWrap(btn);
+    if (chipWrap && chipWrap.getAttribute(PLAN_CHIP_WRAP_ATTR) !== '1') {
+      chipWrap.setAttribute(PLAN_CHIP_WRAP_ATTR, '1');
     }
   };
 
@@ -282,6 +335,10 @@ export function createPerfGuardModule(): SlateModule {
     const body = findWorkedForBody(btn);
     if (body && body.hasAttribute(WF_BODY_ATTR)) {
       body.removeAttribute(WF_BODY_ATTR);
+    }
+    const p = btn.parentElement;
+    if (p && p.hasAttribute(PLAN_CHIP_WRAP_ATTR)) {
+      p.removeAttribute(PLAN_CHIP_WRAP_ATTR);
     }
   };
 
@@ -526,7 +583,7 @@ export function createPerfGuardModule(): SlateModule {
     clearWfRetryTimer();
     wfLastClick = new WeakMap<Element, number>();
     wfClickCount = new WeakMap<Element, number>();
-    for (const attr of [WF_DONE_ATTR, WF_BODY_ATTR]) {
+    for (const attr of [WF_DONE_ATTR, WF_BODY_ATTR, WF_WRAP_ATTR, PLAN_CHIP_WRAP_ATTR]) {
       document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
     }
   };
@@ -864,8 +921,13 @@ export function createPerfGuardModule(): SlateModule {
           }
         }
       }
-      if (config.alwaysOpenChat && record.type === 'attributes' && record.attributeName === 'aria-expanded') {
-        if (target && target.matches(HOST_SEL.workedFor)) {
+      if (
+        config.alwaysOpenChat &&
+        record.type === 'attributes' &&
+        (record.attributeName === 'aria-expanded' || record.attributeName === 'class')
+      ) {
+        if (target && target.matches(UNFOLD_TRIGGER_SEL)) {
+          if (target.classList.contains('hidden')) continue;
           const expanded = target.getAttribute('aria-expanded');
           if (expanded === 'true') {
             stampWorkedForDone(target);
@@ -951,7 +1013,9 @@ export function createPerfGuardModule(): SlateModule {
           record.addedNodes.length > 0 &&
           (!inStreamProse || veilAwaitingContent)
         ) {
-          const stepSel = veilAwaitingContent ? CHAT_STEP_SEL : HOST_SEL.workedFor;
+          const stepSel = veilAwaitingContent
+            ? CHAT_STEP_SEL
+            : `${UNFOLD_TRIGGER_SEL}, ${HOST_SEL.stepPlan}`;
           const isWorkedForHost =
             target !== null &&
             target.classList.contains('relative') &&

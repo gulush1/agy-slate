@@ -14,7 +14,6 @@ const ATTACHMENT_STRIP_SEL = ':scope > div.relative.w-full > div.border-b, :scop
 const POPUP_TRIGGER_IN_CARD_SEL = `${COMPOSER_CAPSULE_SEL} [data-popup-open]:not([data-tooltip-id]), ${HOST_SEL.composerFooter} [data-popup-open]:not([data-tooltip-id]), ${HOST_SEL.inputBottomToolbar} [data-popup-open]:not([data-tooltip-id])`;
 const GLOBAL_COMPOSER_POPUP_SEL = `${HOST_SEL.modelSelectorPanel}, [data-testid="slash-command-menu"], ${HOST_SEL.permissionsMenu}`;
 const TAKEOVER_CARD_SEL = '[data-testid="interaction-takeover-card"], [data-testid="queued-messages-card"], [data-testid="side-question-panel"]';
-const MASCOT_IGNORED_MUTATION_SCOPE_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}, ${HOST_SEL.sidebar}, ${HOST_SEL.overviewPanel}`;
 const MASCOT_RELEVANT_TOUCH_SEL = `${HOST_SEL.agentInputBox}, ${HOST_SEL.composerCard}, ${HOST_SEL.stopButton}, ${HOST_SEL.inputCancelButton}, ${GLOBAL_COMPOSER_POPUP_SEL}, ${TAKEOVER_CARD_SEL}`;
 const THUMB_SAFE_PAD_PX = 12;
 const PER_MASCOT_SPAN_PX = 68;
