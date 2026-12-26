@@ -5,10 +5,15 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   analyzeFreezeRecords,
+  annotateAnalysisWithHostBundle,
+  classifyHostSnippet,
   formatFreezeReport,
+  formatTailLine,
   parseCliArgs,
   parseDurationMs,
   readFreezeFiles,
+  resolveHostBundleText,
+  sanitizeBundleVersion,
 } from '../tools/check-freezes.mjs';
 import { loadTs } from './_load-ts.mjs';
 
@@ -134,6 +139,83 @@ describe('freeze-log writer (daemon)', () => {
       assert.equal(combined.filesRead.length, 2);
       const analysis = analyzeFreezeRecords(combined.records);
       assert.equal(analysis.total, 2);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves valid view and hostVer and drops invalid view values', async () => {
+    const tmp = makeTempDir();
+    try {
+      const writer = createFreezeLogWriter(tmp);
+      await writer.enqueue(
+        {
+          v: 2,
+          url: '/c/view-test',
+          hostVer: 'ab5ba791',
+          events: [
+            { k: 'loaf', ts: 1_700_000_000_100, dur: 64, view: 'chat', act: 'click', tgt: 'div[conversation-row-sidebar]' },
+            { k: 'input', ts: 1_700_000_000_200, dur: 40, view: 'home', ev: 'click' },
+            { k: 'longtask', ts: 1_700_000_000_300, dur: 55, view: 'other' },
+            { k: 'input', ts: 1_700_000_000_400, dur: 42, view: 'settings-invalid', ev: 'click' },
+          ],
+        },
+        { targetId: 't-view' },
+      );
+
+      const line = fs.readFileSync(writer.getLogPath(), 'utf8').trim();
+      const parsed = JSON.parse(line);
+      assert.equal(parsed.hostVer, 'ab5ba791');
+      assert.equal(parsed.events[0].view, 'chat');
+      assert.equal(parsed.events[0].act, 'click');
+      assert.equal(parsed.events[0].tgt, 'div[conversation-row-sidebar]');
+      assert.equal(parsed.events[1].view, 'home');
+      assert.equal(parsed.events[2].view, 'other');
+      assert.equal(parsed.events[3].view, undefined);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces strict hostVer allowlist in freeze-log and rejects traversal, spaces, secrets, and >32 chars', async () => {
+    const tmp = makeTempDir();
+    try {
+      const writer = createFreezeLogWriter(tmp);
+      const invalidVersions = ['../x', 'a/b', 'has space', ' ab5ba791 ', 'sk-secret123456', 'a'.repeat(33)];
+      for (const hostVer of invalidVersions) {
+        await writer.enqueue(
+          {
+            v: 2,
+            url: '/c/hostver-bad',
+            hostVer,
+            events: [{ k: 'longtask', ts: 1_700_000_000_100, dur: 60 }],
+          },
+          { targetId: 't-ver' },
+        );
+      }
+      await writer.enqueue(
+        {
+          v: 2,
+          url: '/c/hostver-ok',
+          hostVer: 'a'.repeat(32),
+          events: [{ k: 'longtask', ts: 1_700_000_000_200, dur: 60 }],
+        },
+        { targetId: 't-ver' },
+      );
+
+      const lines = fs.readFileSync(writer.getLogPath(), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      assert.equal(lines.length, invalidVersions.length + 1);
+      for (let i = 0; i < invalidVersions.length; i += 1) {
+        assert.equal(lines[i].hostVer, undefined, `expected rejected hostVer: ${invalidVersions[i]}`);
+      }
+      assert.equal(lines[invalidVersions.length].hostVer, 'a'.repeat(32));
+
+      for (const hostVer of invalidVersions) {
+        assert.equal(sanitizeBundleVersion(hostVer), '', `expected rejected sanitizeBundleVersion: ${hostVer}`);
+      }
+      assert.equal(sanitizeBundleVersion('ab5ba791'), 'ab5ba791');
+      assert.equal(sanitizeBundleVersion('1.2.3-rc_1'), '1.2.3-rc_1');
+      assert.equal(sanitizeBundleVersion('a'.repeat(32)), 'a'.repeat(32));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -292,6 +374,290 @@ describe('tools/check-freezes.mjs CLI & analyzer', () => {
       assert.equal(emptyRead.filesRead.length, 1);
       assert.deepEqual(emptyRead.records, []);
     } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('computes 3-bucket attribution, chat-switch latency with O(N) correlated FSL, latestHostVer, and --host/--no-resolve formatting', () => {
+    const base = 1_700_005_000_000;
+    const records = [
+      {
+        v: 2,
+        hostVer: 'old001',
+        url: '/c/one',
+        events: [
+          {
+            k: 'loaf',
+            ts: base + 100,
+            dur: 120,
+            block: 70,
+            view: 'chat',
+            act: 'click',
+            tgt: 'div[conversation-row-sidebar]',
+            scripts: [
+              { src: 'main.js', pos: 100, fn: 'a', inv: 'DIV.onpointerover', ms: 60, fsl: 40 },
+              { src: 'slate-v2-runtime.js', pos: 20, fn: 'tick', inv: 'FrameRequestCallback', ms: 25, fsl: 5 },
+            ],
+          },
+          {
+            k: 'input',
+            ts: base + 80,
+            dur: 90,
+            delayMs: 10,
+            procMs: 50,
+            paintMs: 30,
+            ev: 'click',
+            view: 'chat',
+            tgt: 'div[conversation-row-sidebar]',
+          },
+          {
+            k: 'loaf',
+            ts: base + 950,
+            dur: 110,
+            block: 60,
+            scripts: [
+              { src: 'main.js', pos: 1100, fn: 'outside', inv: 'DOMWindow.onpopstate', ms: 50, fsl: 30 },
+            ],
+          },
+        ],
+      },
+      {
+        v: 2,
+        hostVer: 'ab5ba791',
+        url: '/',
+        events: [
+          {
+            k: 'input',
+            ts: base + 2000,
+            dur: 150,
+            delayMs: 20,
+            procMs: 80,
+            paintMs: 50,
+            ev: 'click',
+            view: 'home',
+            tgt: 'div[conversation-row-sidebar]',
+          },
+          {
+            k: 'loaf',
+            ts: base + 2200,
+            dur: 100,
+            block: 50,
+            view: 'home',
+            scripts: [
+              { src: 'main.js', pos: 2100, fn: 'b', inv: 'DOMWebSocket.onmessage', ms: 80, fsl: 20 },
+              { src: 'main.js', pos: 3100, fn: 'c', inv: 'DIV.onclick', ms: 40, fsl: 0 },
+            ],
+          },
+          {
+            k: 'loaf',
+            ts: base + 2500,
+            dur: 75,
+            block: 25,
+            scripts: [
+              { src: 'main.js', pos: 4100, fn: 'd', inv: 'MessagePort.onmessage', ms: 30, fsl: 10 },
+            ],
+          },
+          {
+            k: 'input',
+            ts: base + 2600,
+            dur: 40,
+            delayMs: 10,
+            procMs: 20,
+            paintMs: 10,
+            ev: 'click',
+            tgt: 'button[send-btn]',
+          },
+        ],
+      },
+    ];
+
+    const analysis = analyzeFreezeRecords(records, { now: base + 5000, tail: 10 });
+    assert.equal(analysis.latestHostVer, 'ab5ba791');
+
+    assert.deepEqual(analysis.attribution.slate, { totalMs: 25, fslMs: 5, maxMs: 25, count: 1 });
+    assert.deepEqual(analysis.attribution.hostFsl, { totalMs: 100, maxMs: 40, count: 4 });
+    assert.deepEqual(analysis.attribution.hostJs, { totalMs: 160, maxMs: 60, count: 5 });
+
+    assert.equal(analysis.topHostFsl.length, 4);
+    assert.equal(analysis.topHostFsl[0].pos, 100);
+    assert.equal(analysis.topHostFsl[0].totalFslMs, 40);
+    assert.equal(analysis.topHostFsl[0].totalJsMs, 20);
+    assert.ok(analysis.topHostFsl.every((s) => !s.src.includes('slate-v2')));
+
+    assert.equal(analysis.topHostJs[0].pos, 2100);
+    assert.equal(analysis.topHostJs[0].totalJsMs, 60);
+    assert.ok(analysis.topHostJs.every((s) => s.totalJsMs > 0 && !s.src.includes('slate-v2')));
+
+    // Click 1 at base+80 matches loaf at base+100 (fsl=45, NOT base+950 which is +870ms away).
+    // Click 2 at base+2000 matches loaves at base+2200 (fsl=20) and base+2500 (fsl=10) => fsl=30.
+    // Avg correlated FSL = (45 + 30) / 2 = 37.5.
+    assert.deepEqual(analysis.chatSwitches, {
+      count: 2,
+      p50: 90,
+      p95: 150,
+      max: 150,
+      avgProcMs: 65,
+      avgPaintMs: 40,
+      avgCorrelatedFslMs: 37.5,
+    });
+
+    const mkChunk = (marker, len = 1000) => marker.padEnd(len, ' ');
+    const patchedBundle =
+      ' '.repeat(100) +
+      mkChunk('WZc(el)') +
+      mkChunk('/*router*/') +
+      mkChunk('const ws={lastInboundAt:1}') +
+      mkChunk('mysteryHostCall(1,2,3)') +
+      mkChunk('new MessageChannel().port1.postMessage(null)');
+
+    annotateAnalysisWithHostBundle(analysis, patchedBundle);
+    assert.equal(analysis.topHostFsl.find((s) => s.pos === 100).subsystem, 'OverlayScrollbar.pointerover');
+    assert.equal(analysis.topHostFsl.find((s) => s.pos === 1100).subsystem, 'Router.popstate');
+    assert.equal(analysis.topHostFsl.find((s) => s.pos === 2100).subsystem, 'StreamWS.onmessage');
+    assert.equal(analysis.topHostFsl.find((s) => s.pos === 4100).subsystem, 'React.Scheduler');
+    const unclassified = analysis.topHostJs.find((s) => s.pos === 3100);
+    assert.equal(unclassified.subsystem, undefined);
+    assert.ok(unclassified.snippet.includes('mysteryHostCall'));
+
+    const hostReport = formatFreezeReport(analysis, { file: 'host.jsonl', hostMode: true });
+    assert.ok(hostReport.includes('hostVer=ab5ba791'));
+    assert.ok(hostReport.includes('Attribution: Slate v2 25ms'));
+    assert.ok(hostReport.includes('Chat Switches: n=2 p50=90ms p95=150ms max=150ms proc=65ms paint=40ms fsl=37.5ms'));
+    assert.ok(hostReport.includes('Top Host FSL Hotspots (fixable via perf-guard):'));
+    assert.ok(hostReport.includes('{OverlayScrollbar.pointerover}'));
+    assert.ok(hostReport.includes('Top Host Pure JS Hotspots:'));
+    assert.ok(hostReport.includes('snippet: '));
+    assert.equal(hostReport.includes('Top Slate v2 Jobs:'), false);
+
+    const normalReport = formatFreezeReport(analysis, { file: 'normal.jsonl' });
+    assert.ok(normalReport.includes('Top Scripts (LoAF):'));
+    assert.ok(normalReport.includes('{OverlayScrollbar.pointerover}'));
+
+    const tailLine = formatTailLine(records[0].events[0]);
+    assert.ok(tailLine.includes('view=chat'));
+    assert.ok(tailLine.includes('act=click'));
+    assert.ok(tailLine.includes('tgt=div[conversation-row-sidebar]'));
+
+    const parsedFlags = parseCliArgs(['--host', '--no-resolve', '--tail', '3']);
+    assert.equal(parsedFlags.host, true);
+    assert.equal(parsedFlags.noResolve, true);
+    assert.equal(parsedFlags.tail, 3);
+  });
+
+  it('keeps attribution.hostJs.totalMs consistent with topHostJs when fsl exceeds ms', () => {
+    const base = 1_700_006_000_000;
+    const records = [
+      {
+        v: 2,
+        hostVer: 'ab5ba791',
+        events: [
+          {
+            k: 'loaf',
+            ts: base + 100,
+            dur: 100,
+            block: 50,
+            scripts: [{ src: 'main.js', pos: 50, fn: 'x', inv: 'DIV.onclick', ms: 10, fsl: 30 }],
+          },
+          {
+            k: 'loaf',
+            ts: base + 300,
+            dur: 80,
+            block: 30,
+            scripts: [{ src: 'main.js', pos: 50, fn: 'x', inv: 'DIV.onclick', ms: 50, fsl: 0 }],
+          },
+        ],
+      },
+    ];
+    const analysis = analyzeFreezeRecords(records, { now: base + 1000 });
+    assert.equal(analysis.attribution.hostJs.totalMs, 50);
+    assert.equal(analysis.topHostJs.length, 1);
+    assert.equal(analysis.topHostJs[0].totalJsMs, 50);
+  });
+
+  it('classifies host main.js snippets, offline invoker fallbacks, mismatch warnings, and reads cached host bundles without throwing', async () => {
+    assert.equal(classifyHostSnippet('foo data-overlay-scrollbar-track bar', 'DIV.onpointerover'), 'OverlayScrollbar.pointerover');
+    assert.equal(classifyHostSnippet('OZc(n)', 'DIV.onpointerover'), 'OverlayScrollbar.pointerover');
+    assert.equal(classifyHostSnippet('DY(a);pointerenter', 'DIV.onpointerenter'), 'OverlayScrollbar.pointerenter');
+    assert.equal(classifyHostSnippet('NZc(n)', 'DIV.onpointerenter'), 'OverlayScrollbar.pointerenter');
+    assert.equal(classifyHostSnippet('WZc(n)', 'DIV.onpointerleave'), 'OverlayScrollbar.pointerleave');
+    assert.equal(classifyHostSnippet('PZc(n)', 'DIV.onscroll'), 'OverlayScrollbar.scroll');
+    assert.equal(classifyHostSnippet('DY(a);scrollHeight', 'ResizeObserver'), 'OverlayScrollbar.observer');
+    assert.equal(classifyHostSnippet('ht.transition=null;run()', 'DIV.onclick'), 'React.dispatchDiscreteEvent');
+    assert.equal(classifyHostSnippet('const ch=new MessageChannel();isInputPending()', 'MessagePort.onmessage'), 'React.Scheduler');
+    assert.equal(classifyHostSnippet('state.activeStreams.clear()', 'Function'), 'StreamWS.onmessage');
+    assert.equal(classifyHostSnippet('startStepIndexByElement.get(el)', 'IntersectionObserver'), 'TurnTracker.IO');
+    assert.equal(classifyHostSnippet('rootMargin:"-48px 0px"', 'DIV.onscroll'), 'TurnTracker.scroll');
+    assert.equal(classifyHostSnippet('innerRadiusPx+10', 'FrameRequestCallback'), 'ChatWindowing.rAF');
+    assert.equal(classifyHostSnippet('retryDelayMs:50', 'FrameRequestCallback'), 'ChatWindowing.rAF');
+    assert.equal(
+      classifyHostSnippet('requestAnimationFrame(f);new IntersectionObserver(cb);document.visibilityState', 'FrameRequestCallback'),
+      'ChatWindowing.rAF',
+    );
+    assert.equal(classifyHostSnippet('const d=el.scrollHeight-el.clientHeight', 'DIV.onscroll'), 'AutoScroll.onscroll');
+    assert.equal(classifyHostSnippet('startStepIndexByElement;el.scrollHeight;el.clientHeight', 'DIV.onscroll'), 'TurnTracker.scroll');
+    assert.equal(classifyHostSnippet('ev._lexicalHandled=!0', 'DIV.oninput'), 'Lexical.input');
+    assert.equal(classifyHostSnippet('use2dThreshold:!0', 'DIV.onpointermove'), 'PointerDragReorder');
+    assert.equal(classifyHostSnippet('window.addEventListener("focus",fn);document.addEventListener("visibilitychange",fn)', ''), 'WindowFocusHub');
+    assert.equal(classifyHostSnippet('track("summaries_flush")', ''), 'SummariesFlush');
+    assert.equal(classifyHostSnippet('navigate()', 'DOMWindow.onpopstate'), 'Router.popstate');
+
+    assert.equal(classifyHostSnippet('', 'DOMWebSocket.onmessage'), 'StreamWS.onmessage');
+    assert.equal(classifyHostSnippet('', 'MessagePort.onmessage'), 'React.Scheduler');
+    assert.equal(classifyHostSnippet('', 'DOMWindow.onpopstate'), 'Router.popstate');
+    assert.equal(classifyHostSnippet('', 'DIV.onpointerover'), null);
+    assert.equal(classifyHostSnippet('', 'DIV'), null);
+
+    const offlineAnalysis = {
+      topScripts: [
+        { src: 'main.js', pos: 12, inv: 'DOMWebSocket.onmessage', fn: 'a' },
+        { src: 'workbench.js', pos: 20, inv: 'MessagePort.onmessage', fn: 'b' },
+      ],
+      topHostFsl: [],
+      topHostJs: [],
+    };
+    annotateAnalysisWithHostBundle(offlineAnalysis, null);
+    assert.equal(offlineAnalysis.topScripts[0].subsystem, 'StreamWS.onmessage');
+    assert.equal(offlineAnalysis.topScripts[1].subsystem, 'React.Scheduler');
+
+    const withBundleFallback = {
+      topScripts: [{ src: 'workbench.js', pos: 0, inv: 'DOMWebSocket.onmessage', fn: 'ws' }],
+      topHostFsl: [],
+      topHostJs: [],
+    };
+    annotateAnalysisWithHostBundle(withBundleFallback, '/*bundle*/');
+    assert.equal(withBundleFallback.topScripts[0].subsystem, 'StreamWS.onmessage');
+
+    const mismatchReport = formatFreezeReport(
+      {
+        total: 1,
+        rawTotal: 1,
+        window: { startTs: 1_700_000_000_000, endTs: 1_700_000_001_000, spanMs: 1000 },
+        latestHostVer: 'ab5ba791',
+        byKind: { loaf: { count: 1, p50: 80, p95: 80, max: 80 } },
+        topScripts: [],
+        topTargets: [],
+        tail: [],
+      },
+      { file: 'm.jsonl', hostBundleMismatch: { expected: 'ab5ba791', found: 'v99' } },
+    );
+    assert.ok(mismatchReport.includes('Host bundle mismatch: logs=ab5ba791, cache=v99 (skipped offset resolution)'));
+
+    const tmp = makeTempDir();
+    const savedAppData = process.env.APPDATA;
+    try {
+      process.env.APPDATA = tmp;
+      const logFile = path.join(tmp, 'freezes.jsonl');
+      const miss = await resolveHostBundleText({ file: logFile, hostVer: '../x' });
+      assert.equal(miss, null);
+
+      const cacheDir = path.join(tmp, 'host-cache');
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, 'main-v99.js'), '/*cached-bundle*/', 'utf8');
+      const hit = await resolveHostBundleText({ file: logFile, hostVer: 'v99' });
+      assert.deepEqual(hit, { ver: 'v99', text: '/*cached-bundle*/' });
+    } finally {
+      if (savedAppData === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = savedAppData;
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
@@ -677,6 +1043,210 @@ describe('DomScheduler getRecentTasks & freeze recorder lifecycle', () => {
       recorder.flush();
       assert.equal(bindingCalls.length, 1);
       assert.equal(bindingCalls[0].payload.events.length, 3);
+
+      recorder.destroy();
+      bridge.destroy();
+    } finally {
+      Object.assign(globalThis, saved);
+    }
+  });
+
+  it('attaches view, recent act/tgt within 2s on loaf, and hostVer on report payload', () => {
+    const winListeners = new Map();
+    const observers = [];
+    const bindingCalls = [];
+    let nowCursor = 2000;
+
+    const saved = {
+      window: globalThis.window,
+      document: globalThis.document,
+      location: globalThis.location,
+      performance: globalThis.performance,
+      PerformanceObserver: globalThis.PerformanceObserver,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+      cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    };
+
+    try {
+      globalThis.window = {
+        addEventListener(type, fn) {
+          if (!winListeners.has(type)) winListeners.set(type, new Set());
+          winListeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          winListeners.get(type)?.delete(fn);
+        },
+        [BRIDGE_BINDING](raw) {
+          bindingCalls.push(JSON.parse(raw));
+        },
+      };
+      globalThis.document = {
+        hidden: false,
+        scripts: [{ src: 'https://127.0.0.1:1234/assets/main.js?v=ab5ba791' }],
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      };
+      globalThis.location = { pathname: '/c/chat-42' };
+      globalThis.performance = { now: () => nowCursor };
+      globalThis.PerformanceObserver = class {
+        static supportedEntryTypes = ['long-animation-frame', 'event'];
+        constructor(cb) {
+          this.cb = cb;
+        }
+        observe(opts) {
+          this.opts = opts;
+          observers.push(this);
+        }
+        disconnect() {}
+      };
+      globalThis.requestAnimationFrame = () => 1;
+      globalThis.cancelAnimationFrame = () => {};
+
+      const bridge = createBridgeClient();
+      const recorder = createFreezeRecorder({
+        scheduler: { getRecentTasks: () => [] },
+        bridge,
+        isWindowActive: () => true,
+        subscribeWindowActive: () => () => {},
+      });
+      recorder.start();
+
+      for (const fn of winListeners.get('click') ?? []) {
+        fn({
+          target: {
+            tagName: 'DIV',
+            getAttribute: (name) => (name === 'data-testid' ? 'conversation-row-sidebar' : null),
+          },
+        });
+      }
+
+      const loafObs = observers.find((o) => o.opts?.type === 'long-animation-frame');
+      const evObs = observers.find((o) => o.opts?.type === 'event');
+      assert.ok(loafObs && evObs);
+
+      nowCursor = 2500;
+      loafObs.cb({ getEntries: () => [{ startTime: 2400, duration: 70, blockingDuration: 20 }] });
+
+      nowCursor = 4600;
+      globalThis.location.pathname = '/';
+      loafObs.cb({ getEntries: () => [{ startTime: 4500, duration: 80, blockingDuration: 30 }] });
+
+      globalThis.location.pathname = '/settings';
+      evObs.cb({
+        getEntries: () => [
+          { name: 'click', startTime: 4600, processingStart: 4620, processingEnd: 4640, duration: 50 },
+        ],
+      });
+
+      const recent = recorder.getRecent();
+      assert.equal(recent.length, 3);
+      assert.equal(recent[0].view, 'chat');
+      assert.equal(recent[0].act, 'click');
+      assert.equal(recent[0].tgt, 'div[conversation-row-sidebar]');
+
+      assert.equal(recent[1].view, 'home');
+      assert.equal(recent[1].act, undefined);
+      assert.equal(recent[1].tgt, undefined);
+
+      assert.equal(recent[2].view, 'other');
+
+      recorder.flush();
+      assert.equal(bindingCalls.length, 1);
+      assert.equal(bindingCalls[0].payload.hostVer, 'ab5ba791');
+
+      recorder.destroy();
+      bridge.destroy();
+    } finally {
+      Object.assign(globalThis, saved);
+    }
+  });
+
+  it('attributes recent act using entry startTime/duration instead of observer delivery time', () => {
+    const winListeners = new Map();
+    const observers = [];
+    let nowCursor = 1000;
+
+    const saved = {
+      window: globalThis.window,
+      document: globalThis.document,
+      location: globalThis.location,
+      performance: globalThis.performance,
+      PerformanceObserver: globalThis.PerformanceObserver,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+      cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    };
+
+    try {
+      globalThis.window = {
+        addEventListener(type, fn) {
+          if (!winListeners.has(type)) winListeners.set(type, new Set());
+          winListeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          winListeners.get(type)?.delete(fn);
+        },
+        [BRIDGE_BINDING]() {},
+      };
+      globalThis.document = {
+        hidden: false,
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      };
+      globalThis.location = { pathname: '/c/timing' };
+      globalThis.performance = { now: () => nowCursor };
+      globalThis.PerformanceObserver = class {
+        static supportedEntryTypes = ['long-animation-frame'];
+        constructor(cb) {
+          this.cb = cb;
+        }
+        observe(opts) {
+          this.opts = opts;
+          observers.push(this);
+        }
+        disconnect() {}
+      };
+      globalThis.requestAnimationFrame = () => 1;
+      globalThis.cancelAnimationFrame = () => {};
+
+      const bridge = createBridgeClient();
+      const recorder = createFreezeRecorder({
+        scheduler: { getRecentTasks: () => [] },
+        bridge,
+        isWindowActive: () => true,
+        subscribeWindowActive: () => () => {},
+      });
+      recorder.start();
+
+      const fireClick = (tid) => {
+        for (const fn of winListeners.get('click') ?? []) {
+          fn({ target: { tagName: 'BUTTON', getAttribute: (n) => (n === 'data-testid' ? tid : null) } });
+        }
+      };
+
+      const loafObs = observers.find((o) => o.opts?.type === 'long-animation-frame');
+      assert.ok(loafObs);
+
+      // Click at 1000, LoAF starts at 1100 and lasts 3000ms (delivered at 4200 > 2s later): keeps act.
+      fireClick('go-btn');
+      nowCursor = 4200;
+      loafObs.cb({ getEntries: () => [{ startTime: 1100, duration: 3000, blockingDuration: 500 }] });
+
+      // Earlier LoAF ends at 6100; click happens 200ms later at 6300 before observer fires: must not mis-attribute.
+      nowCursor = 6300;
+      fireClick('later-btn');
+      nowCursor = 6350;
+      loafObs.cb({ getEntries: () => [{ startTime: 6000, duration: 100, blockingDuration: 50 }] });
+
+      const recent = recorder.getRecent();
+      assert.equal(recent.length, 2);
+      assert.equal(recent[0].act, 'click');
+      assert.equal(recent[0].tgt, 'button[go-btn]');
+      assert.equal(recent[1].act, undefined);
+      assert.equal(recent[1].tgt, undefined);
 
       recorder.destroy();
       bridge.destroy();

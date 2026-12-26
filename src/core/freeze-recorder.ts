@@ -1,5 +1,5 @@
 import { clamp } from '../shared/math';
-import type { FreezeEvent, FreezeScriptFrame } from '../shared/protocol';
+import type { FreezeEvent, FreezeReportPayload, FreezeScriptFrame, FreezeViewKind } from '../shared/protocol';
 import type { BridgeClient } from './bridge-client';
 import { isHostStreaming } from './host-dom';
 import type { DomScheduler } from './scheduler';
@@ -92,6 +92,8 @@ const MIN_DT_FLOOR = 2.2;
 const MIN_DT_CEIL = 16.7;
 const LOAF_MIN_MS = 50;
 const CLS_MIN_SCORE = 0.015;
+const RECENT_ACT_WINDOW_MS = 2000;
+const HOST_VER_RE = /(?:^|\/)main\.js\?v=([A-Za-z0-9][A-Za-z0-9._-]{0,23})(?:[&#]|$)/i;
 
 const TRACKED_INPUT_EVENTS = new Set([
   'keydown',
@@ -192,6 +194,25 @@ function currentUrlPath(): string {
   return String(location.pathname ?? '').slice(0, 120);
 }
 
+function currentViewKind(): FreezeViewKind {
+  if (typeof location === 'undefined') return 'other';
+  const p = String(location.pathname ?? '');
+  return /^\/c\//.test(p) ? 'chat' : p === '/' ? 'home' : 'other';
+}
+
+function detectHostVersion(): string {
+  if (typeof document === 'undefined' || !document.scripts) return '';
+  const scripts = document.scripts;
+  for (let i = 0; i < scripts.length; i += 1) {
+    const src = scripts[i]?.src;
+    if (!src) continue;
+    const m = HOST_VER_RE.exec(src);
+    const v = m?.[1];
+    if (v && !v.includes('..')) return v;
+  }
+  return '';
+}
+
 export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
   const ring: Array<FreezeEvent | undefined> = new Array(RING_CAPACITY);
   const queue: FreezeEvent[] = [];
@@ -216,6 +237,8 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
   let burstDrops = 0;
   let lastAct = '';
   let lastTgt = '';
+  let lastActTs = 0;
+  let hostVer = '';
 
   const isPaused = (): boolean => {
     if (destroyed) return true;
@@ -260,16 +283,29 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     }
   };
 
+  const sendBatch = (url: string, batch: FreezeEvent[]): void => {
+    sentCount += batch.length;
+    const payload: FreezeReportPayload = { v: 2, url, events: batch };
+    if (hostVer) payload.hostVer = hostVer;
+    deps.bridge.reportFreeze(payload);
+  };
+
+  const attachRecentAct = (ev: FreezeEvent, startTime: number, duration: number): void => {
+    if (
+      lastAct &&
+      lastActTs > 0 &&
+      lastActTs <= startTime + Math.max(0, duration) + 16 &&
+      startTime - lastActTs <= RECENT_ACT_WINDOW_MS
+    ) {
+      ev.act = lastAct;
+      if (lastTgt) ev.tgt = lastTgt;
+    }
+  };
+
   const flushNextBatch = (): void => {
     cancelScheduledFlush();
     if (destroyed || queue.length === 0) return;
-    const batch = queue.splice(0, FLUSH_BATCH_SIZE);
-    sentCount += batch.length;
-    deps.bridge.reportFreeze({
-      v: 2,
-      url: currentUrlPath(),
-      events: batch,
-    });
+    sendBatch(currentUrlPath(), queue.splice(0, FLUSH_BATCH_SIZE));
     if (queue.length > 0) {
       scheduleFlush();
     }
@@ -280,13 +316,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     if (destroyed || queue.length === 0) return;
     const url = currentUrlPath();
     while (queue.length > 0) {
-      const batch = queue.splice(0, FLUSH_BATCH_SIZE);
-      sentCount += batch.length;
-      deps.bridge.reportFreeze({
-        v: 2,
-        url,
-        events: batch,
-      });
+      sendBatch(url, queue.splice(0, FLUSH_BATCH_SIZE));
     }
   };
 
@@ -401,8 +431,10 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
 
   const armProbe = (act: string, target: unknown): void => {
     if (isPaused() || typeof requestAnimationFrame !== 'function') return;
-    probeUntil = readPerfNow() + PROBE_BURST_MS;
+    const now = readPerfNow();
+    probeUntil = now + PROBE_BURST_MS;
     lastAct = act;
+    lastActTs = now;
     lastTgt = describeTarget(target);
     burstDrops = 0;
     if (probeRaf === 0) {
@@ -479,6 +511,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
   const start = (): void => {
     if (started || destroyed) return;
     started = true;
+    hostVer = detectHostVersion();
 
     const win = window as unknown as Record<string, unknown>;
     win[FREEZES_GLOBAL_KEY] = debugApi;
@@ -521,10 +554,12 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
             block: Math.max(0, Math.round(Number(e.blockingDuration) || 0)),
             styleMs: styleStart > 0 ? Math.max(0, Math.round(e.startTime + e.duration - styleStart)) : 0,
             uiWaitMs: uiTs > 0 ? Math.max(0, Math.round(e.startTime - uiTs)) : 0,
+            view: currentViewKind(),
             streaming: safeStreamingFlag(),
             scripts,
           };
           if (slate) ev.slate = slate;
+          attachRecentAct(ev, e.startTime, e.duration);
           pushEvent(ev);
         }
       });
@@ -541,9 +576,11 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
             ts: Date.now(),
             dur: Math.round(e.duration),
             block: Math.max(0, Math.round(e.duration - LOAF_MIN_MS)),
+            view: currentViewKind(),
             streaming: safeStreamingFlag(),
           };
           if (slate) ev.slate = slate;
+          attachRecentAct(ev, e.startTime, e.duration);
           pushEvent(ev);
         }
       });
@@ -578,6 +615,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
             procMs,
             paintMs,
             ev: e.name,
+            view: currentViewKind(),
             streaming: safeStreamingFlag(),
           };
           if (tgt) ev.tgt = tgt;
@@ -644,6 +682,10 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     ringWrite = 0;
     ringCount = 0;
     queue.length = 0;
+    lastAct = '';
+    lastTgt = '';
+    lastActTs = 0;
+    hostVer = '';
   };
 
   return { start, destroy, flush, getRecent };

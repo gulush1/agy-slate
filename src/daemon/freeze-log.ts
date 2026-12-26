@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { FreezeEvent, FreezeEventKind, FreezeScriptFrame } from '../shared/protocol';
+import type { FreezeEvent, FreezeEventKind, FreezeScriptFrame, FreezeViewKind } from '../shared/protocol';
 import { redactSecrets } from './memory-client';
 
 export interface FreezeLogWriterOptions {
@@ -31,6 +31,13 @@ const ALLOWED_KINDS: ReadonlySet<FreezeEventKind> = new Set<FreezeEventKind>([
   'cls',
 ]);
 
+const ALLOWED_VIEWS: ReadonlySet<FreezeViewKind> = new Set<FreezeViewKind>([
+  'home',
+  'chat',
+  'other',
+]);
+
+const HOST_VER_ALLOW_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const URL_USERINFO_RE = /(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi;
 const URL_SECRET_QUERY_RE = /([?&](?:token|access_token|api_key|apikey|auth|signature|key|secret|password)=)[^&\s#"']+/gi;
 const API_KEY_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|xai-[A-Za-z0-9_-]{8,})\b/g;
@@ -49,6 +56,14 @@ function sanitizeText(raw: unknown, maxLen: number): string {
     .replace(CTRL_CHARS_RE, ' ')
     .trim();
   return cleaned.slice(0, maxLen);
+}
+
+function sanitizeHostVer(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw || raw.includes('..') || !HOST_VER_ALLOW_RE.test(raw)) {
+    return '';
+  }
+  const cleaned = sanitizeText(raw, 32);
+  return cleaned === raw ? cleaned : '';
 }
 
 function nonNegNumber(raw: unknown, scale = 100): number | undefined {
@@ -121,6 +136,10 @@ function sanitizeEvent(raw: unknown): FreezeEvent | null {
   const slate = sanitizeText(raw.slate, 160);
   if (slate) ev.slate = slate;
 
+  if (typeof raw.view === 'string' && ALLOWED_VIEWS.has(raw.view as FreezeViewKind)) {
+    ev.view = raw.view as FreezeViewKind;
+  }
+
   if (typeof raw.streaming === 'boolean') {
     ev.streaming = raw.streaming;
   }
@@ -181,11 +200,13 @@ export function createFreezeLogWriter(
     }
     const rawUrl =
       typeof payload.url === 'string' && payload.url ? payload.url : (meta?.pageUrl ?? '');
+    const hostVer = sanitizeHostVer(payload.hostVer);
     const envelope = {
       v: 2 as const,
       receivedAt: Date.now(),
       targetId: sanitizeText(meta?.targetId, 64),
       url: sanitizeText(rawUrl, 128),
+      ...(hostVer ? { hostVer } : {}),
       events,
     };
     const line = `${JSON.stringify(envelope)}\n`;

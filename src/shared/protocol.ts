@@ -292,6 +292,7 @@ export interface FreezeScriptFrame {
 }
 
 export type FreezeEventKind = 'loaf' | 'longtask' | 'frame-drop' | 'input' | 'cls';
+export type FreezeViewKind = 'home' | 'chat' | 'other';
 
 export interface FreezeEvent {
   k: FreezeEventKind;
@@ -309,6 +310,7 @@ export interface FreezeEvent {
   ev?: string;
   act?: string;
   tgt?: string;
+  view?: FreezeViewKind;
   streaming?: boolean;
   slate?: string;
   scripts?: FreezeScriptFrame[];
@@ -317,5 +319,6 @@ export interface FreezeEvent {
 export interface FreezeReportPayload {
   v: 2;
   url: string;
+  hostVer?: string;
   events: FreezeEvent[];
 }
