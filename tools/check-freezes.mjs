@@ -8,7 +8,7 @@ export const DEFAULT_FREEZES_FILE = path.join(
   '.gemini',
   'config',
   'plugins',
-  'slate-v2',
+  'agy-slate',
   'telemetry',
   'freezes.jsonl',
 );
@@ -174,7 +174,8 @@ function round1(n) {
 }
 
 function isSlateScript(src) {
-  return String(src || '').toLowerCase().includes('slate-v2');
+  const lower = String(src || '').toLowerCase();
+  return lower.includes('slate-v2') || lower.includes('agy-slate');
 }
 
 const HOST_VER_ALLOW_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;

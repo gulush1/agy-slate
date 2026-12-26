@@ -1,7 +1,8 @@
 {
-  "name": "slate-v2",
-  "displayName": "Slate v2",
-  "description": "Clean native-theme UI polish, 300Hz perf guard, Pulse context/quota, Memory modal, Settings, and zero-jank mascots for Google Antigravity.",
-  "version": "2.0.0-alpha.1",
+  "name": "agy-slate",
+  "displayName": "Slate",
+  "description": "Clean native-theme UI polish, 300Hz perf guard, Pulse context/quota, Memory modal, Markdown reader, mascots, and zero-restart GitHub auto-updates for Google Antigravity.",
+  "version": "2.0.0",
+  "repository": "https://github.com/gulush1/agy-slate",
   "logo": "assets/logo.svg"
 }

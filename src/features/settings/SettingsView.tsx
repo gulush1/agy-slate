@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { BridgeClient } from '../../core/bridge-client';
 import {
   DEFAULT_CONFIG,
   sanitizeConfig,
@@ -13,6 +14,7 @@ import {
   type UiLanguage,
 } from '../../shared/config';
 import { resolveLanguage, t, type ResolvedLang } from '../../shared/i18n';
+import type { UpdaterStatusSnapshot } from '../../shared/protocol';
 import type { ToastTone } from '../../ui/portal';
 import {
   Badge,
@@ -35,6 +37,7 @@ import type { SegmentedOption, TabItem } from '../../ui/kit';
 export interface SettingsContentProps {
   config: SlateConfig;
   lang: ResolvedLang;
+  bridge?: BridgeClient;
   onUpdate: (patch: Partial<SlateConfig>) => void;
   onNotify?: (message: string, tone?: ToastTone) => void;
 }
@@ -42,6 +45,7 @@ export interface SettingsContentProps {
 export interface SettingsModalViewProps {
   config: SlateConfig;
   lang?: ResolvedLang;
+  bridge?: BridgeClient;
   onUpdate: (patch: Partial<SlateConfig>) => void;
   onNotify?: (message: string, tone?: ToastTone) => void;
   onClose: () => void;
@@ -51,6 +55,7 @@ export interface SettingsInlineCardProps {
   config: SlateConfig;
   lang: ResolvedLang;
   version: string;
+  bridge?: BridgeClient;
   defaultExpanded?: boolean;
   onUpdate: (patch: Partial<SlateConfig>) => void;
   onNotify?: (message: string, tone?: ToastTone) => void;
@@ -127,9 +132,34 @@ function buildSummary(config: SlateConfig, lang: ResolvedLang): string {
   return `${densityLabel} · ${fontLabel} · ${active}/${MODULE_KEYS.length}`;
 }
 
-export function SettingsContent({ config, lang, onUpdate, onNotify }: SettingsContentProps) {
+function fmtVer(ver: string): string {
+  return ver.startsWith('v') ? ver : `v${ver}`;
+}
+
+export function SettingsContent({ config, lang, bridge, onUpdate, onNotify }: SettingsContentProps) {
   const [tab, setTab] = useState<SettingsTab>('appearance');
   const [jsonDraft, setJsonDraft] = useState('');
+  const [updater, setUpdater] = useState<UpdaterStatusSnapshot | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [updateErr, setUpdateErr] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    if (bridge) {
+      void bridge.getUpdaterStatus().then((res) => {
+        if (!aliveRef.current) return;
+        if (res.ok && res.data) {
+          setUpdater(res.data);
+          if (res.data.error) setUpdateErr(res.data.error);
+        }
+      });
+    }
+    return () => {
+      aliveRef.current = false;
+    };
+  }, [bridge]);
 
   const tabItems: ReadonlyArray<TabItem<SettingsTab>> = [
     { id: 'appearance', label: t(lang, 'settings.tab.appearance') },
@@ -217,8 +247,66 @@ export function SettingsContent({ config, lang, onUpdate, onNotify }: SettingsCo
     onNotify?.(t(lang, 'settings.resetDone'), 'success');
   };
 
+  const handleCheckUpdate = (): void => {
+    if (!bridge || checking || applying) return;
+    setChecking(true);
+    setUpdateErr(null);
+    void bridge.checkUpdater(true).then((res) => {
+      if (!aliveRef.current) return;
+      if (res.ok && res.data) {
+        setUpdater(res.data);
+        if (res.data.error) setUpdateErr(res.data.error);
+      } else {
+        const msg = res.error || t(lang, 'settings.updateFailed');
+        setUpdateErr(msg);
+        onNotify?.(msg, 'danger');
+      }
+      setChecking(false);
+    });
+  };
+
+  const handleApplyUpdate = (): void => {
+    if (!bridge || applying || checking) return;
+    setApplying(true);
+    setUpdateErr(null);
+    void bridge.applyUpdate().then((res) => {
+      if (!aliveRef.current) return;
+      if (res.ok && res.data?.ok) {
+        if (res.data.applying) {
+          setUpdater((prev) => (prev ? { ...prev, applying: true, error: null } : prev));
+        } else {
+          setApplying(false);
+        }
+      } else {
+        const msg = res.data?.error || res.error || t(lang, 'settings.updateFailed');
+        setUpdateErr(msg);
+        setApplying(false);
+        onNotify?.(msg, 'danger');
+      }
+    });
+  };
+
   const sidebarCompactDisabled = !config.sidebarPolish;
   const linkTargetDisabled = !config.mdReader;
+  const curVer = updater?.currentVersion ? fmtVer(updater.currentVersion) : '';
+  const nextVer = updater?.latestVersion ? fmtVer(updater.latestVersion) : '';
+  const canInstall = Boolean(updater?.updateAvailable && updater.latestVersion);
+  const busy = Boolean(checking || applying || updater?.checking || updater?.applying);
+  const errText = updateErr || updater?.error || '';
+  const updateStatusLabel = errText
+    ? curVer ? `${curVer} · ${errText}` : errText
+    : canInstall
+      ? t(lang, 'settings.updateReady', { from: curVer || '—', to: nextVer })
+      : curVer
+        ? `${curVer} · ${t(lang, 'settings.upToDate')}`
+        : t(lang, 'settings.upToDate');
+  const updateActionLabel = applying || updater?.applying
+    ? t(lang, 'settings.installing')
+    : canInstall
+      ? t(lang, 'settings.installUpdate', { v: nextVer })
+      : checking || updater?.checking
+        ? t(lang, 'settings.checking')
+        : t(lang, 'settings.checkUpdates');
 
   return (
     <Stack gap="sm">
@@ -406,91 +494,119 @@ export function SettingsContent({ config, lang, onUpdate, onNotify }: SettingsCo
       ) : null}
 
       {tab === 'modules' ? (
-        <Section title={t(lang, 'settings.tab.modules')}>
-          <Row
-            label={t(lang, 'settings.icons')}
-            trailing={(
-              <Switch
-                checked={config.icons}
-                label={t(lang, 'settings.icons')}
-                onChange={(icons) => onUpdate({ icons })}
-              />
-            )}
-          />
-          <Row
-            label={t(lang, 'settings.pulse')}
-            trailing={(
-              <Switch
-                checked={config.pulse}
-                label={t(lang, 'settings.pulse')}
-                onChange={(pulse) => onUpdate({ pulse })}
-              />
-            )}
-          />
-          <Row
-            label={t(lang, 'settings.contextMenu')}
-            trailing={(
-              <Switch
-                checked={config.contextMenu}
-                label={t(lang, 'settings.contextMenu')}
-                onChange={(contextMenu) => onUpdate({ contextMenu })}
-              />
-            )}
-          />
-          <Row
-            label={t(lang, 'settings.mdReader')}
-            trailing={(
-              <Switch
-                checked={config.mdReader}
-                label={t(lang, 'settings.mdReader')}
-                onChange={(mdReader) => onUpdate({ mdReader })}
-              />
-            )}
-          />
-          <div style={linkTargetDisabled ? { opacity: 0.52 } : undefined}>
+        <Stack gap="sm">
+          <Section title={t(lang, 'settings.tab.modules')}>
             <Row
-              label={t(lang, 'settings.linkTarget')}
+              label={t(lang, 'settings.icons')}
               trailing={(
-                <Segmented
-                  value={config.linkTarget}
-                  options={linkTargetOptions}
-                  disabled={linkTargetDisabled}
-                  onChange={(linkTarget) => onUpdate({ linkTarget })}
+                <Switch
+                  checked={config.icons}
+                  label={t(lang, 'settings.icons')}
+                  onChange={(icons) => onUpdate({ icons })}
                 />
               )}
             />
-          </div>
-          <Row
-            label={t(lang, 'settings.workbench')}
-            trailing={(
-              <Switch
-                checked={config.workbench}
-                label={t(lang, 'settings.workbench')}
-                onChange={(workbench) => onUpdate({ workbench })}
+            <Row
+              label={t(lang, 'settings.pulse')}
+              trailing={(
+                <Switch
+                  checked={config.pulse}
+                  label={t(lang, 'settings.pulse')}
+                  onChange={(pulse) => onUpdate({ pulse })}
+                />
+              )}
+            />
+            <Row
+              label={t(lang, 'settings.contextMenu')}
+              trailing={(
+                <Switch
+                  checked={config.contextMenu}
+                  label={t(lang, 'settings.contextMenu')}
+                  onChange={(contextMenu) => onUpdate({ contextMenu })}
+                />
+              )}
+            />
+            <Row
+              label={t(lang, 'settings.mdReader')}
+              trailing={(
+                <Switch
+                  checked={config.mdReader}
+                  label={t(lang, 'settings.mdReader')}
+                  onChange={(mdReader) => onUpdate({ mdReader })}
+                />
+              )}
+            />
+            <div style={linkTargetDisabled ? { opacity: 0.52 } : undefined}>
+              <Row
+                label={t(lang, 'settings.linkTarget')}
+                trailing={(
+                  <Segmented
+                    value={config.linkTarget}
+                    options={linkTargetOptions}
+                    disabled={linkTargetDisabled}
+                    onChange={(linkTarget) => onUpdate({ linkTarget })}
+                  />
+                )}
               />
-            )}
-          />
-          <Row
-            label={t(lang, 'settings.execViz')}
-            trailing={(
-              <Switch
-                checked={config.execViz}
-                label={t(lang, 'settings.execViz')}
-                onChange={(execViz) => onUpdate({ execViz })}
-              />
-            )}
-          />
-          <Row
-            label={t(lang, 'settings.memory')}
-            trailing={(
-              <Switch
-                checked={config.memory}
-                label={t(lang, 'settings.memory')}
-                onChange={(memory) => onUpdate({ memory })}
-              />
-            )}
-          />
-        </Section>
+            </div>
+            <Row
+              label={t(lang, 'settings.workbench')}
+              trailing={(
+                <Switch
+                  checked={config.workbench}
+                  label={t(lang, 'settings.workbench')}
+                  onChange={(workbench) => onUpdate({ workbench })}
+                />
+              )}
+            />
+            <Row
+              label={t(lang, 'settings.execViz')}
+              trailing={(
+                <Switch
+                  checked={config.execViz}
+                  label={t(lang, 'settings.execViz')}
+                  onChange={(execViz) => onUpdate({ execViz })}
+                />
+              )}
+            />
+            <Row
+              label={t(lang, 'settings.memory')}
+              trailing={(
+                <Switch
+                  checked={config.memory}
+                  label={t(lang, 'settings.memory')}
+                  onChange={(memory) => onUpdate({ memory })}
+                />
+              )}
+            />
+          </Section>
+
+          <Section title={t(lang, 'settings.updates')}>
+            <Row
+              label={t(lang, 'settings.autoUpdate')}
+              trailing={(
+                <Switch
+                  checked={config.autoUpdate}
+                  label={t(lang, 'settings.autoUpdate')}
+                  onChange={(autoUpdate) => onUpdate({ autoUpdate })}
+                />
+              )}
+            />
+            <Row
+              label={updateStatusLabel}
+              trailing={(
+                <Button
+                  size="sm"
+                  variant={canInstall ? 'primary' : 'secondary'}
+                  disabled={!bridge || busy}
+                  onClick={canInstall ? handleApplyUpdate : handleCheckUpdate}
+                >
+                  {updateActionLabel}
+                </Button>
+              )}
+            />
+          </Section>
+        </Stack>
       ) : null}
 
       {tab === 'config' ? (
@@ -525,6 +641,7 @@ export function SettingsInlineCard({
   config,
   lang,
   version,
+  bridge,
   defaultExpanded = true,
   onUpdate,
   onNotify,
@@ -553,7 +670,7 @@ export function SettingsInlineCard({
       </button>
       {expanded ? (
         <div class="sl-ns-body">
-          <SettingsContent config={config} lang={lang} onUpdate={onUpdate} onNotify={onNotify} />
+          <SettingsContent config={config} lang={lang} bridge={bridge} onUpdate={onUpdate} onNotify={onNotify} />
         </div>
       ) : null}
     </div>
@@ -563,6 +680,7 @@ export function SettingsInlineCard({
 export function SettingsModalView({
   config,
   lang,
+  bridge,
   onUpdate,
   onNotify,
   onClose,
@@ -579,6 +697,7 @@ export function SettingsModalView({
       <SettingsContent
         config={config}
         lang={resolvedLang}
+        bridge={bridge}
         onUpdate={onUpdate}
         onNotify={onNotify}
       />

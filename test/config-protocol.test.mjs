@@ -49,6 +49,10 @@ describe('config schema sanitization', () => {
     assert.equal(clean.chatFont, 'sans');
     assert.deepEqual(clean.mascots, ['w']);
     assert.equal(clean.density, DEFAULT_CONFIG.density);
+    assert.equal(DEFAULT_CONFIG.autoUpdate, true);
+    assert.equal(clean.autoUpdate, true);
+    assert.equal(sanitizeConfigPatch({ autoUpdate: false }).autoUpdate, false);
+    assert.equal(sanitizeConfigPatch({ autoUpdate: 'true' }).autoUpdate, undefined);
 
     const merged = mergeConfig(clean, { pulse: false });
     assert.equal(merged.pulse, false);

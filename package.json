@@ -1,10 +1,18 @@
 {
-  "name": "agy-slate-v2",
-  "version": "2.0.0-alpha.1",
-  "description": "Slate v2 — Clean, native-theme, 300Hz-safe optical UI & micro-widgets for Google Antigravity.",
+  "name": "agy-slate",
+  "version": "2.0.0",
+  "description": "Slate (agy-slate) — Clean native-theme UI polish, 300Hz perf guard, Pulse context/quota, Memory modal, Markdown reader, mascots, and zero-restart GitHub auto-updates for Google Antigravity.",
   "type": "module",
   "license": "GPL-3.0-only",
   "author": "gulush1",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gulush1/agy-slate.git"
+  },
+  "homepage": "https://github.com/gulush1/agy-slate#readme",
+  "bugs": {
+    "url": "https://github.com/gulush1/agy-slate/issues"
+  },
   "engines": {
     "node": ">=22.0.0"
   },
@@ -16,9 +24,9 @@
     "freezes": "node tools/check-freezes.mjs",
     "check": "npm run typecheck && npm run lint:design && npm run build && npm test",
     "smoke:live": "node tools/smoke-live-cdp.mjs",
-    "dev": "node dist/daemon.mjs --watch",
-    "inject": "node dist/daemon.mjs --once",
-    "remove": "node dist/daemon.mjs --remove",
+    "dev": "node dist/agy-slate-daemon.mjs --watch",
+    "inject": "node dist/agy-slate-daemon.mjs --once",
+    "remove": "node dist/agy-slate-daemon.mjs --remove",
     "install:plugin": "node tools/install-plugin.mjs --install",
     "uninstall:plugin": "node tools/install-plugin.mjs --uninstall"
   },

@@ -11,7 +11,10 @@ export type BridgeMethod =
   | 'overview:swarm'
   | 'usage:rollup'
   | 'file:read'
-  | 'telemetry:freeze';
+  | 'telemetry:freeze'
+  | 'updater:status'
+  | 'updater:check'
+  | 'updater:apply';
 
 export interface BridgeRequest {
   id: string;
@@ -321,4 +324,29 @@ export interface FreezeReportPayload {
   url: string;
   hostVer?: string;
   events: FreezeEvent[];
+}
+
+export interface UpdaterStatusSnapshot {
+  ok: boolean;
+  repo: string;
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  autoUpdate: boolean;
+  checking: boolean;
+  applying: boolean;
+  releaseUrl: string | null;
+  publishedAt: string | null;
+  lastCheckedAt: string | null;
+  lastAppliedVersion: string | null;
+  error: string | null;
+}
+
+export interface UpdaterApplyResult {
+  ok: boolean;
+  applying?: boolean;
+  currentVersion?: string;
+  latestVersion?: string;
+  releaseUrl?: string | null;
+  error?: string;
 }

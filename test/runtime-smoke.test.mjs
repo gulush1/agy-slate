@@ -47,9 +47,9 @@ describe('build artifacts', () => {
     assert.doesNotThrow(() => new vm.Script(code, { filename: 'dist/runtime.js' }));
   });
 
-  it('dist/slate-v2-daemon.mjs exists and parses cleanly as ESM', () => {
-    const daemonPath = path.join(ROOT_DIR, 'dist', 'slate-v2-daemon.mjs');
-    assert.equal(fs.existsSync(daemonPath), true, 'dist/slate-v2-daemon.mjs missing');
+  it('dist/agy-slate-daemon.mjs exists and parses cleanly as ESM', () => {
+    const daemonPath = path.join(ROOT_DIR, 'dist', 'agy-slate-daemon.mjs');
+    assert.equal(fs.existsSync(daemonPath), true, 'dist/agy-slate-daemon.mjs missing');
     const check = spawnSync(process.execPath, ['--check', daemonPath], { encoding: 'utf8' });
     assert.equal(check.status, 0, check.stderr || check.stdout);
   });

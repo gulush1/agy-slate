@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
-const PLUGIN_NAME = 'slate-v2';
+const PLUGIN_NAME = 'agy-slate';
 const PATCHED_SHORTCUTS_FILE = 'patched-shortcuts-v2.json';
 const CDP_FLAG = '--remote-debugging-port=0';
 const CDP_ANY_RE = /(?:^|\s)--remote-debugging-port(?:=|\s|$)/i;
@@ -191,10 +191,51 @@ function runPowerShellEncoded(b64, extraEnv = {}) {
   return trimmed ? JSON.parse(trimmed) : null;
 }
 
+function copyFileAtomic(src, dst) {
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  const tmpPath = `${dst}.tmp.${process.pid}`;
+  try {
+    fs.copyFileSync(src, tmpPath);
+    fs.renameSync(tmpPath, dst);
+  } catch {
+    fs.copyFileSync(src, dst);
+  } finally {
+    if (fs.existsSync(tmpPath)) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        void 0;
+      }
+    }
+  }
+}
+
+function migrateLegacySlateV2Data(targetDir) {
+  const legacyDir = path.join(path.dirname(targetDir), 'slate-v2');
+  if (!fs.existsSync(legacyDir)) return;
+
+  const migrations = [
+    'config.json',
+    path.join('telemetry', 'freezes.jsonl'),
+  ];
+  for (const rel of migrations) {
+    const legacyFile = path.join(legacyDir, rel);
+    const targetFile = path.join(targetDir, rel);
+    if (fs.existsSync(targetFile) || !fs.existsSync(legacyFile)) continue;
+    try {
+      copyFileAtomic(legacyFile, targetFile);
+      console.log(`[install] Migrated ${rel.replaceAll('\\', '/')} from legacy slate-v2.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[install] Skipped migrating ${rel.replaceAll('\\', '/')}: ${msg}`);
+    }
+  }
+}
+
 function collectInstallFiles(rootDir) {
   const required = [
     path.join('dist', 'runtime.js'),
-    path.join('dist', 'slate-v2-daemon.mjs'),
+    path.join('dist', 'agy-slate-daemon.mjs'),
   ];
   const missing = required.filter((rel) => !fs.existsSync(path.join(rootDir, rel)));
   if (missing.length > 0) {
@@ -202,10 +243,12 @@ function collectInstallFiles(rootDir) {
   }
 
   const files = [
+    'package.json',
     'plugin.json',
     path.join('assets', 'logo.svg'),
     path.join('sidecars', 'daemon', 'sidecar.json'),
     ...required,
+    path.join('tools', 'install-plugin.mjs'),
   ];
   if (fs.existsSync(path.join(rootDir, 'dist', 'build-meta.json'))) {
     files.push(path.join('dist', 'build-meta.json'));
@@ -240,13 +283,15 @@ export function installPlugin(rootDir = REPO_ROOT, targetDir = getDefaultTargetD
       console.log(`[dry-run] copy ${rel} -> ${dst}`);
       continue;
     }
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
+    copyFileAtomic(src, dst);
+  }
+  if (!dryRun && path.resolve(targetDir) === path.resolve(getDefaultTargetDir())) {
+    migrateLegacySlateV2Data(targetDir);
   }
   const verb = dryRun ? '[dry-run] Would install' : '[install] Installed';
   console.log(`${verb} ${files.length} files to ${targetDir}`);
   console.log('[install] Existing config.json and patched-shortcuts-v2.json preserved (if present).');
-  console.log('[install] Next step: enable [Slate v2](customization://slate-v2) in Antigravity Customizations / Plugins.');
+  console.log('[install] Next step: enable [Slate](customization://agy-slate) in Antigravity Customizations / Plugins.');
   return { targetDir, files, dryRun };
 }
 
@@ -361,17 +406,48 @@ export function restoreShortcuts(targetDir = getDefaultTargetDir(), options = {}
 }
 
 function printUsage() {
-  console.log('Usage: node tools/install-plugin.mjs [--install] [--uninstall] [--patch-shortcuts] [--restore-shortcuts] [--keep-shortcuts] [--dry-run]');
+  console.log('Usage: node tools/install-plugin.mjs [--install] [--uninstall] [--target <dir>] [--patch-shortcuts] [--restore-shortcuts] [--keep-shortcuts] [--dry-run]');
+}
+
+export function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  let dryRun = false;
+  let doInstall = false;
+  let doUninstall = false;
+  let doPatch = false;
+  let doRestore = false;
+  let keepShortcuts = false;
+  let target = null;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--dry-run') dryRun = true;
+    else if (arg === '--install') doInstall = true;
+    else if (arg === '--uninstall') doUninstall = true;
+    else if (arg === '--patch-shortcuts') doPatch = true;
+    else if (arg === '--restore-shortcuts') doRestore = true;
+    else if (arg === '--keep-shortcuts') keepShortcuts = true;
+    else if (arg === '--target') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('Missing directory path for --target.');
+      }
+      target = next;
+      i += 1;
+    } else if (arg.startsWith('--target=')) {
+      const val = arg.slice('--target='.length);
+      if (!val) {
+        throw new Error('Missing directory path for --target.');
+      }
+      target = val;
+    }
+  }
+
+  return { dryRun, doInstall, doUninstall, doPatch, doRestore, keepShortcuts, target };
 }
 
 function main(argv) {
-  const flags = new Set(argv);
-  const dryRun = flags.has('--dry-run');
-  const doInstall = flags.has('--install');
-  const doUninstall = flags.has('--uninstall');
-  const doPatch = flags.has('--patch-shortcuts');
-  const doRestore = flags.has('--restore-shortcuts');
-  const keepShortcuts = flags.has('--keep-shortcuts');
+  const { dryRun, doInstall, doUninstall, doPatch, doRestore, keepShortcuts, target } = parseCliArgs(argv);
 
   if (!doInstall && !doUninstall && !doPatch && !doRestore) {
     printUsage();
@@ -385,7 +461,7 @@ function main(argv) {
     throw new Error('Cannot combine --patch-shortcuts and --restore-shortcuts.');
   }
 
-  const targetDir = getDefaultTargetDir();
+  const targetDir = target ? path.resolve(target) : getDefaultTargetDir();
   if (doInstall) installPlugin(REPO_ROOT, targetDir, { dryRun });
   if (doPatch) patchShortcuts(targetDir, { dryRun });
   let shortcutsRestored = false;

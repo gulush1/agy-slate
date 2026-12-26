@@ -1,8 +1,8 @@
 {
   "command": "node",
-  "args": ["--no-warnings", "../../dist/slate-v2-daemon.mjs"],
+  "args": ["--no-warnings", "../../dist/agy-slate-daemon.mjs"],
   "restart_policy": "always",
-  "display_name": "Slate v2 Daemon",
-  "description": "Clean native-theme UI polish, 300Hz perf guard, Pulse, Memory, and zero-jank mascots for Google Antigravity.",
+  "display_name": "Slate Daemon",
+  "description": "Clean native-theme UI polish, 300Hz perf guard, Pulse, Memory, Markdown reader, mascots, and zero-restart GitHub auto-updates for Google Antigravity.",
   "has_web_ui": false
 }

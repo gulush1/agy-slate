@@ -46,9 +46,9 @@ function contrastRatio(fg, bg) {
 }
 
 describe('design system invariants', () => {
-  it('plugin.json uses canonical slate-v2 plugin name', () => {
+  it('plugin.json uses canonical agy-slate plugin name', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.name, 'slate-v2');
+    assert.equal(manifest.name, 'agy-slate');
   });
 
   it('lintDesignSystem passes with zero violations', () => {

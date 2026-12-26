@@ -12,6 +12,8 @@ import {
   type MemoryProxyPayload,
   type SwarmOverviewPayload,
   type SwarmOverviewResponse,
+  type UpdaterApplyResult,
+  type UpdaterStatusSnapshot,
   type UsageRollupPayload,
 } from '../shared/protocol';
 
@@ -23,6 +25,9 @@ export interface BridgeClient {
   readSwarmOverview(payload: SwarmOverviewPayload): Promise<BridgeResponse<SwarmOverviewResponse>>;
   readUsageRollup(payload?: UsageRollupPayload): Promise<BridgeResponse<HomeUsageRollup>>;
   readLocalFile(payload: FileReadPayload): Promise<BridgeResponse<FileReadResult>>;
+  getUpdaterStatus(): Promise<BridgeResponse<UpdaterStatusSnapshot>>;
+  checkUpdater(force?: boolean): Promise<BridgeResponse<UpdaterStatusSnapshot>>;
+  applyUpdate(): Promise<BridgeResponse<UpdaterApplyResult>>;
   reportFreeze(payload: FreezeReportPayload): void;
   destroy(): void;
 }
@@ -120,6 +125,15 @@ export function createBridgeClient(): BridgeClient {
   const readLocalFile = (payload: FileReadPayload): Promise<BridgeResponse<FileReadResult>> =>
     call<FileReadResult>('file:read', payload);
 
+  const getUpdaterStatus = (): Promise<BridgeResponse<UpdaterStatusSnapshot>> =>
+    call<UpdaterStatusSnapshot>('updater:status');
+
+  const checkUpdater = (force?: boolean): Promise<BridgeResponse<UpdaterStatusSnapshot>> =>
+    call<UpdaterStatusSnapshot>('updater:check', { force: Boolean(force) }, 20_000);
+
+  const applyUpdate = (): Promise<BridgeResponse<UpdaterApplyResult>> =>
+    call<UpdaterApplyResult>('updater:apply', undefined, 60_000);
+
   const reportFreeze = (payload: FreezeReportPayload): void => {
     if (destroyed) return;
     const binding = win[BRIDGE_BINDING];
@@ -157,6 +171,9 @@ export function createBridgeClient(): BridgeClient {
     readSwarmOverview,
     readUsageRollup,
     readLocalFile,
+    getUpdaterStatus,
+    checkUpdater,
+    applyUpdate,
     reportFreeze,
     destroy,
   };

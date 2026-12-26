@@ -439,7 +439,10 @@ function readBoardTail(filePath: string, size: number): ParsedBoard {
       if (target && briefSummary) briefs.set(target, briefSummary);
     }
     if (kind === 'brief') continue;
-    const hasDonePost = /(?:^|\s)\[done\](?:\s|$|:)/i.test(text);
+    const stripped = text.replace(/^@[A-Za-z0-9_-]+\s+/, '').replace(/\*\*/g, '').trim();
+    const hasDonePost =
+      /(?:^|\s)\[done\](?:\s|$|:)/i.test(text) ||
+      /^(?:done|completed|finished|готово)(?:\s*[:—–-]|$)/i.test(stripped);
     const hasErrorPost = /(?:^|\s)\[(?:error|blocked|failed)\](?:\s|$|:)/i.test(text);
     const prev = agents.get(agent);
     agents.set(agent, {
@@ -452,15 +455,23 @@ function readBoardTail(filePath: string, size: number): ParsedBoard {
   return { agents, briefs };
 }
 
+function isKilledMember(rec: Record<string, unknown>): boolean {
+  if (rec.killed === true) return true;
+  const directState = (asString(rec.state) || asString(rec.status)).toLowerCase();
+  const phase = asString(rec.phase).toUpperCase();
+  const desired = asString(rec.desired_state).toUpperCase();
+  return directState === 'killed' || phase === 'KILLED' || desired === 'KILLED';
+}
+
 function resolveMemberState(rec: Record<string, unknown>, board: BoardAgentInfo | undefined): SwarmWorkerSummary['state'] {
+  if (isKilledMember(rec)) return 'done';
   const directState = (asString(rec.state) || asString(rec.status)).toLowerCase();
   const phase = asString(rec.phase).toUpperCase();
   const desired = asString(rec.desired_state).toUpperCase();
   const wake = asString(rec.wake_mode).toLowerCase();
-  const killed = rec.killed === true || phase === 'KILLED' || desired === 'KILLED';
 
   if (ERROR_STATUSES.has(directState) || phase === 'ERROR' || phase === 'FAILED' || desired === 'ERROR') return 'error';
-  if (killed || DONE_STATUSES.has(directState)) return board?.hasErrorPost ? 'error' : 'done';
+  if (DONE_STATUSES.has(directState)) return board?.hasErrorPost ? 'error' : 'done';
   if (STOPPED_STATUSES.has(directState) || phase === 'STOPPED' || desired === 'STOPPED') return 'stopped';
   if (WORKING_STATUSES.has(directState) || wake === 'working') return 'working';
   if (board?.hasDonePost) return 'done';
@@ -614,6 +625,7 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
       for (const [name, rec] of ctx.rawMembers) {
         const role = asString(rec.role).toLowerCase();
         if (role === 'coordinator' || name === 'coordinator') continue;
+        if (isKilledMember(rec)) continue;
         if (ctx.memberStates.get(name) !== 'working') continue;
         const transcriptPath = resolveWorkerTranscriptPath(rec);
         if (transcriptPath) workingWorkers.push({ name, transcriptPath });
@@ -755,8 +767,9 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
     for (const [name, rec] of rawMembers) {
       const role = asString(rec.role).toLowerCase();
       if (role === 'coordinator' || name === 'coordinator') continue;
+      if (isKilledMember(rec)) continue;
       const state = memberStates.get(name) ?? 'stopped';
-      if (state === 'working' || state === 'waiting') liveCount += 1;
+      if (state === 'working') liveCount += 1;
       const model = formatShortModelName(
         asString(rec.applied_model) || asString(rec.model) || asString(rec.desired_model),
       );
@@ -781,7 +794,6 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
       for (const [owner, taskTitle] of ownerTasks) {
         const bInfo = board.agents.get(owner);
         const state: SwarmWorkerSummary['state'] = bInfo?.hasErrorPost ? 'error' : bInfo?.hasDonePost ? 'done' : 'waiting';
-        if (state === 'waiting') liveCount += 1;
         ranked.push({
           worker: { name: owner, model: '', state, summary: bInfo?.lastSummary || cleanOneLine(taskTitle, 120) },
           rank: stateRank(state),
@@ -803,7 +815,10 @@ export function createSwarmReader(brainRoot?: string): SwarmReader {
       liveCount,
       doneTasks,
       totalTasks,
-      workers: ranked.slice(0, MAX_WORKERS).map((entry) => entry.worker),
+      workers: ranked
+        .filter((entry) => entry.worker.state === 'working' || entry.worker.state === 'error')
+        .slice(0, MAX_WORKERS)
+        .map((entry) => entry.worker),
       groups: allGroups.slice(0, MAX_GROUPS),
       updatedAt: Math.round(latestMtimeMs),
     };

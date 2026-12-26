@@ -22,10 +22,6 @@ const OV_PAD_VAR = '--sl-ov-pad';
 const OV_ICO_ATTR = 'data-slate-v2-ov-ico';
 const OV_SHELL_ATTR = 'data-slate-v2-ov-shell';
 const OV_EMBED_ATTR = 'data-slate-v2-ov-embed';
-const OV_STEALTH_ATTR = 'data-slate-v2-ov-stealth';
-
-const PLUGINS_ROW_SEL = '[data-testid="overview-panel-row-plugins"], [data-testid="plugins-button"]';
-const SWARM_BOARD_ITEM_SEL = '[data-testid="plugins-submenu-item"][data-sidecar-id="swarm/swarm_board"]';
 
 const JOB_ROWS = 'sidebar-overview:rows';
 const JOB_OV = 'sidebar-overview:ov';
@@ -35,8 +31,6 @@ const CTX_WARN_FRACTION = 0.75;
 const CTX_DANGER_FRACTION = 0.88;
 const SWARM_POLL_LIVE_MS = 3000;
 const SWARM_POLL_IDLE_MS = 7000;
-const STEALTH_MAX_MS = 450;
-const STEALTH_RETRY_MS = 40;
 const MEMORY_WORKER_PREFIX = '[memory-worker]';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -384,9 +378,6 @@ export function createSidebarOverviewModule(): SlateModule {
   let swarmInFlight = false;
   let swarmReqSeq = 0;
 
-  let stealthTimer = 0;
-  let stealthDeadline = 0;
-
   const clearRunHoldTimer = (): void => {
     if (runHoldTimer !== 0) {
       window.clearTimeout(runHoldTimer);
@@ -399,15 +390,6 @@ export function createSidebarOverviewModule(): SlateModule {
       window.clearTimeout(swarmPollTimer);
       swarmPollTimer = 0;
     }
-  };
-
-  const clearStealth = (): void => {
-    if (stealthTimer !== 0) {
-      window.clearTimeout(stealthTimer);
-      stealthTimer = 0;
-    }
-    stealthDeadline = 0;
-    document.documentElement.removeAttribute(OV_STEALTH_ATTR);
   };
 
   const resetGutterObserver = (): void => {
@@ -536,41 +518,6 @@ export function createSidebarOverviewModule(): SlateModule {
     ctxEmbed.body.replaceChildren(bar, list);
   };
 
-  const openSwarmBoard = (): void => {
-    const direct = document.querySelector<HTMLElement>(SWARM_BOARD_ITEM_SEL);
-    if (direct) {
-      direct.click();
-      return;
-    }
-    const pluginsBtn = document.querySelector<HTMLElement>(PLUGINS_ROW_SEL);
-    if (!pluginsBtn) return;
-
-    clearStealth();
-    document.documentElement.setAttribute(OV_STEALTH_ATTR, '1');
-    stealthDeadline = Date.now() + STEALTH_MAX_MS;
-    pluginsBtn.click();
-
-    const attempt = (): void => {
-      stealthTimer = 0;
-      if (!mounted || !config?.flatOverview) {
-        clearStealth();
-        return;
-      }
-      const item = document.querySelector<HTMLElement>(SWARM_BOARD_ITEM_SEL);
-      if (item) {
-        item.click();
-        clearStealth();
-        return;
-      }
-      if (Date.now() >= stealthDeadline) {
-        clearStealth();
-        return;
-      }
-      stealthTimer = window.setTimeout(attempt, STEALTH_RETRY_MS);
-    };
-    stealthTimer = window.setTimeout(attempt, STEALTH_RETRY_MS);
-  };
-
   const renderSwarmEmbed = (): void => {
     if (!swarmEmbed || !ctx) return;
     const snap = swarmSnapshot;
@@ -591,69 +538,15 @@ export function createSidebarOverviewModule(): SlateModule {
     swarmEmbed.trigger.setAttribute('aria-expanded', swarmExpanded ? 'true' : 'false');
     swarmEmbed.body.hidden = !swarmExpanded;
 
-    const head = makeEl('div', 'sv2-ov-swm-head');
+    const children: Node[] = [];
+    const activeWorkers = snap.workers.filter(
+      (w) => w && (w.state === 'working' || w.state === 'error'),
+    );
 
-    const title = makeEl('span', 'sv2-ov-swm-title');
-    title.textContent = snap.title || t(lang, 'overview.swarm');
-
-    const live = makeEl('span', 'sv2-ov-swm-live');
-    if (snap.liveCount > 0) {
-      live.setAttribute('data-live', '1');
-      live.textContent = t(lang, 'overview.swarm.live', { count: snap.liveCount });
-    } else {
-      live.textContent = t(lang, 'overview.swarm.tasks', {
-        done: snap.doneTasks,
-        total: snap.totalTasks,
-      });
-    }
-    head.appendChild(title);
-    head.appendChild(live);
-
-    const children: Node[] = [head];
-
-    const segCounts = { done: 0, working: 0, waiting: 0, error: 0 };
-    for (let i = 0; i < snap.workers.length; i += 1) {
-      const w = snap.workers[i];
-      if (!w) continue;
-      if (w.state === 'done') segCounts.done += 1;
-      else if (w.state === 'working') segCounts.working += 1;
-      else if (w.state === 'waiting') segCounts.waiting += 1;
-      else if (w.state === 'error') segCounts.error += 1;
-    }
-
-    const bar = makeEl('div', 'sv2-ov-swm-bar');
-    const addSwmSeg = (kind: 'done' | 'working' | 'waiting' | 'error', pct: number): void => {
-      if (pct <= 0) return;
-      const seg = makeEl('span', 'sv2-ov-swm-seg');
-      seg.setAttribute('data-seg', kind);
-      seg.style.width = `${pct}%`;
-      bar.appendChild(seg);
-    };
-    if (snap.totalTasks > 0) {
-      const donePct = clamp((snap.doneTasks / snap.totalTasks) * 100, 0, 100);
-      addSwmSeg('done', donePct);
-      const remPct = Math.max(0, 100 - donePct);
-      const activeSum = segCounts.working + segCounts.waiting + segCounts.error;
-      if (remPct > 0 && activeSum > 0) {
-        for (const kind of ['working', 'waiting', 'error'] as const) {
-          addSwmSeg(kind, (segCounts[kind] / activeSum) * remPct);
-        }
-      }
-      children.push(bar);
-    } else {
-      const workerTotal = segCounts.done + segCounts.working + segCounts.waiting + segCounts.error;
-      if (workerTotal > 0) {
-        for (const kind of ['done', 'working', 'waiting', 'error'] as const) {
-          addSwmSeg(kind, (segCounts[kind] / workerTotal) * 100);
-        }
-        children.push(bar);
-      }
-    }
-
-    if (snap.workers.length > 0) {
+    if (activeWorkers.length > 0) {
       const workersWrap = makeEl('div', 'sv2-ov-swm-workers');
-      for (let i = 0; i < snap.workers.length; i += 1) {
-        const w = snap.workers[i];
+      for (let i = 0; i < activeWorkers.length; i += 1) {
+        const w = activeWorkers[i];
         if (!w) continue;
         const item = makeEl('div', 'sv2-ov-swm-worker');
         item.setAttribute('data-state', w.state);
@@ -709,11 +602,11 @@ export function createSidebarOverviewModule(): SlateModule {
       children.push(groupsWrap);
     }
 
-    const openBtn = makeEl('button', 'sv2-ov-swm-open');
-    openBtn.type = 'button';
-    openBtn.textContent = `${t(lang, 'overview.openSwarmBoard')} ↗`;
-    openBtn.addEventListener('click', openSwarmBoard);
-    children.push(openBtn);
+    if (children.length === 0) {
+      const empty = makeEl('div', 'sv2-ov-empty');
+      empty.textContent = snap.title || '—';
+      children.push(empty);
+    }
 
     swarmEmbed.body.replaceChildren(...children);
   };
@@ -1316,7 +1209,6 @@ export function createSidebarOverviewModule(): SlateModule {
       } else if (prev.flatOverview && !nextConfig.flatOverview) {
         ctx?.scheduler.cancel(JOB_OV);
         stopSwarmPoll();
-        clearStealth();
         resetGutterObserver();
         overviewVisible = false;
         detachContextEmbed();
@@ -1346,7 +1238,6 @@ export function createSidebarOverviewModule(): SlateModule {
       ctx?.scheduler.cancel(JOB_OV);
       clearRunHoldTimer();
       stopSwarmPoll();
-      clearStealth();
       resetGutterObserver();
       detachPulseStore();
       detachContextEmbed();

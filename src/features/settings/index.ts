@@ -123,6 +123,7 @@ function SettingsPortalHost({ ctx, onClose }: SettingsPortalHostProps) {
   return createElement(SettingsModalView, {
     config,
     lang: resolveLanguage(config.language),
+    bridge: ctx.bridge,
     onUpdate: (patch) => {
       void ctx.updateConfig(patch);
     },
@@ -145,6 +146,7 @@ function SettingsInlineHost({ ctx, version }: SettingsInlineHostProps) {
     config,
     lang: resolveLanguage(config.language),
     version,
+    bridge: ctx.bridge,
     defaultExpanded: true,
     onUpdate: (patch) => {
       void ctx.updateConfig(patch);

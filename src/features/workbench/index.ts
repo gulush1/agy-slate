@@ -7,6 +7,7 @@ import { t } from '../../shared/i18n';
 const JOB_SIDECAR = 'workbench:sidecar';
 const JOB_CODE = 'workbench:code';
 const JOB_PERMS = 'workbench:perms';
+const JOB_FORK = 'workbench:fork';
 const MUTATION_ID = 'workbench:mut';
 const ROUTE_ID = 'workbench:route';
 
@@ -35,6 +36,13 @@ const PERM_OPTION_SEL = '[data-testid^="permissions-preset-option-"]';
 const TURN_PRIMARY_SEL = '[data-testid="user-input-step"]';
 const SCROLL_BOTTOM_SEL = '.agy-scroll-bottom';
 const QUEUED_BTN_SEL = '[data-testid="queued-messages-card"] button';
+const FORK_BANNER_SEL =
+  'div.relative.self-stretch.flex-grow.basis-0.min-h-0 > div.w-full.bg-background.border-b.border-border, [data-testid="fork-banner-deleted-parent"]';
+const FORK_PILL_CLASS = 'sv2-fork-pill';
+const ATTR_FORK_HIDDEN = 'data-slate-v2-fork-hidden';
+const TITLEBAR_HOST_SEL =
+  '[class*="@container/titlebar"] > .agy-layout-vars:not([data-testid="pane-titlebar-toolbar"])';
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const MIN_FOLD_LINES = 48;
 const CODE_STREAM_THROTTLE_MS = 420;
@@ -158,15 +166,57 @@ function findStreamingTailPre(): HTMLElement | null {
   return pres[pres.length - 1] ?? null;
 }
 
-function isOnlyFoldButtonNodes(nodes: NodeList): boolean {
+function isOnlyOwnWorkbenchNodes(nodes: NodeList): boolean {
   if (nodes.length === 0) return false;
   for (let i = 0; i < nodes.length; i += 1) {
     const n = nodes[i];
-    if (!(n instanceof Element) || !n.classList.contains(CODE_FOLD_BTN_CLASS)) {
+    if (
+      !(n instanceof Element) ||
+      (!n.classList.contains(CODE_FOLD_BTN_CLASS) && !n.classList.contains(FORK_PILL_CLASS))
+    ) {
       return false;
     }
   }
   return true;
+}
+
+function createForkSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const circles: ReadonlyArray<readonly [string, string]> = [
+    ['12', '18'],
+    ['6', '6'],
+    ['18', '6'],
+  ];
+  for (let i = 0; i < circles.length; i += 1) {
+    const pair = circles[i];
+    if (!pair) continue;
+    const c = document.createElementNS(SVG_NS, 'circle');
+    c.setAttribute('cx', pair[0]);
+    c.setAttribute('cy', pair[1]);
+    c.setAttribute('r', '3');
+    svg.appendChild(c);
+  }
+  const p = document.createElementNS(SVG_NS, 'path');
+  p.setAttribute('d', 'M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9m6 3v3');
+  svg.appendChild(p);
+  return svg;
+}
+
+function resolveForkTitleHost(banner: HTMLElement): HTMLElement | null {
+  const pane = banner.closest<HTMLElement>('[data-pane-id]');
+  if (pane) {
+    const paneHost = pane.querySelector<HTMLElement>(TITLEBAR_HOST_SEL);
+    if (paneHost) return paneHost;
+    if (document.querySelectorAll('[data-pane-id]').length > 1) return null;
+  }
+  return document.querySelector<HTMLElement>(TITLEBAR_HOST_SEL);
 }
 
 function targetIn(el: Element, selector: string): boolean {
@@ -231,6 +281,7 @@ export function createWorkbenchModule(): SlateModule {
   const iframeListeners = new Map<HTMLIFrameElement, () => void>();
   let processedPres = new WeakSet<HTMLElement>();
   const foldRecords = new Set<FoldRecord>();
+  const forkPills = new Map<HTMLElement, { pill: HTMLButtonElement; labelEl: HTMLSpanElement; target: HTMLElement | null; sig: string }>();
   const queuedTimers = new Map<Element, ReturnType<typeof setTimeout>>();
 
   let activeSonarEl: HTMLElement | null = null;
@@ -801,14 +852,102 @@ export function createWorkbenchModule(): SlateModule {
     }
   };
 
+  const syncForkPills = (): void => {
+    if (!mounted) return;
+    const banners = document.querySelectorAll<HTMLElement>(FORK_BANNER_SEL);
+    const activeHosts = new Set<HTMLElement>();
+    const activeBanners = new Set<HTMLElement>();
+    for (let i = 0; i < banners.length; i += 1) {
+      const banner = banners[i];
+      if (!banner) continue;
+      const isDeleted = banner.getAttribute('data-testid') === 'fork-banner-deleted-parent';
+      if (!isDeleted && !banner.querySelector('span.shrink-0.select-none')) continue;
+      const nativeBtn = isDeleted ? null : banner.querySelector<HTMLButtonElement>('button');
+      const label = (
+        nativeBtn?.querySelector('span.truncate')?.textContent ??
+        banner.querySelector('span.truncate')?.textContent ??
+        ''
+      ).trim();
+      if (!label) continue;
+      const host = resolveForkTitleHost(banner);
+      if (!host) continue;
+      const prefix = (banner.querySelector('span.shrink-0.select-none')?.textContent ?? '').trim();
+      const tooltip = (nativeBtn?.getAttribute('title') || (prefix ? `${prefix} ${label}` : label)).trim();
+      const clickTarget = isDeleted ? null : (nativeBtn ?? banner);
+      const sig = `${isDeleted ? '1' : '0'}|${label}|${tooltip}`;
+      activeHosts.add(host);
+      activeBanners.add(banner);
+      if (banner.getAttribute(ATTR_FORK_HIDDEN) !== '1') {
+        banner.setAttribute(ATTR_FORK_HIDDEN, '1');
+      }
+      const existing = forkPills.get(host);
+      if (existing && existing.pill.isConnected && existing.pill.parentElement === host) {
+        existing.target = clickTarget;
+        if (existing.sig !== sig) {
+          existing.sig = sig;
+          existing.labelEl.textContent = label;
+          existing.pill.title = tooltip;
+          existing.pill.disabled = isDeleted;
+        }
+        continue;
+      }
+      if (existing) {
+        existing.pill.remove();
+        forkPills.delete(host);
+      }
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = FORK_PILL_CLASS;
+      pill.title = tooltip;
+      pill.disabled = isDeleted;
+      pill.appendChild(createForkSvg());
+      const labelEl = document.createElement('span');
+      labelEl.className = 'sv2-fork-pill-label';
+      labelEl.textContent = label;
+      pill.appendChild(labelEl);
+      const record = { pill, labelEl, target: clickTarget, sig };
+      pill.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation();
+      });
+      pill.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (record.target && record.target.isConnected) {
+          record.target.click();
+        }
+      });
+      host.appendChild(pill);
+      forkPills.set(host, record);
+    }
+    document.querySelectorAll<HTMLElement>(`[${ATTR_FORK_HIDDEN}]`).forEach((el) => {
+      if (!activeBanners.has(el)) el.removeAttribute(ATTR_FORK_HIDDEN);
+    });
+    for (const [host, rec] of Array.from(forkPills.entries())) {
+      if (!activeHosts.has(host) || !host.isConnected) {
+        rec.pill.remove();
+        forkPills.delete(host);
+      }
+    }
+  };
+
+  const scheduleForkSync = (): void => {
+    if (!ctx || !mounted) return;
+    ctx.scheduler.schedule({
+      id: JOB_FORK,
+      write: () => {
+        syncForkPills();
+      },
+    });
+  };
+
   const handleMutations = (records: readonly MutationRecord[]): void => {
     if (!mounted) return;
     let shouldSidecar = false;
     let shouldCode = false;
     let forceCodeImmediate = false;
     let shouldPerms = false;
+    let shouldFork = false;
     for (let i = 0; i < records.length; i += 1) {
-      if (shouldSidecar && shouldPerms && shouldCode && forceCodeImmediate) break;
+      if (shouldSidecar && shouldPerms && shouldCode && forceCodeImmediate && shouldFork) break;
       const rec = records[i];
       if (!rec) continue;
       const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
@@ -838,13 +977,20 @@ export function createWorkbenchModule(): SlateModule {
           shouldSidecar = true;
         }
         if (
+          !inViewport &&
+          rec.attributeName === 'data-cascade-id' &&
+          target.matches(HOST_SEL.conversationView)
+        ) {
+          shouldPerms = true;
+          shouldFork = true;
+        }
+        if (
           !shouldPerms &&
           !inViewport &&
           (targetIn(target, HOST_SEL.permissionsMenu) ||
             targetIn(target, HOST_SEL.permissionsTrigger) ||
             targetIn(target, HOST_SEL.modelSelectorPanel) ||
-            targetIn(target, HOST_SEL.modelSelectorTrigger) ||
-            (rec.attributeName === 'data-cascade-id' && target.matches(HOST_SEL.conversationView)))
+            targetIn(target, HOST_SEL.modelSelectorTrigger))
         ) {
           shouldPerms = true;
         }
@@ -858,7 +1004,10 @@ export function createWorkbenchModule(): SlateModule {
         continue;
       }
       if (rec.type === 'childList') {
-        if (rec.removedNodes.length === 0 && isOnlyFoldButtonNodes(rec.addedNodes)) {
+        if (rec.removedNodes.length === 0 && isOnlyOwnWorkbenchNodes(rec.addedNodes)) {
+          continue;
+        }
+        if (rec.addedNodes.length === 0 && isOnlyOwnWorkbenchNodes(rec.removedNodes)) {
           continue;
         }
         if (inViewport) {
@@ -889,6 +1038,9 @@ export function createWorkbenchModule(): SlateModule {
         if (targetIn(target, CODE_SCOPE_SEL) && target.closest('pre') !== null) {
           shouldCode = true;
         }
+        if (!shouldFork && targetIn(target, FORK_BANNER_SEL)) {
+          shouldFork = true;
+        }
         if (
           !shouldPerms &&
           (targetIn(target, HOST_SEL.modelSelectorTrigger) ||
@@ -918,6 +1070,14 @@ export function createWorkbenchModule(): SlateModule {
           ) {
             shouldPerms = true;
           }
+          if (
+            !shouldFork &&
+            (nodeTouches(n, FORK_BANNER_SEL) ||
+              nodeTouches(n, TITLEBAR_HOST_SEL) ||
+              nodeTouches(n, HOST_SEL.conversationView))
+          ) {
+            shouldFork = true;
+          }
         }
         for (let j = 0; j < rec.removedNodes.length; j += 1) {
           const n = rec.removedNodes[j];
@@ -938,18 +1098,30 @@ export function createWorkbenchModule(): SlateModule {
           ) {
             shouldPerms = true;
           }
+          if (
+            !shouldFork &&
+            (target.matches('div.relative.self-stretch.flex-grow.basis-0.min-h-0') ||
+              nodeTouches(n, 'div.w-full.bg-background.border-b.border-border') ||
+              nodeTouches(n, '[data-testid="fork-banner-deleted-parent"]') ||
+              nodeTouches(n, TITLEBAR_HOST_SEL) ||
+              nodeTouches(n, HOST_SEL.conversationView))
+          ) {
+            shouldFork = true;
+          }
         }
       }
     }
     if (shouldSidecar) scheduleSidecarSync(false);
     if (shouldCode) requestCodeFoldScan(forceCodeImmediate);
     if (shouldPerms) schedulePermissionsSync();
+    if (shouldFork) scheduleForkSync();
   };
 
   const handleRouteChange = (): void => {
     scheduleSidecarSync(false);
     requestCodeFoldScan(true);
     schedulePermissionsSync();
+    scheduleForkSync();
   };
 
   return {
@@ -970,6 +1142,7 @@ export function createWorkbenchModule(): SlateModule {
       scheduleSidecarSync(true);
       requestCodeFoldScan(true);
       schedulePermissionsSync();
+      scheduleForkSync();
       unsubMutation = nextCtx.scheduler.onMutation(MUTATION_ID, handleMutations);
       unsubRoute = nextCtx.scheduler.onRouteChange(ROUTE_ID, handleRouteChange);
       unsubTheme = nextCtx.subscribeTheme(() => {
@@ -1013,6 +1186,7 @@ export function createWorkbenchModule(): SlateModule {
       ctx?.scheduler.cancel(JOB_SIDECAR);
       ctx?.scheduler.cancel(JOB_CODE);
       ctx?.scheduler.cancel(JOB_PERMS);
+      ctx?.scheduler.cancel(JOB_FORK);
       clearCodeThrottleTimer();
       lastCodeScanMs = 0;
       cachedStreaming = false;
@@ -1041,7 +1215,11 @@ export function createWorkbenchModule(): SlateModule {
         rec.card.removeAttribute(ATTR_CODE_FOLDED);
       }
       foldRecords.clear();
-      document.querySelectorAll(`.${CODE_FOLD_BTN_CLASS}`).forEach((el) => el.remove());
+      for (const rec of Array.from(forkPills.values())) {
+        rec.pill.remove();
+      }
+      forkPills.clear();
+      document.querySelectorAll(`.${CODE_FOLD_BTN_CLASS},.${FORK_PILL_CLASS}`).forEach((el) => el.remove());
       for (const attr of [
         ATTR_CODE_STICKY,
         ATTR_CODE_FOLDED,
@@ -1050,6 +1228,7 @@ export function createWorkbenchModule(): SlateModule {
         ATTR_EFFORT,
         ATTR_QUEUED_ACT,
         ATTR_SONAR,
+        ATTR_FORK_HIDDEN,
       ]) {
         document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
       }

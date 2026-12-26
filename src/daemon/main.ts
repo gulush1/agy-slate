@@ -15,6 +15,7 @@ import {
   type UsageRollupPayload,
 } from '../shared/protocol';
 import { CdpSession, discoverCdpPort, isEligibleTarget, listTargets, serializeJsonForEval, type CdpTargetInfo } from './cdp';
+import { createAutoUpdater } from './auto-updater';
 import { createConfigStore } from './config-store';
 import { readLocalFileSafe } from './file-reader';
 import { createFreezeLogWriter } from './freeze-log';
@@ -31,7 +32,7 @@ const PLUGIN_ROOT = path.resolve(DIST_DIR, '..');
 const RUNTIME_PATH = path.join(DIST_DIR, 'runtime.js');
 const META_PATH = path.join(DIST_DIR, 'build-meta.json');
 const CONFIG_PATH = process.env.SLATE_V2_CONFIG_PATH || path.join(PLUGIN_ROOT, 'config.json');
-const PID_PATH = path.join(PLUGIN_ROOT, '.slate-v2.pid');
+const PID_PATH = path.join(PLUGIN_ROOT, '.agy-slate.pid');
 
 interface RuntimeBundle { code: string; codeHash: string; version: string; }
 interface AttachedTarget {
@@ -228,6 +229,11 @@ async function runWatch(): Promise<void> {
   const swarmReader = createSwarmReader();
   const usageRollup = createUsageRollupReader();
   const freezeLog = createFreezeLogWriter(PLUGIN_ROOT);
+  const autoUpdater = createAutoUpdater({
+    rootDir: PLUGIN_ROOT,
+    getAutoUpdateEnabled: () => configStore.read().autoUpdate,
+    log: (m) => console.log(m),
+  });
   const attached = new Map<string, AttachedTarget>();
   let currentBundle = loadRuntimeBundle();
   let shuttingDown = false;
@@ -298,6 +304,14 @@ async function runWatch(): Promise<void> {
           : { id: req.id, ok: false, status: res.status, error: redactSecrets(res.error) };
       } else if (req.method === 'daemon:ping') {
         response = { id: req.id, ok: true, status: 200, data: { version: currentBundle?.version ?? readBuildVersion(), codeHash: currentBundle?.codeHash ?? '', pid: process.pid, targets: attached.size } };
+      } else if (req.method === 'updater:status') {
+        response = { id: req.id, ok: true, status: 200, data: autoUpdater.getStatus() };
+      } else if (req.method === 'updater:check') {
+        const res = await autoUpdater.checkNow({ force: Boolean((req.payload as { force?: unknown } | undefined)?.force) });
+        response = { id: req.id, ok: res.ok, status: res.ok ? 200 : 502, data: autoUpdater.getStatus(), error: res.error ?? undefined };
+      } else if (req.method === 'updater:apply') {
+        const res = await autoUpdater.applyNow();
+        response = { id: req.id, ok: res.ok, status: res.ok ? 200 : 500, data: res, error: res.error ?? undefined };
       } else {
         response = { id: req.id, ok: false, status: 400, error: 'Unknown bridge method' };
       }
@@ -434,7 +448,7 @@ async function runWatch(): Promise<void> {
     }
   };
 
-  const daemonFile = path.join(DIST_DIR, 'slate-v2-daemon.mjs');
+  const daemonFile = path.join(DIST_DIR, 'agy-slate-daemon.mjs');
   const readDaemonHash = (): string => {
     try { return crypto.createHash('sha256').update(fs.readFileSync(daemonFile)).digest('hex'); }
     catch { return ''; }
@@ -444,7 +458,7 @@ async function runWatch(): Promise<void> {
     if (configTimer) clearTimeout(configTimer);
     configTimer = setTimeout(() => { configTimer = null; if (!configStore.isRecentSelfWrite()) void broadcastConfig(configStore.read()); }, RELOAD_DEBOUNCE_MS);
   });
-  const distWatcher = watchDirFile(DIST_DIR, new Set(['runtime.js', 'build-meta.json', 'slate-v2-daemon.mjs']), () => {
+  const distWatcher = watchDirFile(DIST_DIR, new Set(['runtime.js', 'build-meta.json', 'agy-slate-daemon.mjs']), () => {
     if (runtimeTimer) clearTimeout(runtimeTimer);
     runtimeTimer = setTimeout(() => {
       runtimeTimer = null;
@@ -463,6 +477,7 @@ async function runWatch(): Promise<void> {
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
+    autoUpdater.stop();
     clearInterval(pollTimer);
     clearTimeout(warmupTimer);
     if (configTimer) clearTimeout(configTimer);
@@ -476,6 +491,7 @@ async function runWatch(): Promise<void> {
   process.once('SIGTERM', () => { shutdown(); process.exit(0); });
   process.once('exit', () => releasePidLock());
   await syncTargets();
+  autoUpdater.start();
   console.log(`[slate-v2] daemon watching (pid ${process.pid})`);
 }
 

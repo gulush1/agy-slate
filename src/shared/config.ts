@@ -30,6 +30,7 @@ export interface SlateConfig {
   workbench: boolean;
   execViz: boolean;
   memory: boolean;
+  autoUpdate: boolean;
   mascots: MascotSpecies[];
   mascotDozeMs: number;
 }
@@ -62,6 +63,7 @@ type BooleanConfigKey = keyof Pick<
   | 'workbench'
   | 'execViz'
   | 'memory'
+  | 'autoUpdate'
 >;
 
 const BOOLEAN_KEYS: ReadonlyArray<BooleanConfigKey> = [
@@ -80,6 +82,7 @@ const BOOLEAN_KEYS: ReadonlyArray<BooleanConfigKey> = [
   'workbench',
   'execViz',
   'memory',
+  'autoUpdate',
 ];
 
 export const DEFAULT_CONFIG: Readonly<SlateConfig> = Object.freeze<SlateConfig>({
@@ -104,6 +107,7 @@ export const DEFAULT_CONFIG: Readonly<SlateConfig> = Object.freeze<SlateConfig>(
   workbench: true,
   execViz: true,
   memory: true,
+  autoUpdate: true,
   mascots: ['c', 'k'],
   mascotDozeMs: 45000,
 });

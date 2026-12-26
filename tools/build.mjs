@@ -31,7 +31,7 @@ export async function buildProject(rootDir = process.cwd(), options = {}) {
   const version = String(pkg.version);
   const distDir = path.join(rootDir, 'dist');
   const runtimeOut = path.join(distDir, 'runtime.js');
-  const daemonOut = path.join(distDir, 'slate-v2-daemon.mjs');
+  const daemonOut = path.join(distDir, 'agy-slate-daemon.mjs');
   const metaOut = path.join(distDir, 'build-meta.json');
 
   await fs.mkdir(distDir, { recursive: true });
@@ -93,9 +93,9 @@ if (isMain) {
     console.log(formatLintReport(result.lint));
     console.log(`[build] dist/runtime.js: ${result.runtimeBytes} bytes (${(result.runtimeBytes / 1024).toFixed(1)} KB / ${(RUNTIME_BUDGET_BYTES / 1024).toFixed(1)} KB) sha256:${result.codeHash}`);
     if (result.runtimeOnly) {
-      console.log('[build] dist/slate-v2-daemon.mjs: skipped (--runtime-only)');
+      console.log('[build] dist/agy-slate-daemon.mjs: skipped (--runtime-only)');
     } else {
-      console.log(`[build] dist/slate-v2-daemon.mjs: ${result.daemonBytes} bytes (${(result.daemonBytes / 1024).toFixed(1)} KB)`);
+      console.log(`[build] dist/agy-slate-daemon.mjs: ${result.daemonBytes} bytes (${(result.daemonBytes / 1024).toFixed(1)} KB)`);
     }
     console.log(`[build] dist/build-meta.json written (v${result.version})`);
   } catch (err) {
