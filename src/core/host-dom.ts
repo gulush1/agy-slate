@@ -98,7 +98,7 @@ const HOST_MARKER_SEL = `${HOST_SEL.sidebar}, ${HOST_SEL.agentInputBox}, ${HOST_
 const EXCLUDED_ANCHOR_ANCESTOR = `.agy-home, aside, ${HOST_SEL.sidebar}, ${HOST_SEL.sidebarRow}, ${HOST_SEL.subagentTabConversation}, [hidden], [inert], [aria-hidden="true"]`;
 const BUSY_CONTROL_SEL = `${HOST_SEL.inputCancelButton}, ${HOST_SEL.stopButton}`;
 const SLASH_MENU_SEL = tid('slash-command-menu');
-const SLASH_OPTION_SEL = `:is(${SLASH_MENU_SEL},[data-mention-menu],[role="listbox"]) [role="option"],${SLASH_MENU_SEL} [role="menuitem"]`;
+const SLASH_OPTION_SEL = `:is(${SLASH_MENU_SEL},[data-mention-menu]) [role="option"],${SLASH_MENU_SEL} [role="menuitem"]`;
 const SLASH_DECORATOR_SEL = '[data-lexical-decorator="true"], [data-beautiful-mention], [contenteditable="false"]';
 const ATTR_SILENT_SLASH = 'data-slate-v2-silent-slash';
 const EXCLUDED_CASCADE_ANCESTOR = `${HOST_SEL.subagentTabConversation}, ${HOST_SEL.autoscrollViewport}`;
@@ -110,6 +110,7 @@ const SLASH_WAIT_MS = 1200;
 const SLASH_CHIP_WAIT_MS = 450;
 
 let cachedStoreRef: RefBox<HostReduxStore> | null = null;
+let slashCommandInFlight: Promise<boolean> | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -415,8 +416,9 @@ function findSlashOption(command: string): HTMLElement | null {
     const labelEl = opt.querySelector<HTMLElement>('[data-testid="menu-option-label"]');
     const row = labelEl?.parentElement ?? opt.querySelector<HTMLElement>(':scope > div') ?? opt;
     if (
-      row.getAttribute('aria-disabled') === 'true' ||
-      row.getAttribute('data-testid') === 'menu-category-row'
+      opt.closest('[aria-disabled="true"], [data-testid="menu-category-row"]') !== null ||
+      row.closest('[aria-disabled="true"], [data-testid="menu-category-row"]') !== null ||
+      (labelEl !== null && labelEl.closest('[aria-disabled="true"], [data-testid="menu-category-row"]') !== null)
     ) {
       continue;
     }
@@ -438,10 +440,11 @@ function waitForSlashOption(command: string): Promise<HTMLElement | null> {
   if (immediate) return Promise.resolve(immediate);
   return new Promise((resolve) => {
     let settled = false;
+    let timer = 0;
     const finish = (el: HTMLElement | null): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       observer.disconnect();
       resolve(el);
     };
@@ -449,37 +452,38 @@ function waitForSlashOption(command: string): Promise<HTMLElement | null> {
       const hit = findSlashOption(command);
       if (hit) finish(hit);
     });
-    const timer = setTimeout(() => finish(null), SLASH_WAIT_MS);
     observer.observe(document.body, { childList: true, subtree: true });
+    timer = window.setTimeout(() => finish(null), SLASH_WAIT_MS);
   });
 }
 
-function hasSlashChip(editor: HTMLElement): boolean {
-  return editor.querySelector(SLASH_DECORATOR_SEL) !== null;
+function countSlashChips(editor: HTMLElement): number {
+  return editor.querySelectorAll(SLASH_DECORATOR_SEL).length;
 }
 
-function waitForSlashChip(editor: HTMLElement): Promise<boolean> {
-  if (hasSlashChip(editor)) return Promise.resolve(true);
+function waitForSlashChip(editor: HTMLElement, prevCount: number): Promise<boolean> {
+  if (countSlashChips(editor) > prevCount) return Promise.resolve(true);
   return new Promise((resolve) => {
     let settled = false;
+    let timer = 0;
     const finish = (ok: boolean): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       observer.disconnect();
       resolve(ok);
     };
     const observer = new MutationObserver(() => {
-      if (hasSlashChip(editor)) finish(true);
+      if (countSlashChips(editor) > prevCount) finish(true);
     });
-    const timer = setTimeout(() => finish(hasSlashChip(editor)), SLASH_CHIP_WAIT_MS);
     observer.observe(editor, { childList: true, subtree: true });
+    timer = window.setTimeout(() => finish(countSlashChips(editor) > prevCount), SLASH_CHIP_WAIT_MS);
   });
 }
 
 function findEnabledSendButton(scope: ParentNode): HTMLButtonElement | null {
   const btn = findFirstVisible(HOST_SEL.sendButton, scope) as HTMLButtonElement | null;
-  return btn && !btn.disabled ? btn : null;
+  return btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true' ? btn : null;
 }
 
 function waitForEnabledSendButton(scope: ParentNode): Promise<HTMLButtonElement | null> {
@@ -487,10 +491,11 @@ function waitForEnabledSendButton(scope: ParentNode): Promise<HTMLButtonElement 
   if (existing) return Promise.resolve(existing);
   return new Promise((resolve) => {
     let settled = false;
+    let timer = 0;
     const finish = (btn: HTMLButtonElement | null): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       observer.disconnect();
       resolve(btn);
     };
@@ -498,19 +503,33 @@ function waitForEnabledSendButton(scope: ParentNode): Promise<HTMLButtonElement 
       const hit = findEnabledSendButton(scope);
       if (hit) finish(hit);
     });
-    const timer = setTimeout(() => finish(findEnabledSendButton(scope)), 300);
     const root = scope instanceof Element ? scope : document.body;
     observer.observe(root, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['disabled'],
+      attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'class', 'style'],
     });
+    timer = window.setTimeout(() => finish(findEnabledSendButton(scope)), 300);
   });
 }
 
-function clearComposerEditor(editor: HTMLElement): void {
+function readEditorText(editor: HTMLElement): string {
+  return editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement
+    ? editor.value
+    : (editor.textContent ?? '');
+}
+
+function clearComposerEditorIfOwned(editor: HTMLElement, expectedCmd: string): void {
   try {
+    const current = readEditorText(editor).trim();
+    if (
+      current.length > 0 &&
+      current !== expectedCmd &&
+      normalizeSlashName(current) !== normalizeSlashName(expectedCmd)
+    ) {
+      return;
+    }
     editor.focus({ preventScroll: true });
     document.execCommand('selectAll', false);
     document.execCommand('delete', false);
@@ -519,20 +538,17 @@ function clearComposerEditor(editor: HTMLElement): void {
   }
 }
 
-export async function insertSlashCommand(
-  command: string,
+async function runInsertSlashCommand(
+  cmd: string,
   opts?: { quote?: string; autoSubmit?: boolean; silent?: boolean },
 ): Promise<boolean> {
-  const cmd = command.trim();
-  if (!cmd) return false;
+  if (opts?.autoSubmit && isHostStreaming()) return false;
   const cv = document.querySelector(HOST_SEL.conversationView) ?? document;
   const editor = findFirstVisible(`${HOST_SEL.lexicalEditor}, [contenteditable="true"], textarea`, cv);
   if (!editor) return false;
-  const existing =
-    editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement
-      ? editor.value
-      : (editor.textContent ?? '');
-  if (existing.trim().length > 0) return false;
+  const existing = readEditorText(editor);
+  const initialChipCount = countSlashChips(editor);
+  if (existing.trim().length > 0 || initialChipCount > 0) return false;
 
   const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const silent = opts?.silent ?? Boolean(opts?.autoSubmit);
@@ -556,13 +572,13 @@ export async function insertSlashCommand(
     }
     const option = await waitForSlashOption(cmd);
     if (!option) {
-      clearComposerEditor(editor);
+      clearComposerEditorIfOwned(editor, cmd);
       return false;
     }
     option.click();
-    const chipInserted = await waitForSlashChip(editor);
+    const chipInserted = await waitForSlashChip(editor, initialChipCount);
     if (!chipInserted) {
-      clearComposerEditor(editor);
+      clearComposerEditorIfOwned(editor, cmd);
       return false;
     }
     const quote = opts?.quote?.trim().slice(0, MAX_QUOTE_LEN) ?? '';
@@ -578,11 +594,11 @@ export async function insertSlashCommand(
     if (opts?.autoSubmit) {
       const sendBtn = await waitForEnabledSendButton(cv);
       if (!sendBtn) {
-        clearComposerEditor(editor);
+        clearComposerEditorIfOwned(editor, cmd);
         return false;
       }
       sendBtn.click();
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      await new Promise((r) => window.setTimeout(r, 32));
     }
     return true;
   } finally {
@@ -595,4 +611,20 @@ export async function insertSlashCommand(
       document.documentElement.removeAttribute(ATTR_SILENT_SLASH);
     }
   }
+}
+
+export function insertSlashCommand(
+  command: string,
+  opts?: { quote?: string; autoSubmit?: boolean; silent?: boolean },
+): Promise<boolean> {
+  const cmd = command.trim();
+  if (!cmd) return Promise.resolve(false);
+  if (slashCommandInFlight !== null) return slashCommandInFlight;
+  const run = runInsertSlashCommand(cmd, opts).finally(() => {
+    if (slashCommandInFlight === run) {
+      slashCommandInFlight = null;
+    }
+  });
+  slashCommandInFlight = run;
+  return run;
 }
