@@ -113,8 +113,6 @@
     max-width: min(860px, calc(100vw - 48px));
     height: min(640px, calc(100vh - 72px));
     max-height: min(640px, calc(100vh - 72px));
-    display: flex;
-    flex-direction: column;
     & .sl-dialog-body {
       display: flex;
       flex-direction: column;
@@ -126,10 +124,11 @@
     max-height: min(88vh, 840px);
   }
   &[data-full="1"] {
-    max-width: calc(100vw - 24px);
     width: calc(100vw - 24px);
-    height: calc(100vh - 24px);
-    max-height: calc(100vh - 24px);
+    max-width: calc(100vw - 24px);
+    height: calc(100vh - 62px);
+    max-height: calc(100vh - 62px);
+    margin-top: 30px;
   }
 }
 
