@@ -605,6 +605,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
           const dur = Math.max(0, Math.round(e.duration || 0));
           if (dur < 24 && delayMs < 14) continue;
           const paintMs = Math.max(0, dur - delayMs - procMs);
+          if (paintMs > 10_000) continue;
           const tgt = describeTarget(e.target);
           const slate = buildSlateAttribution(startTime - 4, startTime + (e.duration || 0) + 16);
           const ev: FreezeEvent = {
