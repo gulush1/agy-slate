@@ -231,13 +231,13 @@ export function createPulseModule(): SlateModule {
         copyCompactFallback(ctx);
         return;
       }
-      const inserted = await insertSlashCommand('/compact', { autoSubmit: true });
+      if (ctx.portal.getActive() === 'pulse') {
+        ctx.portal.close();
+      }
+      const inserted = await insertSlashCommand('/compact', { autoSubmit: true, silent: true });
       if (destroyed) return;
       if (inserted) {
         compactNotice = null;
-        if (ctx.portal.getActive() === 'pulse') {
-          ctx.portal.close();
-        }
       } else {
         copyCompactFallback(ctx);
       }

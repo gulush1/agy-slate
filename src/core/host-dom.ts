@@ -99,12 +99,15 @@ const EXCLUDED_ANCHOR_ANCESTOR = `.agy-home, aside, ${HOST_SEL.sidebar}, ${HOST_
 const BUSY_CONTROL_SEL = `${HOST_SEL.inputCancelButton}, ${HOST_SEL.stopButton}`;
 const SLASH_MENU_SEL = tid('slash-command-menu');
 const SLASH_OPTION_SEL = `:is(${SLASH_MENU_SEL},[data-mention-menu],[role="listbox"]) [role="option"],${SLASH_MENU_SEL} [role="menuitem"]`;
+const SLASH_DECORATOR_SEL = '[data-lexical-decorator="true"], [data-beautiful-mention], [contenteditable="false"]';
+const ATTR_SILENT_SLASH = 'data-slate-v2-silent-slash';
 const EXCLUDED_CASCADE_ANCESTOR = `${HOST_SEL.subagentTabConversation}, ${HOST_SEL.autoscrollViewport}`;
 const CHAT_ROUTE_RE = /(?:^|\/)c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/|$)/i;
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_STORE_BFS_NODES = 5000;
 const MAX_QUOTE_LEN = 1200;
-const SLASH_WAIT_MS = 420;
+const SLASH_WAIT_MS = 1200;
+const SLASH_CHIP_WAIT_MS = 450;
 
 let cachedStoreRef: RefBox<HostReduxStore> | null = null;
 
@@ -398,15 +401,33 @@ export function findComposerCardAnchor(): HTMLElement | null {
   return findFirstVisible(HOST_SEL.composerCard) ?? findFirstVisible(HOST_SEL.agentInputBox);
 }
 
+function normalizeSlashName(raw: string): string {
+  return raw.trim().replace(/^\/+/, '').toLowerCase();
+}
+
 function findSlashOption(command: string): HTMLElement | null {
-  const target = command.toLowerCase();
+  const target = normalizeSlashName(command);
+  if (!target) return null;
   const options = document.querySelectorAll<HTMLElement>(SLASH_OPTION_SEL);
   for (let i = 0; i < options.length; i += 1) {
     const opt = options[i];
     if (!opt) continue;
-    const text = (opt.textContent ?? '').trim().toLowerCase();
-    if (text === target || text.startsWith(`${target} `) || text.startsWith(`${target}\n`) || text.includes(target)) {
-      return opt;
+    const labelEl = opt.querySelector<HTMLElement>('[data-testid="menu-option-label"]');
+    const row = labelEl?.parentElement ?? opt.querySelector<HTMLElement>(':scope > div') ?? opt;
+    if (
+      row.getAttribute('aria-disabled') === 'true' ||
+      row.getAttribute('data-testid') === 'menu-category-row'
+    ) {
+      continue;
+    }
+    if (labelEl) {
+      const labelNorm = normalizeSlashName(labelEl.textContent ?? '');
+      if (labelNorm === target) return row;
+      continue;
+    }
+    const text = normalizeSlashName(opt.textContent ?? '');
+    if (text === target || text.startsWith(`${target} `) || text.startsWith(`${target}\n`)) {
+      return row;
     }
   }
   return null;
@@ -433,9 +454,74 @@ function waitForSlashOption(command: string): Promise<HTMLElement | null> {
   });
 }
 
+function hasSlashChip(editor: HTMLElement): boolean {
+  return editor.querySelector(SLASH_DECORATOR_SEL) !== null;
+}
+
+function waitForSlashChip(editor: HTMLElement): Promise<boolean> {
+  if (hasSlashChip(editor)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve(ok);
+    };
+    const observer = new MutationObserver(() => {
+      if (hasSlashChip(editor)) finish(true);
+    });
+    const timer = setTimeout(() => finish(hasSlashChip(editor)), SLASH_CHIP_WAIT_MS);
+    observer.observe(editor, { childList: true, subtree: true });
+  });
+}
+
+function findEnabledSendButton(scope: ParentNode): HTMLButtonElement | null {
+  const btn = findFirstVisible(HOST_SEL.sendButton, scope) as HTMLButtonElement | null;
+  return btn && !btn.disabled ? btn : null;
+}
+
+function waitForEnabledSendButton(scope: ParentNode): Promise<HTMLButtonElement | null> {
+  const existing = findEnabledSendButton(scope);
+  if (existing) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (btn: HTMLButtonElement | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve(btn);
+    };
+    const observer = new MutationObserver(() => {
+      const hit = findEnabledSendButton(scope);
+      if (hit) finish(hit);
+    });
+    const timer = setTimeout(() => finish(findEnabledSendButton(scope)), 300);
+    const root = scope instanceof Element ? scope : document.body;
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+  });
+}
+
+function clearComposerEditor(editor: HTMLElement): void {
+  try {
+    editor.focus({ preventScroll: true });
+    document.execCommand('selectAll', false);
+    document.execCommand('delete', false);
+  } catch {
+    void 0;
+  }
+}
+
 export async function insertSlashCommand(
   command: string,
-  opts?: { quote?: string; autoSubmit?: boolean },
+  opts?: { quote?: string; autoSubmit?: boolean; silent?: boolean },
 ): Promise<boolean> {
   const cmd = command.trim();
   if (!cmd) return false;
@@ -447,40 +533,66 @@ export async function insertSlashCommand(
       ? editor.value
       : (editor.textContent ?? '');
   if (existing.trim().length > 0) return false;
-  editor.focus();
-  let inserted = false;
+
+  const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const silent = opts?.silent ?? Boolean(opts?.autoSubmit);
+  if (silent) {
+    document.documentElement.setAttribute(ATTR_SILENT_SLASH, '1');
+  }
   try {
-    document.execCommand('selectAll', false);
-    inserted = document.execCommand('insertText', false, cmd);
-  } catch {
-    inserted = false;
-  }
-  if (!inserted) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(cmd).catch(() => void 0);
-    }
-    return false;
-  }
-  const option = await waitForSlashOption(cmd);
-  if (option) {
-    (option.querySelector<HTMLElement>(':scope > div') ?? option).click();
-  }
-  const quote = opts?.quote?.trim().slice(0, MAX_QUOTE_LEN) ?? '';
-  if (quote) {
-    await new Promise((r) => setTimeout(r, 32));
-    editor.focus();
+    editor.focus({ preventScroll: true });
+    let inserted = false;
     try {
-      document.execCommand('insertText', false, ` ${quote}`);
+      document.execCommand('selectAll', false);
+      inserted = document.execCommand('insertText', false, cmd);
     } catch {
-      void 0;
+      inserted = false;
     }
-  }
-  if (opts?.autoSubmit) {
-    await new Promise((r) => setTimeout(r, 48));
-    const sendBtn = findFirstVisible(HOST_SEL.sendButton, cv) as HTMLButtonElement | null;
-    if (sendBtn && !sendBtn.disabled) {
+    if (!inserted) {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(cmd).catch(() => void 0);
+      }
+      return false;
+    }
+    const option = await waitForSlashOption(cmd);
+    if (!option) {
+      clearComposerEditor(editor);
+      return false;
+    }
+    option.click();
+    const chipInserted = await waitForSlashChip(editor);
+    if (!chipInserted) {
+      clearComposerEditor(editor);
+      return false;
+    }
+    const quote = opts?.quote?.trim().slice(0, MAX_QUOTE_LEN) ?? '';
+    if (quote) {
+      await new Promise((r) => setTimeout(r, 24));
+      editor.focus({ preventScroll: true });
+      try {
+        document.execCommand('insertText', false, ` ${quote}`);
+      } catch {
+        void 0;
+      }
+    }
+    if (opts?.autoSubmit) {
+      const sendBtn = await waitForEnabledSendButton(cv);
+      if (!sendBtn) {
+        clearComposerEditor(editor);
+        return false;
+      }
       sendBtn.click();
+      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    }
+    return true;
+  } finally {
+    if (silent) {
+      if (prevActive && prevActive !== editor && prevActive.isConnected) {
+        editor.blur();
+      } else if (!prevActive || prevActive === document.body) {
+        editor.blur();
+      }
+      document.documentElement.removeAttribute(ATTR_SILENT_SLASH);
     }
   }
-  return true;
 }

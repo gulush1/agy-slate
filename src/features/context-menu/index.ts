@@ -145,7 +145,7 @@ export function createContextMenuModule(): SlateModule {
     if (!ctx) return;
     const runtime = ctx;
     const autoSubmit = cmd === '/compact' || cmd === '/learn';
-    void insertSlashCommand(cmd, { quote, autoSubmit }).then((ok) => {
+    void insertSlashCommand(cmd, { quote, autoSubmit, silent: autoSubmit }).then((ok) => {
       if (!ok) {
         runtime.showToast(t(runtime.getLanguage(), 'menu.composerBusy'), 'warning');
       }
