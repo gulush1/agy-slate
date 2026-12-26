@@ -372,7 +372,7 @@
   overscroll-behavior: contain;
 }
 
-:is(.sl-scroll, .sl-md-toc, .sl-md-scroller, .sl-dialog-body, .sl-popover) {
+:is(.sl-scroll, .sl-md-scroller, .sl-dialog-body, .sl-popover) {
   &::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -1518,13 +1518,17 @@
   padding: var(--sl-s-3);
   border-right: 1px solid var(--sl-bd-subtle);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  &::-webkit-scrollbar { display: none; }
 }
 
 .sl-md-toc-item {
   display: block;
+  flex: 0 0 auto;
   width: 100%;
   padding: var(--sl-s-1) var(--sl-s-2);
   border: 0;
@@ -1538,25 +1542,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-}
-
-.sl-md-toc-item[data-level="2"] {
-  padding-left: var(--sl-s-3);
-}
-
-.sl-md-toc-item[data-level="3"],
-.sl-md-toc-item[data-level="4"] {
-  padding-left: var(--sl-s-5);
-}
-
-.sl-md-toc-item:hover {
-  background: var(--sl-surface-hover);
-  color: var(--sl-fg);
-}
-
-.sl-md-toc-item[data-active="1"] {
-  background: var(--sl-surface-active);
-  color: var(--sl-fg);
+  &[data-level="2"] { padding-left: var(--sl-s-3); }
+  &[data-level="3"], &[data-level="4"] { padding-left: var(--sl-s-5); }
+  &:hover { background: var(--sl-surface-hover); color: var(--sl-fg); }
+  &[data-active="1"] { background: var(--sl-surface-active); color: var(--sl-fg); }
 }
 
 .sl-md-scroller {
