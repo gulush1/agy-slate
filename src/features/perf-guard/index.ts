@@ -33,14 +33,14 @@ const SIDEBAR_PREARM_EXCLUDE_SEL =
   '[data-testid="conversation-kebab"], .agy-row-actions, input, textarea, [contenteditable="true"]';
 
 const WF_PRIORITY_TAIL = 4;
-const WF_BATCH_LIMIT_VEIL = 4;
-const WF_BATCH_LIMIT_LIVE = 3;
+const WF_BATCH_LIMIT_VEIL = 3;
+const WF_BATCH_LIMIT_LIVE = 1;
 const WF_BATCH_COOLDOWN_MS = 40;
 const WF_CLICK_COOLDOWN_MS = 250;
 const WF_MAX_CLICKS = 8;
 const VEIL_SETTLE_MS = 16;
 const VEIL_POLL_MS = 16;
-const VEIL_MAX_MS = 180;
+const VEIL_MAX_MS = 380;
 const WHEEL_GUARD_MS = 135;
 const WHEEL_GUARD_MOVE_PX = 2;
 const PASSIVE_OPT: AddEventListenerOptions = { passive: true };

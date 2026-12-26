@@ -429,13 +429,13 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     }
   };
 
-  const armProbe = (act: string, target: unknown): void => {
-    if (isPaused() || typeof requestAnimationFrame !== 'function') return;
+  const armProbe = (act: string, ev: Event): void => {
+    if (ev.isTrusted === false || isPaused() || typeof requestAnimationFrame !== 'function') return;
     const now = readPerfNow();
     probeUntil = now + PROBE_BURST_MS;
     lastAct = act;
     lastActTs = now;
-    lastTgt = describeTarget(target);
+    lastTgt = describeTarget(ev.target);
     burstDrops = 0;
     if (probeRaf === 0) {
       probePrev = 0;
@@ -444,19 +444,19 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
   };
 
   const onWheel = (ev: Event): void => {
-    armProbe('wheel', ev.target);
+    armProbe('wheel', ev);
   };
 
   const onPointerDown = (ev: Event): void => {
-    armProbe('pointerdown', ev.target);
+    armProbe('pointerdown', ev);
   };
 
   const onClick = (ev: Event): void => {
-    armProbe('click', ev.target);
+    armProbe('click', ev);
   };
 
   const onKeyDown = (ev: Event): void => {
-    armProbe('keydown', ev.target);
+    armProbe('keydown', ev);
   };
 
   const onWindowBlur = (): void => {
