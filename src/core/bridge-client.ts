@@ -115,7 +115,7 @@ export function createBridgeClient(): BridgeClient {
 
   const readUsageRollup = (
     payload?: UsageRollupPayload,
-  ): Promise<BridgeResponse<HomeUsageRollup>> => call<HomeUsageRollup>('usage:rollup', payload, 15_000);
+  ): Promise<BridgeResponse<HomeUsageRollup>> => call<HomeUsageRollup>('usage:rollup', payload, 30_000);
 
   const readLocalFile = (payload: FileReadPayload): Promise<BridgeResponse<FileReadResult>> =>
     call<FileReadResult>('file:read', payload);

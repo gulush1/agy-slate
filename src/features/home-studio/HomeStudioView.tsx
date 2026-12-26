@@ -30,6 +30,27 @@ const RANGE_KEYS: ReadonlyArray<{ days: RangeDays; key: string }> = [
 ];
 
 const EMPTY_TIP: TooltipState = { shown: false, text: '', x: 0, y: 0 };
+const CACHE_KEY_PREFIX = 'sv2:hs:';
+const MAX_RETRIES = 5;
+
+function readCachedRollup(rangeDays: RangeDays): HomeUsageRollup | null {
+  try {
+    const raw = sessionStorage.getItem(`${CACHE_KEY_PREFIX}${rangeDays}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as HomeUsageRollup;
+    return parsed && Array.isArray(parsed.daily) && Array.isArray(parsed.models) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedRollup(rangeDays: RangeDays, data: HomeUsageRollup): void {
+  try {
+    sessionStorage.setItem(`${CACHE_KEY_PREFIX}${rangeDays}`, JSON.stringify(data));
+  } catch {
+    void 0;
+  }
+}
 
 function formatCount(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '—';
@@ -93,32 +114,65 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
 
   const [tab, setTab] = useState<StudioTab>('overview');
   const [rangeDays, setRangeDays] = useState<RangeDays>(0);
-  const [rollup, setRollup] = useState<HomeUsageRollup | null>(null);
+  const [rollup, setRollup] = useState<HomeUsageRollup | null>(() => readCachedRollup(0));
   const [loading, setLoading] = useState<boolean>(true);
   const [showAllModels, setShowAllModels] = useState<boolean>(false);
   const [tip, setTip] = useState<TooltipState>(EMPTY_TIP);
 
   useEffect(() => {
     let active = true;
+    let retryTimer = 0;
+    let settled = false;
     reqSeqRef.current += 1;
     const seq = reqSeqRef.current;
+    const cached = readCachedRollup(rangeDays);
+    if (cached) setRollup(cached);
     setLoading(true);
     setTip(EMPTY_TIP);
-    void bridge.readUsageRollup({ rangeDays }).then(
-      (res) => {
-        if (!active || seq !== reqSeqRef.current) return;
+
+    const retry = (attempt: number): void => {
+      if (attempt < MAX_RETRIES) {
+        retryTimer = window.setTimeout(() => {
+          retryTimer = 0;
+          load(attempt + 1);
+        }, 1500 * (attempt + 1));
+      } else {
         setLoading(false);
-        if (res.ok && res.data) {
-          setRollup(res.data);
-        }
-      },
-      () => {
-        if (!active || seq !== reqSeqRef.current) return;
-        setLoading(false);
-      },
-    );
+      }
+    };
+
+    const load = (attempt: number): void => {
+      void bridge.readUsageRollup({ rangeDays }).then(
+        (res) => {
+          if (!active || seq !== reqSeqRef.current) return;
+          if (res.ok && res.data) {
+            settled = true;
+            setLoading(false);
+            setRollup(res.data);
+            writeCachedRollup(rangeDays, res.data);
+            return;
+          }
+          retry(attempt);
+        },
+        () => {
+          if (!active || seq !== reqSeqRef.current) return;
+          retry(attempt);
+        },
+      );
+    };
+
+    const onFocus = (): void => {
+      if (active && !settled && retryTimer === 0) {
+        load(0);
+      }
+    };
+
+    window.addEventListener('focus', onFocus);
+    load(0);
     return () => {
       active = false;
+      window.removeEventListener('focus', onFocus);
+      if (retryTimer !== 0) window.clearTimeout(retryTimer);
     };
   }, [bridge, rangeDays]);
 
