@@ -33,8 +33,9 @@ const SIDEBAR_PREARM_EXCLUDE_SEL =
   '[data-testid="conversation-kebab"], .agy-row-actions, input, textarea, [contenteditable="true"]';
 
 const WF_PRIORITY_TAIL = 4;
-const WF_BATCH_LIMIT_VEIL = 3;
+const WF_BATCH_LIMIT_VEIL = 2;
 const WF_BATCH_LIMIT_LIVE = 1;
+const WF_SLICE_BUDGET_MS = 5;
 const WF_BATCH_COOLDOWN_MS = 40;
 const WF_CLICK_COOLDOWN_MS = 250;
 const WF_MAX_CLICKS = 8;
@@ -1031,6 +1032,7 @@ export function createPerfGuardModule(): SlateModule {
           const batchLimit = isChatVeilActive() ? WF_BATCH_LIMIT_VEIL : WF_BATCH_LIMIT_LIVE;
           const now = Date.now();
           let clicked = 0;
+          const loopStart = performance.now();
           for (const btn of candidates) {
             if (!btn.isConnected) continue;
             const expanded = attr(btn, ARIA_EXP);
@@ -1046,6 +1048,10 @@ export function createPerfGuardModule(): SlateModule {
             if (rem > 0) {
               if (retryMs === 0 || rem < retryMs) retryMs = rem;
               continue;
+            }
+            if (clicked > 0 && performance.now() - loopStart >= WF_SLICE_BUDGET_MS) {
+              hasMore = true;
+              break;
             }
             if (clicked >= batchLimit) {
               hasMore = true;

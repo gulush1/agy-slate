@@ -21,6 +21,7 @@ import { createPortal, type OverlayId } from '../ui/portal';
 import primitivesCss from '../ui/primitives.css';
 import { createBridgeClient } from './bridge-client';
 import { createFreezeRecorder } from './freeze-recorder';
+import { HOST_ACCEL_GLOBAL, SLATE_FOCUS_EXEMPT, installHostAccel, type HostAccelHandle } from './host-accel';
 import { detectHostLightTheme, isAllowedHostUrl, isAntigravityHostPage } from './host-dom';
 import { ModuleRegistry, type RuntimeContext, type RuntimeEventBus, type RuntimeEventName } from './module';
 import { createPulseStore } from './pulse-store';
@@ -31,25 +32,26 @@ const CHROME_STYLE_ID = 'slate-v2-chrome';
 const OVERLAYS_STYLE_ID = 'slate-v2-overlays';
 const FEATURES_STYLE_ID = 'slate-v2-features';
 
-const ROOT_ATTRS = [
-  'data-slate-v2',
-  'data-slate-v2-theme',
-  'data-slate-v2-density',
-  'data-slate-v2-corners',
-  'data-slate-v2-serif',
-  'data-slate-v2-sidebar',
-  'data-slate-v2-sb-compact',
-  'data-slate-v2-overview',
-  'data-slate-v2-unfold',
-  'data-slate-v2-focus',
-  'data-slate-v2-tables',
-  'data-slate-v2-composer',
-  'data-slate-v2-pulse',
-  'data-slate-v2-home',
-  'data-slate-v2-perf',
-  'data-slate-v2-win-blur',
-  'data-slate-v2-ov-stealth',
-  'data-slate-v2-chat-veil',
+const ROOT_PFX = 'data-slate-v2';
+const ROOT_SUFFIXES = [
+  '',
+  '-theme',
+  '-density',
+  '-corners',
+  '-serif',
+  '-sidebar',
+  '-sb-compact',
+  '-overview',
+  '-unfold',
+  '-focus',
+  '-tables',
+  '-composer',
+  '-pulse',
+  '-home',
+  '-perf',
+  '-win-blur',
+  '-ov-stealth',
+  '-chat-veil',
 ] as const;
 
 const THEME_ATTR_FILTER = ['class', 'style', 'data-theme', 'data-agy-theme'];
@@ -105,47 +107,49 @@ function readWindowActive(): boolean {
   return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
 }
 
-function setAttrIfChanged(root: HTMLElement, name: string, value: string): void {
+function setRootAttr(root: HTMLElement, suffix: string, value: string): void {
+  const name = ROOT_PFX + suffix;
   if (root.getAttribute(name) !== value) root.setAttribute(name, value);
 }
 
-function syncWinBlurAttr(windowActive: boolean): void {
-  const root = document.documentElement;
-  if (!windowActive) {
-    setAttrIfChanged(root, 'data-slate-v2-win-blur', '1');
-  } else if (root.hasAttribute('data-slate-v2-win-blur')) {
-    root.removeAttribute('data-slate-v2-win-blur');
+function toggleRootFlag(root: HTMLElement, suffix: string, on: boolean): void {
+  const name = ROOT_PFX + suffix;
+  if (on) {
+    if (root.getAttribute(name) !== '1') root.setAttribute(name, '1');
+  } else if (root.hasAttribute(name)) {
+    root.removeAttribute(name);
   }
+}
+
+function syncWinBlurAttr(windowActive: boolean): void {
+  toggleRootFlag(document.documentElement, '-win-blur', !windowActive);
 }
 
 function syncRootAttrs(config: SlateConfig, isLight: boolean, windowActive: boolean): void {
   const root = document.documentElement;
-  setAttrIfChanged(root, 'data-slate-v2', '1');
-  setAttrIfChanged(root, 'data-slate-v2-theme', isLight ? 'light' : 'dark');
-  setAttrIfChanged(root, 'data-slate-v2-density', config.density);
-  setAttrIfChanged(root, 'data-slate-v2-corners', config.cornerStyle);
-  setAttrIfChanged(root, 'data-slate-v2-serif', config.chatFont === 'serif' ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-sidebar', config.sidebarPolish ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-sb-compact', config.sidebarCompact ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-overview', config.flatOverview ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-unfold', config.alwaysOpenChat ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-focus', config.suppressFocusRing ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-tables', config.cleanTables ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-composer', config.claudeComposer ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-pulse', config.pulse ? '1' : '0');
-  setAttrIfChanged(root, 'data-slate-v2-home', config.homeLayout);
-  if (config.perfGuard) {
-    setAttrIfChanged(root, 'data-slate-v2-perf', '1');
-  } else if (root.hasAttribute('data-slate-v2-perf')) {
-    root.removeAttribute('data-slate-v2-perf');
-  }
+  const b = (v: boolean): string => (v ? '1' : '0');
+  setRootAttr(root, '', '1');
+  setRootAttr(root, '-theme', isLight ? 'light' : 'dark');
+  setRootAttr(root, '-density', config.density);
+  setRootAttr(root, '-corners', config.cornerStyle);
+  setRootAttr(root, '-serif', b(config.chatFont === 'serif'));
+  setRootAttr(root, '-sidebar', b(config.sidebarPolish));
+  setRootAttr(root, '-sb-compact', b(config.sidebarCompact));
+  setRootAttr(root, '-overview', b(config.flatOverview));
+  setRootAttr(root, '-unfold', b(config.alwaysOpenChat));
+  setRootAttr(root, '-focus', b(config.suppressFocusRing));
+  setRootAttr(root, '-tables', b(config.cleanTables));
+  setRootAttr(root, '-composer', b(config.claudeComposer));
+  setRootAttr(root, '-pulse', b(config.pulse));
+  setRootAttr(root, '-home', config.homeLayout);
+  toggleRootFlag(root, '-perf', config.perfGuard);
   syncWinBlurAttr(windowActive);
 }
 
 function clearRootAttrs(): void {
   const root = document.documentElement;
-  for (const attr of ROOT_ATTRS) {
-    root.removeAttribute(attr);
+  for (const suffix of ROOT_SUFFIXES) {
+    root.removeAttribute(ROOT_PFX + suffix);
   }
 }
 
@@ -191,7 +195,10 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
     return null;
   }
   cancelPendingBoot();
-  if (!isAntigravityHostPage()) return null;
+  if (!isAntigravityHostPage()) {
+    (window as unknown as Record<string, Partial<HostAccelHandle> | undefined>)[HOST_ACCEL_GLOBAL]?.destroy?.();
+    return null;
+  }
 
   const win = window as unknown as Record<string, unknown>;
   const resolvedHash = codeHash ?? '';
@@ -225,6 +232,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   const overlaysStyle = injectStyle(OVERLAYS_STYLE_ID, hostOverlaysCss);
   const featuresStyle = injectStyle(FEATURES_STYLE_ID, hostFeaturesCss);
   syncRootAttrs(config, isLight, windowActive);
+  const hostAccel = installHostAccel(config.perfGuard);
 
   const scheduler = createDomScheduler();
   const bridge = createBridgeClient();
@@ -267,6 +275,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
     localWriteSeq += 1;
     config = mergeConfig(config, patch);
     syncRootAttrs(config, isLight, windowActive);
+    hostAccel.setEnabled(config.perfGuard);
     portal.syncHostState(isLight, config.density, config.cornerStyle);
     registry.sync(config, ctx);
     if (config.density !== prevDensity || config.cornerStyle !== prevCorners) {
@@ -372,6 +381,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   };
 
   document.addEventListener('visibilitychange', onVisibilityChange);
+  (onFocus as unknown as Record<symbol, boolean>)[SLATE_FOCUS_EXEMPT] = true;
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
 
@@ -428,6 +438,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       chromeStyle.remove();
       overlaysStyle.remove();
       featuresStyle.remove();
+      hostAccel.destroy();
       clearRootAttrs();
       configListeners.clear();
       themeListeners.clear();
@@ -443,9 +454,10 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
 }
 
 if (isAllowedHostUrl()) {
+  const win = window as unknown as Record<string, unknown>;
+  const init = win.__SLATE_V2_INIT__ as SlateInitPayload | undefined;
+  installHostAccel(init?.config?.perfGuard !== false);
   if (document.body) {
-    const win = window as unknown as Record<string, unknown>;
-    const init = win.__SLATE_V2_INIT__ as SlateInitPayload | undefined;
     bootSlateV2(init?.config, init?.codeHash);
   } else {
     scheduleBootOnReady();

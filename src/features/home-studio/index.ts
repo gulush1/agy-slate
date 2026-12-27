@@ -5,104 +5,97 @@ import type { SlateConfig } from '../../shared/config';
 import tokensCss from '../../tokens/tokens.css';
 import primitivesCss from '../../ui/primitives.css';
 import { attachSlateShadowStyles } from '../../ui/shadow-styles';
+import { DITHER_CLASS, mountHomeDither, type HomeDitherHandle } from './home-dither';
 import { HomeStudioView } from './HomeStudioView';
 
 const MOUNT_CLASS = 'sv2-home-mount';
-const HOME_TOUCH_SEL = `${HOST_SEL.homeRoot}, ${HOST_SEL.homeGreeting}`;
+const IGNORED_SEL = `.${MOUNT_CLASS},.${DITHER_CLASS}`;
+const HOME_TOUCH_SEL = `${HOST_SEL.homeRoot},${HOST_SEL.homeGreeting}`;
+const HIDDEN_SEL = '[hidden],[inert],[aria-hidden="true"]';
 const JOB_SYNC = 'home-studio:sync';
-const MUTATION_ID = 'home-studio:mutation';
-const ROUTE_ID = 'home-studio:route';
 
-function nodeTouchesHome(node: Node): boolean {
-  if (!(node instanceof Element)) return false;
-  return (
-    node.matches(HOME_TOUCH_SEL) ||
-    node.closest(HOME_TOUCH_SEL) !== null ||
-    node.querySelector(HOME_TOUCH_SEL) !== null
-  );
-}
+const isIgnored = (node: Node): boolean =>
+  node instanceof Element && Boolean(node.closest(IGNORED_SEL));
+
+const nodeTouchesHome = (node: Node): boolean =>
+  node instanceof Element &&
+  !isIgnored(node) &&
+  Boolean(node.closest(HOME_TOUCH_SEL) || node.querySelector(HOME_TOUCH_SEL));
 
 function recordsTouchHome(records: readonly MutationRecord[]): boolean {
-  for (let i = 0; i < records.length; i += 1) {
-    const rec = records[i];
-    if (!rec) continue;
-    const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
-    if (target) {
-      if (target.closest(`.${MOUNT_CLASS}`)) continue;
-      if (target.closest(HOME_TOUCH_SEL) !== null) return true;
-    }
+  for (const rec of records) {
+    const t = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+    if (t?.closest(IGNORED_SEL)) continue;
     if (rec.type === 'childList') {
-      for (let j = 0; j < rec.addedNodes.length; j += 1) {
-        const added = rec.addedNodes[j];
-        if (added && nodeTouchesHome(added)) return true;
-      }
-      for (let j = 0; j < rec.removedNodes.length; j += 1) {
-        const removed = rec.removedNodes[j];
-        if (removed && nodeTouchesHome(removed)) return true;
-      }
+      const nodes = [...rec.addedNodes, ...rec.removedNodes].filter((n) => !isIgnored(n));
+      if (!nodes.length) continue;
+      if (nodes.some(nodeTouchesHome)) return true;
     }
+    if (t?.closest(HOME_TOUCH_SEL)) return true;
   }
   return false;
 }
 
 function findHomeGreetingAnchor(): HTMLElement | null {
-  const home = document.querySelector<HTMLElement>(HOST_SEL.homeRoot);
-  if (!home || home.closest('[hidden], [inert], [aria-hidden="true"]')) return null;
-  const greeting = home.querySelector<HTMLElement>(HOST_SEL.homeGreeting);
-  if (!greeting || greeting.closest('[hidden], [inert], [aria-hidden="true"]')) return null;
-  return greeting;
+  const g = document.querySelector<HTMLElement>(`${HOST_SEL.homeRoot} ${HOST_SEL.homeGreeting}`);
+  return g && !g.closest(HIDDEN_SEL) ? g : null;
 }
 
 export function createHomeStudioModule(): SlateModule {
   let ctx: RuntimeContext | null = null;
   let hostEl: HTMLDivElement | null = null;
   let mountEl: HTMLDivElement | null = null;
-  let unsubRoute: (() => void) | null = null;
-  let unsubMutation: (() => void) | null = null;
-  let unsubTheme: (() => void) | null = null;
+  let dither: HomeDitherHandle | null = null;
+  let unsubs: Array<() => void> = [];
 
-  const syncHostAttrs = (cfg: SlateConfig, isLight: boolean): void => {
-    if (!hostEl) return;
-    hostEl.setAttribute('data-slate-v2-theme', isLight ? 'light' : 'dark');
-    hostEl.setAttribute('data-slate-v2-density', cfg.density);
-    hostEl.setAttribute('data-slate-v2-corners', cfg.cornerStyle);
+  const isDitherActive = (): boolean =>
+    Boolean(ctx && ctx.isWindowActive() && !ctx.portal.getActive());
+
+  const syncView = (): void => {
+    if (!ctx || !hostEl || !mountEl) return;
+    const cfg = ctx.getConfig();
+    const set = (k: string, v: string): void => hostEl?.setAttribute(`data-slate-v2-${k}`, v);
+    set('theme', ctx.isLightTheme() ? 'light' : 'dark');
+    set('density', cfg.density);
+    set('corners', cfg.cornerStyle);
+    render(createElement(HomeStudioView, { bridge: ctx.bridge, lang: ctx.getLanguage() }), mountEl);
   };
 
   const unmountView = (): void => {
+    dither?.destroy();
+    dither = null;
     if (mountEl) {
       render(null, mountEl);
       mountEl = null;
     }
-    if (hostEl) {
-      hostEl.remove();
-      hostEl = null;
-    }
-  };
-
-  const renderView = (): void => {
-    if (!ctx || !mountEl) return;
-    render(
-      createElement(HomeStudioView, { bridge: ctx.bridge, lang: ctx.getLanguage() }),
-      mountEl,
-    );
+    hostEl?.remove();
+    hostEl = null;
   };
 
   const ensureMounted = (greeting: HTMLElement): void => {
     if (!ctx) return;
+    const doc = document;
+    const home = greeting.closest<HTMLElement>(HOST_SEL.homeRoot);
+    if (home) {
+      if (dither?.canvas && dither.canvas.parentElement !== home) {
+        dither.destroy();
+        dither = null;
+      }
+      if (!dither) dither = mountHomeDither(home, isDitherActive(), ctx.isLightTheme());
+      else if (dither.canvas && home.firstElementChild !== dither.canvas) home.prepend(dither.canvas);
+    }
     if (!hostEl || !mountEl) {
-      hostEl = document.createElement('div');
+      hostEl = doc.createElement('div');
       hostEl.className = MOUNT_CLASS;
       hostEl.setAttribute('data-ag-no-i18n', '');
-      hostEl.setAttribute('translate', 'no');
+      hostEl.translate = false;
       const shadow = hostEl.attachShadow({ mode: 'open' });
       attachSlateShadowStyles(shadow, tokensCss, primitivesCss);
-      mountEl = document.createElement('div');
-      shadow.appendChild(mountEl);
-      syncHostAttrs(ctx.getConfig(), ctx.isLightTheme());
-      renderView();
+      mountEl = shadow.appendChild(doc.createElement('div'));
+      syncView();
     }
-    for (const stale of document.querySelectorAll(`.${MOUNT_CLASS}`)) {
-      if (stale !== hostEl) stale.remove();
+    for (const el of doc.querySelectorAll(`.${MOUNT_CLASS}`)) {
+      if (el !== hostEl) el.remove();
     }
     if (greeting.nextElementSibling !== hostEl) {
       greeting.insertAdjacentElement('afterend', hostEl);
@@ -110,43 +103,25 @@ export function createHomeStudioModule(): SlateModule {
   };
 
   const scheduleSync = (): void => {
-    if (!ctx) return;
-    ctx.scheduler.schedule({
+    ctx?.scheduler.schedule({
       id: JOB_SYNC,
-      read: () => {
-        if (!isHomeRoute()) return null;
-        return findHomeGreetingAnchor();
-      },
+      read: () => (isHomeRoute() ? findHomeGreetingAnchor() : null),
       write: (greeting) => {
-        if (!ctx) return;
-        if (!greeting) {
-          unmountView();
-          return;
+        if (ctx) {
+          if (greeting) ensureMounted(greeting);
+          else unmountView();
         }
-        ensureMounted(greeting);
       },
     });
   };
 
   const onMutation = (records: MutationRecord[]): void => {
-    if (!ctx) return;
-    if (hostEl && !hostEl.isConnected) {
-      scheduleSync();
-      return;
-    }
-    if (!recordsTouchHome(records)) {
-      return;
-    }
-    if (!isHomeRoute()) {
-      if (hostEl) scheduleSync();
-      return;
-    }
-    if (!hostEl) {
-      scheduleSync();
-      return;
-    }
-    const greeting = findHomeGreetingAnchor();
-    if (!greeting || greeting.nextElementSibling !== hostEl) {
+    if (
+      ctx &&
+      ((hostEl && !hostEl.isConnected) ||
+        (dither?.canvas && !dither.canvas.isConnected) ||
+        recordsTouchHome(records))
+    ) {
       scheduleSync();
     }
   };
@@ -158,29 +133,24 @@ export function createHomeStudioModule(): SlateModule {
     },
     mount(runtimeCtx: RuntimeContext): void {
       ctx = runtimeCtx;
-      unsubRoute = runtimeCtx.scheduler.onRouteChange(ROUTE_ID, () => {
-        scheduleSync();
-      });
-      unsubMutation = runtimeCtx.scheduler.onMutation(MUTATION_ID, onMutation);
-      unsubTheme = runtimeCtx.subscribeTheme((isLight) => {
-        if (ctx) syncHostAttrs(ctx.getConfig(), isLight);
-      });
-      if (isHomeRoute()) {
-        scheduleSync();
-      }
+      const syncActive = (): void => dither?.setActive(isDitherActive());
+      unsubs = [
+        runtimeCtx.scheduler.onRouteChange('home-studio:route', scheduleSync),
+        runtimeCtx.scheduler.onMutation('home-studio:mutation', onMutation),
+        runtimeCtx.subscribeTheme((isLight) => {
+          hostEl?.setAttribute('data-slate-v2-theme', isLight ? 'light' : 'dark');
+          dither?.syncTheme(isLight);
+        }),
+        runtimeCtx.subscribeWindowActive(syncActive),
+        runtimeCtx.portal.subscribeActive(syncActive),
+      ];
+      if (isHomeRoute()) scheduleSync();
     },
-    update(config: SlateConfig): void {
-      if (!ctx) return;
-      syncHostAttrs(config, ctx.isLightTheme());
-      renderView();
+    update(): void {
+      syncView();
     },
     destroy(): void {
-      unsubRoute?.();
-      unsubRoute = null;
-      unsubMutation?.();
-      unsubMutation = null;
-      unsubTheme?.();
-      unsubTheme = null;
+      unsubs.splice(0).forEach((fn) => fn());
       ctx?.scheduler.cancel(JOB_SYNC);
       unmountView();
       ctx = null;
