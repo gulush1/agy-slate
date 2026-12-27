@@ -3,15 +3,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_FREEZES_FILE = path.join(
-  os.homedir(),
-  '.gemini',
-  'config',
-  'plugins',
-  'agy-slate',
-  'telemetry',
-  'freezes.jsonl',
-);
+export function resolveSlateDataDir() {
+  const override = process.env.SLATE_V2_DATA_DIR?.trim();
+  if (override) return path.resolve(override);
+  if (process.platform === 'win32') {
+    return path.join(
+      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+      'agy-slate',
+    );
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Caches', 'agy-slate');
+  }
+  return path.join(
+    process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'),
+    'agy-slate',
+  );
+}
+
+export const DEFAULT_FREEZES_FILE = path.join(resolveSlateDataDir(), 'telemetry', 'freezes.jsonl');
 
 const KNOWN_KINDS = ['loaf', 'longtask', 'frame-drop', 'input', 'cls'];
 

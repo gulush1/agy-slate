@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SlateConfig } from '../shared/config';
@@ -32,7 +33,19 @@ const PLUGIN_ROOT = path.resolve(DIST_DIR, '..');
 const RUNTIME_PATH = path.join(DIST_DIR, 'runtime.js');
 const META_PATH = path.join(DIST_DIR, 'build-meta.json');
 const CONFIG_PATH = process.env.SLATE_V2_CONFIG_PATH || path.join(PLUGIN_ROOT, 'config.json');
-const PID_PATH = path.join(PLUGIN_ROOT, '.agy-slate.pid');
+function resolveSlateDataDir(): string {
+  const override = process.env.SLATE_V2_DATA_DIR?.trim();
+  if (override) return path.resolve(override);
+  if (process.platform === 'win32') {
+    return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'agy-slate');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Caches', 'agy-slate');
+  }
+  return path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'agy-slate');
+}
+const DATA_DIR = resolveSlateDataDir();
+const PID_PATH = path.join(DATA_DIR, '.agy-slate.pid');
 
 interface RuntimeBundle { code: string; codeHash: string; version: string; }
 interface AttachedTarget {
@@ -228,9 +241,10 @@ async function runWatch(): Promise<void> {
   const memoryClient = createMemoryClient();
   const swarmReader = createSwarmReader();
   const usageRollup = createUsageRollupReader();
-  const freezeLog = createFreezeLogWriter(PLUGIN_ROOT);
+  const freezeLog = createFreezeLogWriter(DATA_DIR);
   const autoUpdater = createAutoUpdater({
     rootDir: PLUGIN_ROOT,
+    statePath: path.join(DATA_DIR, 'telemetry', 'updater-state.json'),
     getAutoUpdateEnabled: () => configStore.read().autoUpdate,
     log: (m) => console.log(m),
   });

@@ -99,6 +99,20 @@ export function getDefaultTargetDir() {
   return path.join(os.homedir(), '.gemini', 'config', 'plugins', PLUGIN_NAME);
 }
 
+export function getSlateDataDir() {
+  const override = process.env.SLATE_V2_DATA_DIR?.trim();
+  if (override) {
+    return path.resolve(override);
+  }
+  if (process.platform === 'win32') {
+    return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), PLUGIN_NAME);
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Caches', PLUGIN_NAME);
+  }
+  return path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), PLUGIN_NAME);
+}
+
 export function isAntigravityExe(targetPath) {
   return path.win32.basename(String(targetPath ?? '')).toLowerCase() === 'antigravity.exe';
 }
@@ -216,7 +230,6 @@ function migrateLegacySlateV2Data(targetDir) {
 
   const migrations = [
     'config.json',
-    path.join('telemetry', 'freezes.jsonl'),
   ];
   for (const rel of migrations) {
     const legacyFile = path.join(legacyDir, rel);
@@ -229,6 +242,40 @@ function migrateLegacySlateV2Data(targetDir) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[install] Skipped migrating ${rel.replaceAll('\\', '/')}: ${msg}`);
     }
+  }
+}
+
+function copyMissingFiles(srcDir, dstDir) {
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyMissingFiles(srcPath, dstPath);
+    } else if (entry.isFile() && !fs.existsSync(dstPath)) {
+      copyFileAtomic(srcPath, dstPath);
+    }
+  }
+}
+
+function moveTelemetryOutOfPluginDir(targetDir) {
+  const oldTelemetry = path.join(targetDir, 'telemetry');
+  const newTelemetry = path.join(getSlateDataDir(), 'telemetry');
+  if (fs.existsSync(oldTelemetry) && path.resolve(oldTelemetry) !== path.resolve(newTelemetry)) {
+    try {
+      if (fs.lstatSync(oldTelemetry).isDirectory()) {
+        copyMissingFiles(oldTelemetry, newTelemetry);
+        fs.rmSync(oldTelemetry, { recursive: true, force: true, maxRetries: 5 });
+        console.log(`[install] Moved telemetry out of plugin dir to ${newTelemetry}.`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[install] Skipped moving telemetry out of plugin dir: ${msg}`);
+    }
+  }
+  try {
+    fs.rmSync(path.join(targetDir, '.agy-slate.pid'), { force: true });
+  } catch {
+    void 0;
   }
 }
 
@@ -287,6 +334,7 @@ export function installPlugin(rootDir = REPO_ROOT, targetDir = getDefaultTargetD
   }
   if (!dryRun && path.resolve(targetDir) === path.resolve(getDefaultTargetDir())) {
     migrateLegacySlateV2Data(targetDir);
+    moveTelemetryOutOfPluginDir(targetDir);
   }
   const verb = dryRun ? '[dry-run] Would install' : '[install] Installed';
   console.log(`${verb} ${files.length} files to ${targetDir}`);
