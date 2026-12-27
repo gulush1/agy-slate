@@ -1254,4 +1254,229 @@ describe('DomScheduler getRecentTasks & freeze recorder lifecycle', () => {
       Object.assign(globalThis, saved);
     }
   });
+
+  it('registers capture-phase probe listeners, arms on pointerup and active pointermove drags, and records 14ms and 75ms frame-drops', () => {
+    const added = [];
+    const removed = [];
+    const winListeners = new Map();
+    const rafMap = new Map();
+    let rafSeq = 0;
+    let nowCursor = 100;
+
+    const saved = {
+      window: globalThis.window,
+      document: globalThis.document,
+      location: globalThis.location,
+      performance: globalThis.performance,
+      PerformanceObserver: globalThis.PerformanceObserver,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+      cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    };
+
+    try {
+      globalThis.window = {
+        addEventListener(type, fn, opts) {
+          added.push({ type, fn, opts });
+          if (!winListeners.has(type)) winListeners.set(type, new Set());
+          winListeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn, opts) {
+          removed.push({ type, fn, opts });
+          winListeners.get(type)?.delete(fn);
+        },
+        [BRIDGE_BINDING]() {},
+      };
+      globalThis.document = {
+        hidden: false,
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      };
+      globalThis.location = { pathname: '/c/full-spectrum' };
+      globalThis.performance = { now: () => nowCursor };
+      globalThis.PerformanceObserver = class {
+        static supportedEntryTypes = [];
+        observe() {}
+        disconnect() {}
+      };
+      globalThis.requestAnimationFrame = (cb) => {
+        const id = ++rafSeq;
+        rafMap.set(id, cb);
+        return id;
+      };
+      globalThis.cancelAnimationFrame = (id) => {
+        rafMap.delete(id);
+      };
+
+      const bridge = createBridgeClient();
+      const recorder = createFreezeRecorder({
+        scheduler: { getRecentTasks: () => [] },
+        bridge,
+        isWindowActive: () => true,
+        subscribeWindowActive: () => () => {},
+      });
+      recorder.start();
+
+      const expectedTypes = ['wheel', 'pointerdown', 'pointerup', 'click', 'keydown', 'scroll', 'pointermove'];
+      for (const type of expectedTypes) {
+        const reg = added.find((e) => e.type === type);
+        assert.ok(reg, `missing listener for ${type}`);
+        assert.equal(reg.opts?.capture, true, `expected capture: true for ${type}`);
+        assert.equal(reg.opts?.passive, true, `expected passive: true for ${type}`);
+      }
+      assert.equal(rafMap.size, 0);
+
+      const emit = (type, ev) => {
+        for (const fn of winListeners.get(type) ?? []) fn(ev);
+      };
+      const target = { tagName: 'DIV', getAttribute: (n) => (n === 'data-testid' ? 'drag-handle' : null) };
+
+      emit('pointermove', { buttons: 0, target });
+      assert.equal(rafMap.size, 0);
+
+      emit('pointermove', { buttons: 1, target });
+      assert.equal(rafMap.size, 1);
+
+      const flushStep = (ts) => {
+        const cb = Array.from(rafMap.values())[0];
+        assert.ok(cb);
+        rafMap.clear();
+        nowCursor = ts;
+        cb(ts);
+      };
+
+      flushStep(103.33);
+      flushStep(106.66);
+      flushStep(120.66);
+      flushStep(195.66);
+
+      nowCursor = 210;
+      emit('pointerup', { target });
+      flushStep(235);
+
+      nowCursor = 260;
+      emit('pointermove', { buttons: 1, target });
+      flushStep(285);
+
+      nowCursor = 300;
+      emit('pointermove', { buttons: 1, target });
+      flushStep(325);
+
+      nowCursor = 340;
+      emit('scroll', { target });
+      flushStep(365);
+
+      nowCursor = 380;
+      emit('pointerup', { target });
+      flushStep(405);
+
+      nowCursor = 450;
+      emit('scroll', { target });
+      flushStep(475);
+
+      nowCursor = 540;
+      emit('scroll', { target });
+      flushStep(565);
+
+      const drops = recorder.getRecent().filter((e) => e.k === 'frame-drop');
+      assert.equal(drops.length, 9);
+      assert.equal(drops[0].dur, 14);
+      assert.equal(drops[0].hzEst, 300);
+      assert.equal(drops[0].act, 'pointermove');
+      assert.equal(drops[1].dur, 75);
+      assert.equal(drops[1].hzEst, 300);
+      assert.equal(drops[1].act, 'pointermove');
+      assert.equal(drops[2].act, 'pointerup');
+      assert.equal(drops[3].act, 'pointerup');
+      assert.equal(drops[4].act, 'pointermove');
+      assert.equal(drops[5].act, 'scroll');
+      assert.equal(drops[6].act, 'pointerup');
+      assert.equal(drops[7].act, 'pointerup');
+      assert.equal(drops[8].act, 'scroll');
+
+      recorder.destroy();
+      for (const type of expectedTypes) {
+        const rem = removed.find((e) => e.type === type);
+        assert.ok(rem, `missing removeEventListener for ${type}`);
+        assert.equal(rem.opts, true, `expected capture remove flag for ${type}`);
+      }
+      bridge.destroy();
+    } finally {
+      Object.assign(globalThis, saved);
+    }
+  });
+
+  it('filters healthy 16ms quantized input entries while recording 16ms inputs with real delay/processing stalls', () => {
+    const observers = [];
+    let nowCursor = 200;
+
+    const saved = {
+      window: globalThis.window,
+      document: globalThis.document,
+      location: globalThis.location,
+      performance: globalThis.performance,
+      PerformanceObserver: globalThis.PerformanceObserver,
+    };
+
+    try {
+      globalThis.window = {
+        addEventListener() {},
+        removeEventListener() {},
+        [BRIDGE_BINDING]() {},
+      };
+      globalThis.document = {
+        hidden: false,
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      };
+      globalThis.location = { pathname: '/c/input-filter' };
+      globalThis.performance = { now: () => nowCursor };
+      globalThis.PerformanceObserver = class {
+        static supportedEntryTypes = ['event'];
+        constructor(cb) {
+          this.cb = cb;
+        }
+        observe(opts) {
+          observers.push({ opts, cb: this.cb });
+        }
+        disconnect() {}
+      };
+
+      const bridge = createBridgeClient();
+      const recorder = createFreezeRecorder({
+        scheduler: { getRecentTasks: () => [] },
+        bridge,
+        isWindowActive: () => true,
+        subscribeWindowActive: () => () => {},
+      });
+      recorder.start();
+
+      const evObs = observers.find((o) => o.opts?.type === 'event');
+      assert.ok(evObs);
+      const tgt = { tagName: 'INPUT', getAttribute: (n) => (n === 'data-testid' ? 'prompt-box' : null) };
+
+      evObs.cb({
+        getEntries: () => [
+          { name: 'keydown', startTime: 100, processingStart: 101, processingEnd: 102, duration: 16, target: tgt },
+          { name: 'keydown', startTime: 150, processingStart: 160, processingEnd: 161, duration: 16, target: tgt },
+          { name: 'pointercancel', startTime: 190, processingStart: 191, processingEnd: 201, duration: 16, target: tgt },
+        ],
+      });
+
+      const inputs = recorder.getRecent().filter((e) => e.k === 'input');
+      assert.equal(inputs.length, 2);
+      assert.equal(inputs[0].ev, 'keydown');
+      assert.equal(inputs[0].delayMs, 10);
+      assert.equal(inputs[1].ev, 'pointercancel');
+      assert.equal(inputs[1].procMs, 10);
+
+      recorder.destroy();
+      bridge.destroy();
+    } finally {
+      Object.assign(globalThis, saved);
+    }
+  });
 });

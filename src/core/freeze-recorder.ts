@@ -81,18 +81,20 @@ interface ElementLike {
 }
 
 const FREEZES_GLOBAL_KEY = '__slateV2Freezes';
-const RING_CAPACITY = 80;
-const MAX_OUTBOUND_QUEUE = 48;
-const FLUSH_BATCH_SIZE = 24;
+const RING_CAPACITY = 160;
+const MAX_OUTBOUND_QUEUE = 128;
+const FLUSH_BATCH_SIZE = 32;
 const IDLE_FLUSH_TIMEOUT_MS = 2500;
 const TIMER_FLUSH_DELAY_MS = 1500;
-const PROBE_BURST_MS = 550;
-const MAX_BURST_DROPS = 5;
+const PROBE_BURST_MS = 1800;
+const MAX_BURST_DROPS = 32;
+const ARM_THROTTLE_MS = 200;
 const MIN_DT_FLOOR = 2.2;
 const MIN_DT_CEIL = 16.7;
 const LOAF_MIN_MS = 50;
 const CLS_MIN_SCORE = 0.015;
 const RECENT_ACT_WINDOW_MS = 2000;
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
 const HOST_VER_RE = /(?:^|\/)main\.js\?v=([A-Za-z0-9][A-Za-z0-9._-]{0,23})(?:[&#]|$)/i;
 
 const TRACKED_INPUT_EVENTS = new Set([
@@ -100,8 +102,11 @@ const TRACKED_INPUT_EVENTS = new Set([
   'keyup',
   'pointerdown',
   'pointerup',
+  'pointercancel',
   'mousedown',
+  'mouseup',
   'click',
+  'dblclick',
   'contextmenu',
   'wheel',
   'input',
@@ -238,6 +243,9 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
   let lastAct = '';
   let lastTgt = '';
   let lastActTs = 0;
+  let lastDragArmTs = -ARM_THROTTLE_MS;
+  let lastScrollArmTs = -ARM_THROTTLE_MS;
+  let slowFrames = 0;
   let hostVer = '';
 
   const isPaused = (): boolean => {
@@ -387,6 +395,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     }
     probePrev = 0;
     probeUntil = 0;
+    slowFrames = 0;
   };
 
   const stepProbe = (ts: number): void => {
@@ -394,6 +403,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     if (isPaused()) {
       probePrev = 0;
       probeUntil = 0;
+      slowFrames = 0;
       return;
     }
     const t = typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : readPerfNow();
@@ -401,9 +411,18 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
       const dt = t - probePrev;
       if (dt >= MIN_DT_FLOOR && dt < minFrameDt) {
         minFrameDt = clamp(dt, MIN_DT_FLOOR, MIN_DT_CEIL);
+        slowFrames = 0;
+      } else if (dt > minFrameDt * 1.4 && dt <= 22) {
+        slowFrames += 1;
+        if (slowFrames >= 8) {
+          minFrameDt = clamp(dt, MIN_DT_FLOOR, MIN_DT_CEIL);
+          slowFrames = 0;
+        }
+      } else {
+        slowFrames = 0;
       }
-      const threshold = Math.max(16, minFrameDt * 2.5);
-      if (dt >= threshold && dt < LOAF_MIN_MS && burstDrops < MAX_BURST_DROPS) {
+      const threshold = Math.max(12, minFrameDt * 2.5);
+      if (dt >= threshold && dt <= 5000 && burstDrops < MAX_BURST_DROPS) {
         burstDrops += 1;
         const base = clamp(minFrameDt, MIN_DT_FLOOR, MIN_DT_CEIL);
         const slate = buildSlateAttribution(probePrev - 4, t + 16);
@@ -429,9 +448,8 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     }
   };
 
-  const armProbe = (act: string, ev: Event): void => {
-    if (ev.isTrusted === false || isPaused() || typeof requestAnimationFrame !== 'function') return;
-    const now = readPerfNow();
+  const armProbe = (act: string, ev: Event, now = readPerfNow()): boolean => {
+    if (ev.isTrusted === false || isPaused() || typeof requestAnimationFrame !== 'function') return false;
     probeUntil = now + PROBE_BURST_MS;
     lastAct = act;
     lastActTs = now;
@@ -441,23 +459,33 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
       probePrev = 0;
       probeRaf = requestAnimationFrame(stepProbe);
     }
+    return true;
   };
 
-  const onWheel = (ev: Event): void => {
-    armProbe('wheel', ev);
+  const onScroll = (ev: Event): void => {
+    const now = readPerfNow();
+    if (now - lastScrollArmTs >= ARM_THROTTLE_MS && armProbe('scroll', ev, now)) {
+      lastScrollArmTs = now;
+    }
   };
 
-  const onPointerDown = (ev: Event): void => {
-    armProbe('pointerdown', ev);
+  const onPointerMove = (ev: Event): void => {
+    if (!(ev as PointerEvent).buttons) return;
+    const now = readPerfNow();
+    if (now - lastDragArmTs >= ARM_THROTTLE_MS && armProbe('pointermove', ev, now)) {
+      lastDragArmTs = now;
+    }
   };
 
-  const onClick = (ev: Event): void => {
-    armProbe('click', ev);
-  };
-
-  const onKeyDown = (ev: Event): void => {
-    armProbe('keydown', ev);
-  };
+  const probeListeners: ReadonlyArray<readonly [string, EventListener]> = [
+    ['wheel', (ev) => { armProbe('wheel', ev); }],
+    ['pointerdown', (ev) => { armProbe('pointerdown', ev); }],
+    ['pointerup', (ev) => { armProbe('pointerup', ev); }],
+    ['click', (ev) => { armProbe('click', ev); }],
+    ['keydown', (ev) => { armProbe('keydown', ev); }],
+    ['scroll', onScroll],
+    ['pointermove', onPointerMove],
+  ];
 
   const onWindowBlur = (): void => {
     cancelProbe();
@@ -522,10 +550,9 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
       }
     });
 
-    window.addEventListener('wheel', onWheel, { passive: true });
-    window.addEventListener('pointerdown', onPointerDown, { passive: true });
-    window.addEventListener('click', onClick, { passive: true });
-    window.addEventListener('keydown', onKeyDown, { passive: true });
+    for (const [type, fn] of probeListeners) {
+      window.addEventListener(type, fn, CAPTURE_PASSIVE);
+    }
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('pagehide', onPageHide);
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -603,7 +630,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
           const delayMs = Math.max(0, Math.round(procStart - startTime));
           const procMs = Math.max(0, Math.round(procEnd - procStart));
           const dur = Math.max(0, Math.round(e.duration || 0));
-          if (dur < 24 && delayMs < 14) continue;
+          if (dur < (minFrameDt < 10 ? 24 : 34) && delayMs < 8 && procMs < 8) continue;
           const paintMs = Math.max(0, dur - delayMs - procMs);
           if (paintMs > 10_000) continue;
           const tgt = describeTarget(e.target);
@@ -665,10 +692,9 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
       unsubActive = null;
     }
     if (typeof window !== 'undefined') {
-      window.removeEventListener('wheel', onWheel);
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('click', onClick);
-      window.removeEventListener('keydown', onKeyDown);
+      for (const [type, fn] of probeListeners) {
+        window.removeEventListener(type, fn, true);
+      }
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('pagehide', onPageHide);
       const win = window as unknown as Record<string, unknown>;
@@ -686,6 +712,8 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     lastAct = '';
     lastTgt = '';
     lastActTs = 0;
+    lastDragArmTs = -ARM_THROTTLE_MS;
+    lastScrollArmTs = -ARM_THROTTLE_MS;
     hostVer = '';
   };
 

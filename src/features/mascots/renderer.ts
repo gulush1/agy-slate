@@ -31,100 +31,135 @@ export interface MascotStageController {
   destroy(): void;
 }
 
-interface SeqStep {
-  readonly pose: MascotPoseKey;
-  readonly ticks: number;
-  readonly sqW: number;
-  readonly sqH: number;
-  readonly liftPx: number;
-}
+type SeqStep = readonly [
+  pose: MascotPoseKey,
+  ticks: number,
+  sqW: number,
+  sqH: number,
+  liftPx: number,
+];
 
 interface FxParticle {
-  kind: FxParticleKind;
+  k: FxParticleKind;
   x: number;
   y: number;
   vx: number;
   vy: number;
-  gravity: number;
-  swayAmp: number;
-  swayFreq: number;
-  phase: number;
-  ageS: number;
-  maxAgeS: number;
-  colorIdx: number;
-  flutter: boolean;
-  alphaFade: boolean;
+  g: number;
+  sa: number;
+  sf: number;
+  ph: number;
+  age: number;
+  max: number;
+  ci: number;
+  fl: boolean;
+  af: boolean;
 }
 
-interface PetActor {
-  readonly species: MascotSpecies;
-  readonly actorEl: HTMLDivElement;
-  readonly canvas: HTMLCanvasElement;
-  ctx2d: CanvasRenderingContext2D | null;
+type FlightSample = readonly [
+  step: number,
+  x: number,
+  y: number,
+  vx: number,
+  vy: number,
+  rot: number,
+  bnc: number,
+];
+
+interface ActiveFlight {
+  readonly gen: number;
+  readonly t0: number;
+  readonly steps: number;
+  readonly samples: readonly FlightSample[];
+  readonly pos: Animation;
+  readonly rot: Animation;
+}
+
+type DragSample = [x: number, y: number, t: number];
+
+interface SimState {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  rotDeg: number;
-  facing: 1 | -1;
-  mirror: boolean;
+  bnc: number;
+  dir: 1 | -1;
+}
+
+interface PetActor extends SimState {
+  readonly sp: MascotSpecies;
+  readonly el: HTMLDivElement;
+  readonly cv: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D | null;
+  rot: number;
+  mir: boolean;
   pose: MascotPoseKey;
-  clipPose: MascotPoseKey | null;
-  clipStartTick: number;
-  clipEndsAt: number;
-  clipRotDeg: number;
-  clipParam: number | null;
+  cp: MascotPoseKey | null;
+  cTick: number;
+  cEnd: number;
+  cRot: number;
+  cArg: number | null;
   sym: string | null;
-  symEndsAt: number;
+  symEnd: number;
   seq: readonly SeqStep[] | null;
-  seqStartTick: number;
-  walkTargetX: number | null;
-  nextAutoAt: number;
-  phaseOff: number;
-  blinkTick: number;
-  blinkDouble: boolean;
-  nextBlinkTick: number;
-  breathTick: number;
-  nextBreathTick: number;
-  twitchTick: number;
-  twitchLen: number;
-  twitchSide: 'L' | 'R';
-  nextTwitchTick: number;
-  snapTick: number;
-  snapSide: 'L' | 'R';
-  nextSnapTick: number;
-  glanceDir: -1 | 0 | 1;
-  glanceEndsAt: number;
-  glanceSecond: boolean;
-  nextGlanceAt: number;
-  pokeCount: number;
-  lastPokeAt: number;
-  stackedOn: MascotSpecies | null;
-  settleFromX: number;
-  settleFromY: number;
-  settleStartAt: number;
-  nodY: number;
-  nodStartAt: number;
-  balRotDeg: number;
-  prevX: number;
-  noSnapFlight: boolean;
-  dragging: boolean;
-  inFlight: boolean;
-  bounces: number;
+  seqTick: number;
+  walkX: number | null;
+  autoAt: number;
+  ph: number;
+  bkAt: number;
+  bk2: boolean;
+  bkNext: number;
+  brAt: number;
+  brNext: number;
+  twAt: number;
+  twLen: number;
+  twSide: 'L' | 'R';
+  twNext: number;
+  snAt: number;
+  snSide: 'L' | 'R';
+  snNext: number;
+  glDir: -1 | 0 | 1;
+  glEnd: number;
+  gl2: boolean;
+  glNext: number;
+  pokes: number;
+  pokeAt: number;
+  on: MascotSpecies | null;
+  sx: number;
+  sy: number;
+  sAt: number;
+  ny: number;
+  nAt: number;
+  bRot: number;
+  px: number;
+  noSnap: boolean;
+  drag: boolean;
+  fly: boolean;
+  fl: ActiveFlight | null;
   placed: boolean;
-  cancelDrag: (() => void) | null;
-  lastRenderSig: string;
-  lastDomX: number;
-  lastDomY: number;
-  lastDomRot: number;
-  lastDomSmooth: boolean;
+  abort: (() => void) | null;
+  fSig: string;
+  rSig: string;
+  dx: number;
+  dy: number;
+  dr: number;
+  ds: boolean;
 }
 
 interface SeparationBody {
   readonly pet: PetActor;
   cx: number;
-  readonly halfW: number;
-  readonly locked: boolean;
+  readonly hw: number;
+  readonly lk: boolean;
+}
+
+interface ClipOpts {
+  sym?: string | null;
+  symMs?: number;
+  mir?: boolean;
+  dir?: 1 | -1;
+  rot?: number;
+  arg?: number | null;
 }
 
 const TICK_AWAKE_MS = 160;
@@ -134,7 +169,12 @@ const WALL_RESTITUTION = 0.55;
 const CEILING_RESTITUTION = 0.4;
 const GROUND_BOUNCE_VY = 520;
 const GROUND_RESTITUTION = 0.28;
+const FLIGHT_STEP_S = 1 / 60;
+const FLIGHT_MAX_STEPS = 192;
+const FLIGHT_AIR_DRAG = 0.985;
 const DRAG_THRESHOLD_PX = 5;
+const DRAG_WINDOW_MS = 65;
+const DRAG_MAX_SAMPLES = 6;
 const STALE_VEL_GUARD_MS = 90;
 const WALK_STEP_PX = 7;
 const PEEK_Y_PX = 2;
@@ -167,31 +207,36 @@ const MIRROR_WHEN_LEFT_POSES = new Set<MascotPoseKey>([
   'polish',
 ]);
 
+const BOUNCE_FLAT_STEPS: readonly SeqStep[] = [['flat', 1, 2, -1, 0]];
+
 const LAND_LIGHT_STEPS: readonly SeqStep[] = [
-  { pose: 'flat', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 },
-  { pose: 'idle', ticks: 1, sqW: -1, sqH: 1, liftPx: 0 },
-  { pose: 'idle', ticks: 1, sqW: 1, sqH: -1, liftPx: 0 },
+  ['flat', 1, 2, -1, 0],
+  ['idle', 1, -1, 1, 0],
+  ['idle', 1, 1, -1, 0],
 ];
 
 const CARRIER_CUSHION_STEPS: readonly SeqStep[] = [
-  { pose: 'squash', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 },
-  { pose: 'squash', ticks: 1, sqW: 1, sqH: 0, liftPx: 0 },
+  ['squash', 1, 2, -1, 0],
+  ['squash', 1, 1, 0, 0],
 ];
 
 const LAND_HEAVY_STEPS: readonly SeqStep[] = [
-  { pose: 'flat', ticks: 2, sqW: 2, sqH: -1, liftPx: 0 },
-  { pose: 'squash', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 },
-  { pose: 'idle', ticks: 1, sqW: -2, sqH: 1, liftPx: -PX },
-  { pose: 'idle', ticks: 1, sqW: 1, sqH: -1, liftPx: 0 },
+  ['flat', 2, 2, -1, 0],
+  ['squash', 1, 2, -1, 0],
+  ['idle', 1, -2, 1, -PX],
+  ['idle', 1, 1, -1, 0],
 ];
 
 const HOP_SEQ_STEPS: readonly SeqStep[] = [
-  { pose: 'squash', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 },
-  { pose: 'spinHop', ticks: 1, sqW: -1, sqH: 1, liftPx: -2 * PX },
-  { pose: 'spinHop', ticks: 1, sqW: 0, sqH: 0, liftPx: -4 * PX },
-  { pose: 'spinHop', ticks: 1, sqW: 0, sqH: 0, liftPx: -3 * PX },
-  { pose: 'idle', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 },
+  ['squash', 1, 2, -1, 0],
+  ['spinHop', 1, -1, 1, -2 * PX],
+  ['spinHop', 1, 0, 0, -4 * PX],
+  ['spinHop', 1, 0, 0, -3 * PX],
+  ['idle', 1, 2, -1, 0],
 ];
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+const tiltFromVx = (vx: number): number => clamp(-vx * 0.014, -14, 14);
 
 function randBetween(min: number, max: number): number {
   return min + Math.random() * (max - min);
@@ -202,8 +247,7 @@ function ticksBetween(minMs: number, maxMs: number): number {
 }
 
 function readDpr(): number {
-  if (typeof window === 'undefined') return 1;
-  return clamp(Math.ceil(window.devicePixelRatio || 1), 1, 2);
+  return typeof window === 'undefined' ? 1 : clamp(Math.ceil(window.devicePixelRatio || 1), 1, 2);
 }
 
 function isDocHidden(): boolean {
@@ -224,20 +268,18 @@ function resolveGroundSeparation(
   if (bodies.length === 0) return;
   if (bodies.length === 1) {
     const single = bodies[0];
-    if (single && !single.locked) {
-      single.cx = clamp(single.cx, stageMinCx, stageMaxCx);
-    }
+    if (single && !single.lk) single.cx = clamp(single.cx, stageMinCx, stageMaxCx);
     return;
   }
 
   const span = Math.max(0, stageMaxCx - stageMinCx);
   const pairBodies = (bodies.length - 1) * (ACTOR_SEP_HALF_W * 2);
-  const maxFeasibleGap = bodies.length > 1 ? Math.max(-ACTOR_SEP_HALF_W, (span - pairBodies) / (bodies.length - 1)) : minGap;
+  const maxFeasibleGap = Math.max(-ACTOR_SEP_HALF_W, (span - pairBodies) / (bodies.length - 1));
   const effGap = Math.min(minGap, maxFeasibleGap);
 
   const ordered = [...bodies].sort((a, b) => a.cx - b.cx);
   for (const item of ordered) {
-    if (!item.locked) item.cx = clamp(item.cx, stageMinCx, stageMaxCx);
+    if (!item.lk) item.cx = clamp(item.cx, stageMinCx, stageMaxCx);
   }
 
   for (let iter = 0; iter < 6; iter += 1) {
@@ -246,15 +288,15 @@ function resolveGroundSeparation(
       const left = ordered[i];
       const right = ordered[i + 1];
       if (!left || !right) continue;
-      const req = left.halfW + right.halfW + effGap;
+      const req = left.hw + right.hw + effGap;
       const dist = right.cx - left.cx;
       if (dist >= req - 0.05) continue;
       const overlap = req - dist;
       moved = true;
-      if (left.locked && right.locked) continue;
-      if (left.locked) {
+      if (left.lk && right.lk) continue;
+      if (left.lk) {
         right.cx = clamp(right.cx + overlap, stageMinCx, stageMaxCx);
-      } else if (right.locked) {
+      } else if (right.lk) {
         left.cx = clamp(left.cx - overlap, stageMinCx, stageMaxCx);
       } else {
         const leftRoom = Math.max(0, left.cx - stageMinCx);
@@ -281,11 +323,13 @@ export function createMascotStage(
 
   const fxCanvas = document.createElement('canvas');
   fxCanvas.className = 'sv2-mascot-fx';
-  fxCanvas.style.position = 'absolute';
-  fxCanvas.style.left = '0';
-  fxCanvas.style.bottom = '0';
-  fxCanvas.style.pointerEvents = 'none';
-  fxCanvas.style.imageRendering = 'pixelated';
+  Object.assign(fxCanvas.style, {
+    position: 'absolute',
+    left: '0',
+    bottom: '0',
+    pointerEvents: 'none',
+    imageRendering: 'pixelated',
+  });
   let fxCtx: CanvasRenderingContext2D | null = null;
   let fxReleased = false;
 
@@ -293,9 +337,7 @@ export function createMascotStage(
     if (fxReleased && fxCanvas.width === 0 && fxCanvas.height === 0) return;
     fxCanvas.width = 0;
     fxCanvas.height = 0;
-    fxCanvas.style.width = '0px';
-    fxCanvas.style.height = '0px';
-    fxCanvas.style.display = 'none';
+    Object.assign(fxCanvas.style, { width: '0px', height: '0px', display: 'none' });
     fxReleased = true;
   };
 
@@ -319,15 +361,43 @@ export function createMascotStage(
   let lastRafTs = 0;
   let dragRenderDirty = false;
   let lastSocialAt = 0;
+  let nextFlightGen = 0;
 
-  const getBoundsX = (): { minX: number; maxX: number } => {
+  const scheduleNextAuto = (pet: PetActor, now: number, minMs = 5000, maxMs = 11000): void => {
+    pet.autoAt = now + randBetween(minMs, maxMs);
+  };
+
+  const clearStackLink = (pet: PetActor): void => {
+    pet.on = null;
+    delete pet.el.dataset.stacked;
+  };
+
+  const resetMotionState = (pet: PetActor): void => {
+    pet.sAt = 0;
+    pet.sx = 0;
+    pet.sy = 0;
+    pet.nAt = 0;
+    pet.ny = 0;
+    pet.bRot = 0;
+    pet.noSnap = false;
+  };
+
+  const resetActorPhysics = (pet: PetActor): void => {
+    pet.vx = 0;
+    pet.vy = 0;
+    pet.rot = 0;
+    pet.bnc = 0;
+    pet.fly = false;
+    pet.noSnap = false;
+  };
+
+  const getBoundsX = (): readonly [minX: number, maxX: number] => {
     const rawMax = Math.max(0, Math.round(stageWidth - CANVAS_W));
-    const clampedMin = Math.min(rawMax, Math.max(0, minSafeX));
-    return { minX: clampedMin, maxX: rawMax };
+    return [Math.min(rawMax, Math.max(0, minSafeX)), rawMax];
   };
 
   const clampActorX = (x: number): number => {
-    const { minX, maxX } = getBoundsX();
+    const [minX, maxX] = getBoundsX();
     return clamp(x, minX, maxX);
   };
 
@@ -335,7 +405,7 @@ export function createMascotStage(
 
   const findDirectRider = (holderSp: MascotSpecies): PetActor | null => {
     for (const pet of actors.values()) {
-      if (pet.stackedOn === holderSp) return pet;
+      if (pet.on === holderSp) return pet;
     }
     return null;
   };
@@ -344,11 +414,10 @@ export function createMascotStage(
     let cur = actors.get(sp) ?? null;
     if (!cur) return null;
     const seen = new Set<MascotSpecies>([sp]);
-    while (cur.stackedOn !== null) {
-      if (seen.has(cur.stackedOn)) break;
-      const base = actors.get(cur.stackedOn);
+    while (cur.on !== null && !seen.has(cur.on)) {
+      const base = actors.get(cur.on);
       if (!base) break;
-      seen.add(base.species);
+      seen.add(base.sp);
       cur = base;
     }
     return cur;
@@ -358,14 +427,14 @@ export function createMascotStage(
     const rootPet = getTowerRoot(sp);
     if (!rootPet) return [];
     const chain: PetActor[] = [rootPet];
-    const seen = new Set<MascotSpecies>([rootPet.species]);
-    let curSp = rootPet.species;
+    const seen = new Set<MascotSpecies>([rootPet.sp]);
+    let curSp = rootPet.sp;
     while (chain.length < 3) {
       const next = findDirectRider(curSp);
-      if (!next || seen.has(next.species)) break;
-      seen.add(next.species);
+      if (!next || seen.has(next.sp)) break;
+      seen.add(next.sp);
       chain.push(next);
-      curSp = next.species;
+      curSp = next.sp;
     }
     return chain;
   };
@@ -376,14 +445,14 @@ export function createMascotStage(
   };
 
   const computeWorldFootY = (pet: PetActor): number => {
-    if (pet.stackedOn === null) return pet.y;
-    const seen = new Set<MascotSpecies>([pet.species]);
+    if (pet.on === null) return pet.y;
+    const seen = new Set<MascotSpecies>([pet.sp]);
     let cur: PetActor = pet;
     let depth = 0;
-    while (cur.stackedOn !== null && !seen.has(cur.stackedOn) && depth < 3) {
-      const base = actors.get(cur.stackedOn);
+    while (cur.on !== null && !seen.has(cur.on) && depth < 3) {
+      const base = actors.get(cur.on);
       if (!base) break;
-      seen.add(cur.stackedOn);
+      seen.add(cur.on);
       depth += 1;
       cur = base;
     }
@@ -400,9 +469,9 @@ export function createMascotStage(
   };
 
   const isSmoothWalking = (pet: PetActor): boolean => {
-    if (pet.dragging || pet.inFlight) return false;
-    const rootPet = pet.stackedOn !== null ? getTowerRoot(pet.species) : pet;
-    return rootPet !== null && !rootPet.dragging && !rootPet.inFlight && rootPet.clipPose === 'walk';
+    if (pet.drag || pet.fly) return false;
+    const rootPet = pet.on !== null ? getTowerRoot(pet.sp) : pet;
+    return rootPet !== null && !rootPet.drag && !rootPet.fly && rootPet.cp === 'walk';
   };
 
   const syncDprIfNeeded = (): void => {
@@ -410,18 +479,19 @@ export function createMascotStage(
     if (nextDpr === dpr) return;
     dpr = nextDpr;
     for (const pet of actors.values()) {
-      pet.canvas.width = Math.round(CANVAS_W * dpr);
-      pet.canvas.height = Math.round(CANVAS_H * dpr);
-      pet.lastRenderSig = '';
+      pet.cv.width = Math.round(CANVAS_W * dpr);
+      pet.cv.height = Math.round(CANVAS_H * dpr);
+      pet.fSig = '';
+      pet.rSig = '';
     }
   };
 
   const activeSeqStep = (pet: PetActor): SeqStep | null => {
     if (!pet.seq) return null;
-    let rem = Math.max(0, tickIdx - pet.seqStartTick);
+    let rem = Math.max(0, tickIdx - pet.seqTick);
     for (const st of pet.seq) {
-      if (rem < st.ticks) return st;
-      rem -= st.ticks;
+      if (rem < st[1]) return st;
+      rem -= st[1];
     }
     pet.seq = null;
     return null;
@@ -429,7 +499,7 @@ export function createMascotStage(
 
   const startSeq = (pet: PetActor, steps: readonly SeqStep[]): void => {
     pet.seq = steps;
-    pet.seqStartTick = tickIdx;
+    pet.seqTick = tickIdx;
   };
 
   const startClip = (
@@ -437,156 +507,130 @@ export function createMascotStage(
     pose: MascotPoseKey,
     now: number,
     durationMs: number,
-    opts?: {
-      sym?: string | null;
-      symMs?: number;
-      mirror?: boolean;
-      facing?: 1 | -1;
-      rotDeg?: number;
-      param?: number | null;
-    },
+    opts?: ClipOpts,
   ): void => {
-    pet.clipPose = pose;
-    pet.clipStartTick = tickIdx;
-    pet.clipEndsAt = durationMs > 0 ? now + durationMs : 0;
-    pet.clipRotDeg = opts?.rotDeg ?? 0;
-    pet.clipParam = opts?.param ?? null;
-    if (opts?.facing !== undefined) pet.facing = opts.facing;
-    pet.mirror = opts?.mirror ?? (pet.facing < 0 && MIRROR_WHEN_LEFT_POSES.has(pose));
-    if (pose !== 'walk') pet.walkTargetX = null;
+    pet.cp = pose;
+    pet.cTick = tickIdx;
+    pet.cEnd = durationMs > 0 ? now + durationMs : 0;
+    pet.cRot = opts?.rot ?? 0;
+    pet.cArg = opts?.arg ?? null;
+    if (opts?.dir !== undefined) pet.dir = opts.dir;
+    pet.mir = opts?.mir ?? (pet.dir < 0 && MIRROR_WHEN_LEFT_POSES.has(pose));
+    if (pose !== 'walk') pet.walkX = null;
     if (opts?.sym) {
       pet.sym = opts.sym;
-      pet.symEndsAt = now + (opts.symMs ?? durationMs);
+      pet.symEnd = now + (opts.symMs ?? durationMs);
     }
   };
 
   const clearClip = (pet: PetActor): void => {
-    pet.clipPose = null;
-    pet.clipEndsAt = 0;
-    pet.clipRotDeg = 0;
-    pet.clipParam = null;
-    pet.mirror = false;
+    pet.cp = null;
+    pet.cEnd = 0;
+    pet.cRot = 0;
+    pet.cArg = null;
+    pet.mir = false;
   };
 
   const resolvePose = (pet: PetActor, now: number): MascotPoseKey => {
-    if (pet.dragging) return 'dangle';
+    if (pet.drag) return 'dangle';
     const st = activeSeqStep(pet);
-    if (st) return st.pose;
-    if (pet.inFlight && pet.y < -2) {
-      if (pet.clipPose && (pet.clipPose === 'spinHop' || pet.clipPose === 'pet' || pet.clipPose === 'happy')) {
-        return pet.clipPose;
-      }
+    if (st) return st[0];
+    if (pet.fly && (pet.fl !== null || pet.y < -2)) {
+      if (pet.cp === 'spinHop' || pet.cp === 'pet' || pet.cp === 'happy') return pet.cp;
       return 'dangle';
     }
     if (mode === 'peek') return 'peek';
-    if (pet.clipPose && (pet.clipEndsAt === 0 || now < pet.clipEndsAt)) {
-      return pet.clipPose;
-    }
-    if (pet.clipPose && pet.clipEndsAt > 0 && now >= pet.clipEndsAt) {
-      clearClip(pet);
-    }
+    if (pet.cp && (pet.cEnd === 0 || now < pet.cEnd)) return pet.cp;
+    if (pet.cp && pet.cEnd > 0 && now >= pet.cEnd) clearClip(pet);
     if (mode === 'work') return 'write';
     if (mode === 'sleep') return 'sleep';
     return pet.pose;
   };
 
-  const resolveDozeSym = (pet: PetActor): string | null => {
+  const resolveDozeSym = (pet: PetActor): string => {
     if (isLateNightHour()) {
-      const ph = (tickIdx + pet.phaseOff) % 10;
-      return ph < 5 ? 'sleepBubble0' : 'sleepBubble1';
+      return (tickIdx + pet.ph) % 10 < 5 ? 'sleepBubble0' : 'sleepBubble1';
     }
-    const ph = (tickIdx + pet.phaseOff) % 12;
+    const ph = (tickIdx + pet.ph) % 12;
     return ph < 3 ? 'dozeZ0' : ph < 6 ? 'dozeZ1' : ph < 9 ? 'dozeZ2' : 'dozeZ1';
   };
 
-  const computeIdleFx = (
-    pet: PetActor,
-    poseKey: MascotPoseKey,
-    now: number,
-  ): {
-    blinkStage: MascotBlinkStage;
-    breath: boolean;
-    earTwitch: 'L' | 'R' | null;
-    clawSnap: 'L' | 'R' | null;
-    glance: -1 | 0 | 1;
-  } => {
-    if (tickIdx >= pet.nextBlinkTick) {
-      pet.blinkTick = tickIdx;
-      pet.blinkDouble = Math.random() < 0.16;
-      pet.nextBlinkTick = tickIdx + ticksBetween(2400, 5800) + (pet.blinkDouble ? 5 : 3);
-    }
-    const bk = tickIdx - pet.blinkTick;
-    const seq = pet.blinkDouble ? BLINK_DOUBLE : BLINK_SINGLE;
-    const blinkStage: MascotBlinkStage = bk >= 0 && bk < seq.length ? (seq[bk] ?? null) : null;
-
-    if (poseKey !== 'idle' || pet.seq !== null || pet.dragging || pet.inFlight) {
-      return { blinkStage, breath: false, earTwitch: null, clawSnap: null, glance: 0 };
-    }
-
-    if (tickIdx >= pet.nextBreathTick) {
-      pet.breathTick = tickIdx;
-      pet.nextBreathTick = tickIdx + ticksBetween(2800, 4200);
-    }
-    const brk = tickIdx - pet.breathTick;
-    const breath = brk >= 0 && brk < 2;
-
-    let earTwitch: 'L' | 'R' | null = null;
-    if (pet.species === 'k' || pet.species === 'w') {
-      if (tickIdx >= pet.nextTwitchTick) {
-        pet.twitchTick = tickIdx;
-        pet.twitchLen = Math.random() < 0.5 ? 1 : 2;
-        pet.twitchSide = Math.random() < 0.5 ? 'L' : 'R';
-        pet.nextTwitchTick = tickIdx + ticksBetween(5800, 9800);
-      }
-      const tk = tickIdx - pet.twitchTick;
-      if (tk >= 0 && tk < pet.twitchLen) earTwitch = pet.twitchSide;
-    }
-
-    let clawSnap: 'L' | 'R' | null = null;
-    if (pet.species === 'c' || pet.species === 'w') {
-      if (tickIdx >= pet.nextSnapTick) {
-        pet.snapTick = tickIdx;
-        pet.snapSide = Math.random() < 0.5 ? 'L' : 'R';
-        pet.nextSnapTick = tickIdx + ticksBetween(7500, 11800);
-      }
-      const sk = tickIdx - pet.snapTick;
-      if (sk >= 0 && sk < 3 && sk % 2 === 0) clawSnap = pet.snapSide;
-    }
-
-    if (pet.glanceDir === 0 && now >= pet.nextGlanceAt) {
-      pet.glanceDir = Math.random() < 0.5 ? -1 : 1;
-      pet.glanceEndsAt = now + randBetween(650, 1750);
-      pet.glanceSecond = Math.random() < 0.3;
-    } else if (pet.glanceDir !== 0 && now >= pet.glanceEndsAt) {
-      if (pet.glanceSecond) {
-        pet.glanceDir = pet.glanceDir < 0 ? 1 : -1;
-        pet.glanceEndsAt = now + randBetween(520, 1300);
-        pet.glanceSecond = false;
-      } else {
-        pet.glanceDir = 0;
-        pet.nextGlanceAt = now + randBetween(4000, 8800);
-      }
-    }
-
-    return { blinkStage, breath, earTwitch, clawSnap, glance: pet.glanceDir };
-  };
-
   const renderActorCanvas = (pet: PetActor, now: number): void => {
-    if (!pet.ctx2d) {
-      pet.ctx2d = pet.canvas.getContext('2d');
-      if (!pet.ctx2d) return;
+    if (!pet.ctx) {
+      pet.ctx = pet.cv.getContext('2d');
+      if (!pet.ctx) return;
     }
     let poseKey = resolvePose(pet, now);
-    if (pet.stackedOn !== null && poseKey === 'idle' && Math.abs(pet.balRotDeg) > 1.5) {
+    if (pet.on !== null && poseKey === 'idle' && Math.abs(pet.bRot) > 1.5) {
       poseKey = 'balance';
     }
     const st = activeSeqStep(pet);
-    const fx = computeIdleFx(pet, poseKey, now);
-    const hasRider = findDirectRider(pet.species) !== null;
+
+    if (tickIdx >= pet.bkNext) {
+      pet.bkAt = tickIdx;
+      pet.bk2 = Math.random() < 0.16;
+      pet.bkNext = tickIdx + ticksBetween(2400, 5800) + (pet.bk2 ? 5 : 3);
+    }
+    const bk = tickIdx - pet.bkAt;
+    const bSeq = pet.bk2 ? BLINK_DOUBLE : BLINK_SINGLE;
+    const blinkStage: MascotBlinkStage = bk >= 0 && bk < bSeq.length ? (bSeq[bk] ?? null) : null;
+
+    let breath = false;
+    let earTwitch: 'L' | 'R' | null = null;
+    let clawSnap: 'L' | 'R' | null = null;
+    let glance: -1 | 0 | 1 = 0;
+
+    if (poseKey === 'idle' && pet.seq === null && !pet.drag && !pet.fly) {
+      if (tickIdx >= pet.brNext) {
+        pet.brAt = tickIdx;
+        pet.brNext = tickIdx + ticksBetween(2800, 4200);
+      }
+      const brk = tickIdx - pet.brAt;
+      breath = brk >= 0 && brk < 2;
+
+      if (pet.sp === 'k' || pet.sp === 'w') {
+        if (tickIdx >= pet.twNext) {
+          pet.twAt = tickIdx;
+          pet.twLen = Math.random() < 0.5 ? 1 : 2;
+          pet.twSide = Math.random() < 0.5 ? 'L' : 'R';
+          pet.twNext = tickIdx + ticksBetween(5800, 9800);
+        }
+        const tk = tickIdx - pet.twAt;
+        if (tk >= 0 && tk < pet.twLen) earTwitch = pet.twSide;
+      }
+
+      if (pet.sp === 'c' || pet.sp === 'w') {
+        if (tickIdx >= pet.snNext) {
+          pet.snAt = tickIdx;
+          pet.snSide = Math.random() < 0.5 ? 'L' : 'R';
+          pet.snNext = tickIdx + ticksBetween(7500, 11800);
+        }
+        const sk = tickIdx - pet.snAt;
+        if (sk >= 0 && sk < 3 && sk % 2 === 0) clawSnap = pet.snSide;
+      }
+
+      if (pet.glDir === 0 && now >= pet.glNext) {
+        pet.glDir = Math.random() < 0.5 ? -1 : 1;
+        pet.glEnd = now + randBetween(650, 1750);
+        pet.gl2 = Math.random() < 0.3;
+      } else if (pet.glDir !== 0 && now >= pet.glEnd) {
+        if (pet.gl2) {
+          pet.glDir = pet.glDir < 0 ? 1 : -1;
+          pet.glEnd = now + randBetween(520, 1300);
+          pet.gl2 = false;
+        } else {
+          pet.glDir = 0;
+          pet.glNext = now + randBetween(4000, 8800);
+        }
+      }
+      glance = pet.glDir;
+    }
+
+    const hasRider = findDirectRider(pet.sp) !== null;
     const effectivePose: MascotPoseKey = hasRider && poseKey === 'idle' ? 'squash' : poseKey;
 
     const activeSym =
-      pet.sym && now < pet.symEndsAt
+      pet.sym && now < pet.symEnd
         ? pet.sym
         : effectivePose === 'sleep'
           ? resolveDozeSym(pet)
@@ -594,42 +638,45 @@ export function createMascotStage(
             ? 'z1'
             : null;
 
-    const sqW = st ? st.sqW : 0;
-    let sqH = st ? st.sqH : 0;
+    const sqW = st ? st[2] : 0;
+    let sqH = st ? st[3] : 0;
     if (!st && hasRider && poseKey !== 'idle' && effectivePose !== 'peek') {
       sqH = -1;
     }
     const sulkLift = effectivePose === 'sulk' && tickIdx % 4 >= 2 ? -PX : 0;
-    const tyPx = (st ? st.liftPx : 0) + sulkLift;
-    const dir: 'left' | 'right' = pet.facing < 0 ? 'left' : 'right';
-    const eyeScan: -1 | 0 | 1 =
-      effectivePose === 'walk' ? (pet.facing < 0 ? -1 : 1) : fx.glance;
+    const tyPx = (st ? st[4] : 0) + sulkLift;
+    const dir: 'left' | 'right' = pet.dir < 0 ? 'left' : 'right';
+    const eyeScan: -1 | 0 | 1 = effectivePose === 'walk' ? (pet.dir < 0 ? -1 : 1) : glance;
     const mirror =
       effectivePose === 'sulk'
         ? true
-        : pet.mirror || (pet.facing < 0 && MIRROR_WHEN_LEFT_POSES.has(effectivePose));
+        : pet.mir || (pet.dir < 0 && MIRROR_WHEN_LEFT_POSES.has(effectivePose));
 
-    const layers = composePoseLayers(pet.species, effectivePose, tickIdx, {
-      clipTick: Math.max(0, tickIdx - pet.clipStartTick),
+    const cw = pet.cv.width;
+    const ch = pet.cv.height;
+    const clipTick = Math.max(0, tickIdx - pet.cTick);
+    const fastSig = `${effectivePose}|${tickIdx}|${clipTick}|${activeSym ?? ''}|${blinkStage ?? ''}|${breath ? 1 : 0}|${earTwitch ?? ''}|${clawSnap ?? ''}|${pet.cArg ?? ''}|${eyeScan}|${pet.dir}|${mirror ? 1 : 0}|${sqW}|${sqH}|${tyPx}|${cw}x${ch}`;
+    if (pet.fSig === fastSig && pet.rSig !== '') return;
+    pet.fSig = fastSig;
+
+    const layers = composePoseLayers(pet.sp, effectivePose, tickIdx, {
+      clipTick,
       sym: activeSym,
-      blinkStage: fx.blinkStage,
-      breath: fx.breath,
-      earTwitch: fx.earTwitch,
-      clawSnap: fx.clawSnap,
-      clipParam: pet.clipParam,
+      blinkStage,
+      breath,
+      earTwitch,
+      clawSnap,
+      clipParam: pet.cArg,
       eyeScan,
       dir,
     });
 
-    const layersSig = computeLayersSignature(layers);
-    const cw = pet.canvas.width;
-    const ch = pet.canvas.height;
-    const sig = `${pet.species}|${effectivePose}|${layersSig}|${pet.facing}|${mirror ? 1 : 0}|${sqW}|${sqH}|${tyPx}|${fx.blinkStage ?? ''}|${cw}x${ch}`;
-    if (pet.lastRenderSig === sig) return;
+    const sig = `${pet.sp}|${effectivePose}|${computeLayersSignature(layers)}|${pet.dir}|${mirror ? 1 : 0}|${sqW}|${sqH}|${tyPx}|${blinkStage ?? ''}|${cw}x${ch}`;
+    if (pet.rSig === sig) return;
 
-    pet.lastRenderSig = sig;
-    pet.actorEl.dataset.action = effectivePose;
-    renderPixelLayers(pet.ctx2d, CANVAS_W, CANVAS_H, dpr, OX, OY, PX, getPalette(pet.species), layers, {
+    pet.rSig = sig;
+    pet.el.dataset.action = effectivePose;
+    renderPixelLayers(pet.ctx, CANVAS_W, CANVAS_H, dpr, OX, OY, PX, getPalette(pet.sp), layers, {
       mirror,
       tyPx,
       sqW,
@@ -638,101 +685,91 @@ export function createMascotStage(
     });
   };
 
-  const evalCarrierNod = (pet: PetActor, now: number): number => {
-    if (pet.nodStartAt <= 0) return 0;
-    const elapsed = now - pet.nodStartAt;
-    if (elapsed >= STACK_SETTLE_MS) {
-      pet.nodStartAt = 0;
-      pet.nodY = 0;
-      return 0;
-    }
-    const t = clamp(elapsed / STACK_SETTLE_MS, 0, 1);
-    return Math.sin(Math.PI * t) * pet.nodY;
-  };
-
-  const evalStackSettle = (
-    pet: PetActor,
-    now: number,
-  ): { dx: number; dy: number; active: boolean } => {
-    if (pet.settleStartAt <= 0) return { dx: 0, dy: 0, active: false };
-    const elapsed = now - pet.settleStartAt;
-    if (elapsed >= STACK_SETTLE_MS) {
-      pet.settleStartAt = 0;
-      pet.settleFromX = 0;
-      pet.settleFromY = 0;
-      return { dx: 0, dy: 0, active: false };
-    }
-    const t = clamp(elapsed / STACK_SETTLE_MS, 0, 1);
-    const inv = 1 - t;
-    const dx = pet.settleFromX * inv * inv * inv;
-    const dip = Math.sin(Math.PI * t) * (pet.settleFromY <= 2 ? 3 : -2);
-    const dy = pet.settleFromY * inv * inv + dip;
-    return { dx, dy, active: true };
-  };
-
   const applyActorDomTransform = (pet: PetActor, smoothWalk: boolean, now: number): void => {
-    const settle = evalStackSettle(pet, now);
-    const nod = evalCarrierNod(pet, now);
-    const isSettling = settle.active || pet.nodStartAt > 0;
-    const direct = pet.dragging || pet.inFlight || isSettling || !smoothWalk;
-    const nextSmooth = !direct;
-    if (pet.lastDomSmooth !== nextSmooth) {
-      pet.lastDomSmooth = nextSmooth;
-      pet.actorEl.style.transition = nextSmooth ? `transform ${TICK_AWAKE_MS}ms linear` : 'none';
+    if (pet.fl !== null) return;
+    let sDx = 0;
+    let sDy = 0;
+    let sActive = false;
+    if (pet.sAt > 0) {
+      const elapsed = now - pet.sAt;
+      if (elapsed >= STACK_SETTLE_MS) {
+        pet.sAt = 0;
+        pet.sx = 0;
+        pet.sy = 0;
+      } else {
+        const t = clamp(elapsed / STACK_SETTLE_MS, 0, 1);
+        const inv = 1 - t;
+        sDx = pet.sx * inv * inv * inv;
+        sDy = pet.sy * inv * inv + Math.sin(Math.PI * t) * (pet.sy <= 2 ? 3 : -2);
+        sActive = true;
+      }
     }
-    const xVis = pet.x + settle.dx;
-    const yBase = mode === 'peek' && !pet.dragging ? PEEK_Y_PX : pet.y + settle.dy + nod;
-    const tx = direct ? Math.round(xVis * 100) / 100 : Math.round(xVis);
-    const ty = direct ? Math.round(yBase * 100) / 100 : Math.round(yBase);
-    if (pet.lastDomX !== tx || pet.lastDomY !== ty) {
-      pet.lastDomX = tx;
-      pet.lastDomY = ty;
-      pet.actorEl.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+
+    let nod = 0;
+    if (pet.nAt > 0) {
+      const elapsed = now - pet.nAt;
+      if (elapsed >= STACK_SETTLE_MS) {
+        pet.nAt = 0;
+        pet.ny = 0;
+      } else {
+        nod = Math.sin(Math.PI * clamp(elapsed / STACK_SETTLE_MS, 0, 1)) * pet.ny;
+      }
+    }
+
+    const direct = pet.drag || pet.fly || sActive || pet.nAt > 0 || !smoothWalk;
+    const nextSmooth = !direct;
+    if (pet.ds !== nextSmooth) {
+      pet.ds = nextSmooth;
+      pet.el.style.transition = nextSmooth ? `transform ${TICK_AWAKE_MS}ms linear` : 'none';
+    }
+    const xVis = pet.x + sDx;
+    const yBase = mode === 'peek' && !pet.drag ? PEEK_Y_PX : pet.y + sDy + nod;
+    const tx = direct ? round2(xVis) : Math.round(xVis);
+    const ty = direct ? round2(yBase) : Math.round(yBase);
+    if (pet.dx !== tx || pet.dy !== ty) {
+      pet.dx = tx;
+      pet.dy = ty;
+      pet.el.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
     }
     const rawRot =
-      pet.dragging || pet.inFlight
-        ? pet.rotDeg
-        : now < pet.clipEndsAt && pet.clipRotDeg !== 0
-          ? pet.clipRotDeg
-          : pet.stackedOn !== null
-            ? pet.balRotDeg
+      pet.drag || pet.fly
+        ? pet.rot
+        : now < pet.cEnd && pet.cRot !== 0
+          ? pet.cRot
+          : pet.on !== null
+            ? pet.bRot
             : 0;
     const rot = Math.abs(rawRot) < 0.1 ? 0 : Math.round(rawRot * 10) / 10;
-    if (pet.lastDomRot !== rot) {
-      pet.lastDomRot = rot;
-      pet.canvas.style.transform = rot !== 0 ? `rotate(${rot}deg)` : '';
+    if (pet.dr !== rot) {
+      pet.dr = rot;
+      pet.cv.style.transform = rot !== 0 ? `rotate(${rot}deg)` : '';
     }
   };
 
   const syncAllStackedFollowers = (now: number, smoothWalk = false): void => {
     for (const pet of actors.values()) {
-      if (pet.stackedOn === null && pet.actorEl.dataset.stacked !== undefined) {
-        delete pet.actorEl.dataset.stacked;
+      if (pet.on === null && pet.el.dataset.stacked !== undefined) {
+        delete pet.el.dataset.stacked;
       }
     }
     for (const rootPet of actors.values()) {
-      if (rootPet.stackedOn !== null || rootPet.dragging || rootPet.inFlight) continue;
-      const chain = getTowerMembers(rootPet.species);
+      if (rootPet.on !== null || rootPet.drag || rootPet.fly) continue;
+      const chain = getTowerMembers(rootPet.sp);
       if (chain.length < 2) continue;
-      const smooth = smoothWalk || rootPet.clipPose === 'walk';
+      const smooth = smoothWalk || rootPet.cp === 'walk';
       for (let i = 1; i < chain.length; i += 1) {
         const rider = chain[i];
         const holder = chain[i - 1];
-        if (!rider || !holder) continue;
-        if (rider.dragging) continue;
+        if (!rider || !holder || rider.drag) continue;
         rider.x = rootPet.x;
         rider.y = rootPet.y - i * STACK_STEP_H;
-        rider.vx = 0;
-        rider.vy = 0;
-        rider.rotDeg = 0;
-        rider.inFlight = false;
-        rider.noSnapFlight = false;
-        rider.walkTargetX = null;
-        if (!isAfterHolderBeforeFx(holder.actorEl, rider.actorEl)) {
-          root.insertBefore(rider.actorEl, fxCanvas);
+        resetActorPhysics(rider);
+        rider.walkX = null;
+        if (!isAfterHolderBeforeFx(holder.el, rider.el)) {
+          root.insertBefore(rider.el, fxCanvas);
         }
-        if (rider.actorEl.dataset.stacked !== '1') {
-          rider.actorEl.dataset.stacked = '1';
+        if (rider.el.dataset.stacked !== '1') {
+          rider.el.dataset.stacked = '1';
         }
         applyActorDomTransform(rider, smooth, now);
       }
@@ -740,24 +777,24 @@ export function createMascotStage(
   };
 
   const enforceGroundSeparation = (lockedPet: PetActor | null = null, smooth = false): void => {
-    const { minX, maxX } = getBoundsX();
+    const [minX, maxX] = getBoundsX();
     const minCx = minX + ACTOR_CENTER_OFFSET_X;
     const maxCx = maxX + ACTOR_CENTER_OFFSET_X;
     const bodies: SeparationBody[] = [];
     for (const pet of actors.values()) {
-      if (pet.stackedOn !== null || pet.dragging || pet.inFlight || pet.y < -2) continue;
+      if (pet.on !== null || pet.drag || pet.fly || pet.y < -2) continue;
       bodies.push({
         pet,
         cx: getActorCx(pet),
-        halfW: ACTOR_SEP_HALF_W,
-        locked: pet === lockedPet,
+        hw: ACTOR_SEP_HALF_W,
+        lk: pet === lockedPet,
       });
     }
     const now = performance.now();
     if (bodies.length >= 1) {
       resolveGroundSeparation(bodies, minCx, maxCx, ACTOR_SEP_GAP);
       for (const b of bodies) {
-        if (b.locked) continue;
+        if (b.lk) continue;
         const nextX = clampActorX(Math.round(b.cx - ACTOR_CENTER_OFFSET_X));
         if (Math.abs(nextX - b.pet.x) >= 0.5) {
           b.pet.x = nextX;
@@ -773,7 +810,7 @@ export function createMascotStage(
     const inactive = paused || isDocHidden();
     let needsPaint = false;
     for (const pet of actors.values()) {
-      if (!inactive || pet.lastRenderSig === '') {
+      if (!inactive || pet.rSig === '') {
         needsPaint = true;
         break;
       }
@@ -782,17 +819,45 @@ export function createMascotStage(
     syncDprIfNeeded();
     syncAllStackedFollowers(now, false);
     for (const pet of actors.values()) {
-      if (inactive && pet.lastRenderSig !== '') continue;
+      if (inactive && pet.rSig !== '') continue;
       renderActorCanvas(pet, now);
       applyActorDomTransform(pet, isSmoothWalking(pet), now);
     }
   };
 
-  const pushParticle = (p: FxParticle): void => {
+  const emitParticle = (
+    k: FxParticleKind,
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    g: number,
+    max: number,
+    ci = 0,
+    sa = 0,
+    sf = 0,
+    ph = 0,
+    af = true,
+    fl = false,
+  ): void => {
     if (paused || isDocHidden() || mode === 'peek') return;
     if (particles.length >= FX_MAX_PARTICLES) particles.shift();
-    p.maxAgeS = Math.min(p.maxAgeS, FX_MAX_AGE_CAP_S);
-    particles.push(p);
+    particles.push({
+      k,
+      x,
+      y,
+      vx,
+      vy,
+      g,
+      sa,
+      sf,
+      ph,
+      age: 0,
+      max: Math.min(max, FX_MAX_AGE_CAP_S),
+      ci,
+      fl,
+      af,
+    });
     ensureActiveRaf();
   };
 
@@ -800,22 +865,19 @@ export function createMascotStage(
     const baseCx = getActorCx(pet);
     const baseY = FX_CANVAS_H - 54 + pet.y;
     for (let i = 0; i < count; i += 1) {
-      pushParticle({
-        kind: i % 2 === 0 ? 'heart' : 'miniHeart',
-        x: baseCx - 10 + (i - (count - 1) / 2) * 11 + randBetween(-3, 3),
-        y: baseY - i * 4 + randBetween(-3, 2),
-        vx: randBetween(-6, 6),
-        vy: -randBetween(26, 42),
-        gravity: -4,
-        swayAmp: randBetween(5, 10),
-        swayFreq: randBetween(5.5, 8),
-        phase: randBetween(0, Math.PI * 2),
-        ageS: 0,
-        maxAgeS: randBetween(0.95, 1.4),
-        colorIdx: i,
-        flutter: false,
-        alphaFade: true,
-      });
+      emitParticle(
+        i % 2 === 0 ? 'heart' : 'miniHeart',
+        baseCx - 10 + (i - (count - 1) / 2) * 11 + randBetween(-3, 3),
+        baseY - i * 4 + randBetween(-3, 2),
+        randBetween(-6, 6),
+        -randBetween(26, 42),
+        -4,
+        randBetween(0.95, 1.4),
+        i,
+        randBetween(5, 10),
+        randBetween(5.5, 8),
+        randBetween(0, Math.PI * 2),
+      );
     }
   };
 
@@ -827,68 +889,55 @@ export function createMascotStage(
         ? -Math.PI * randBetween(0.22, 0.78)
         : (i / Math.max(1, count)) * Math.PI * 2 + randBetween(-0.2, 0.2);
       const speed = gentle ? randBetween(24, 52) : randBetween(55, 115);
-      pushParticle({
-        kind: i % 3 === 0 ? 'sparkPlus' : 'sparkDot',
-        x: baseCx + randBetween(-8, 8),
-        y: baseY + randBetween(-8, 4),
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - (gentle ? 24 : 42),
-        gravity: 165,
-        swayAmp: 0,
-        swayFreq: 0,
-        phase: 0,
-        ageS: 0,
-        maxAgeS: gentle ? randBetween(0.55, 0.85) : randBetween(0.7, 1.15),
-        colorIdx: i,
-        flutter: false,
-        alphaFade: true,
-      });
+      emitParticle(
+        i % 3 === 0 ? 'sparkPlus' : 'sparkDot',
+        baseCx + randBetween(-8, 8),
+        baseY + randBetween(-8, 4),
+        Math.cos(angle) * speed,
+        Math.sin(angle) * speed - (gentle ? 24 : 42),
+        165,
+        gentle ? randBetween(0.55, 0.85) : randBetween(0.7, 1.15),
+        i,
+      );
     }
   };
 
   const spawnCoffeeSteam = (pet: PetActor): void => {
-    const side = pet.facing < 0 ? -16 : 16;
-    const baseCx = getActorCx(pet) + side;
+    const baseCx = getActorCx(pet) + (pet.dir < 0 ? -16 : 16);
     const baseY = FX_CANVAS_H - 46 + pet.y;
     for (let i = 0; i < 3; i += 1) {
-      pushParticle({
-        kind: i % 2 === 0 ? 'steam0' : 'steam1',
-        x: baseCx + (i - 1) * 4,
-        y: baseY - i * 6,
-        vx: randBetween(-3, 3),
-        vy: -randBetween(16, 24),
-        gravity: -2,
-        swayAmp: randBetween(3, 6),
-        swayFreq: randBetween(4, 6),
-        phase: i * 1.4,
-        ageS: 0,
-        maxAgeS: randBetween(1.0, 1.45),
-        colorIdx: i,
-        flutter: false,
-        alphaFade: true,
-      });
+      emitParticle(
+        i % 2 === 0 ? 'steam0' : 'steam1',
+        baseCx + (i - 1) * 4,
+        baseY - i * 6,
+        randBetween(-3, 3),
+        -randBetween(16, 24),
+        -2,
+        randBetween(1.0, 1.45),
+        i,
+        randBetween(3, 6),
+        randBetween(4, 6),
+        i * 1.4,
+      );
     }
   };
 
   const spawnFlutterButterfly = (pet: PetActor): void => {
-    const baseCx = getActorCx(pet) + (pet.facing < 0 ? -18 : 14);
-    const baseY = FX_CANVAS_H - 58 + pet.y;
-    pushParticle({
-      kind: 'bfUp',
-      x: baseCx,
-      y: baseY,
-      vx: pet.facing < 0 ? 12 : -10,
-      vy: -10,
-      gravity: 4,
-      swayAmp: 14,
-      swayFreq: 6.5,
-      phase: randBetween(0, Math.PI),
-      ageS: 0,
-      maxAgeS: 1.5,
-      colorIdx: pet.species === 'k' ? 1 : 0,
-      flutter: true,
-      alphaFade: false,
-    });
+    emitParticle(
+      'bfUp',
+      getActorCx(pet) + (pet.dir < 0 ? -18 : 14),
+      FX_CANVAS_H - 58 + pet.y,
+      pet.dir < 0 ? 12 : -10,
+      -10,
+      4,
+      1.5,
+      pet.sp === 'k' ? 1 : 0,
+      14,
+      6.5,
+      randBetween(0, Math.PI),
+      false,
+      true,
+    );
   };
 
   const stepAndPaintFx = (dtS: number): boolean => {
@@ -898,15 +947,14 @@ export function createMascotStage(
     }
     fxReleased = false;
     const wCss = Math.max(160, Math.round(stageWidth));
-    const hCss = FX_CANVAS_H;
     const tw = Math.round(wCss * dpr);
-    const th = Math.round(hCss * dpr);
+    const th = Math.round(FX_CANVAS_H * dpr);
     if (fxCanvas.style.display === 'none') fxCanvas.style.display = 'block';
     if (fxCanvas.width !== tw || fxCanvas.height !== th) {
       fxCanvas.width = tw;
       fxCanvas.height = th;
       fxCanvas.style.width = `${wCss}px`;
-      fxCanvas.style.height = `${hCss}px`;
+      fxCanvas.style.height = `${FX_CANVAS_H}px`;
     }
     if (!fxCtx) fxCtx = fxCanvas.getContext('2d');
     if (!fxCtx) {
@@ -915,30 +963,30 @@ export function createMascotStage(
       return false;
     }
     fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fxCtx.clearRect(0, 0, wCss, hCss);
+    fxCtx.clearRect(0, 0, wCss, FX_CANVAS_H);
     fxCtx.imageSmoothingEnabled = false;
 
     for (let i = particles.length - 1; i >= 0; i -= 1) {
       const p = particles[i];
       if (!p) continue;
-      p.ageS += dtS;
-      if (p.ageS >= p.maxAgeS) {
+      p.age += dtS;
+      if (p.age >= p.max) {
         particles.splice(i, 1);
         continue;
       }
-      p.vy += p.gravity * dtS;
+      p.vy += p.g * dtS;
       p.x += p.vx * dtS;
       p.y += p.vy * dtS;
-      const swayX = p.swayAmp !== 0 ? Math.sin(p.ageS * p.swayFreq + p.phase) * p.swayAmp : 0;
-      const swayY = p.flutter ? Math.cos(p.ageS * 9 + p.phase) * 5 : 0;
-      const drawKind: FxParticleKind = p.flutter
-        ? Math.floor(p.ageS * 10) % 2 === 0
+      const swayX = p.sa !== 0 ? Math.sin(p.age * p.sf + p.ph) * p.sa : 0;
+      const swayY = p.fl ? Math.cos(p.age * 9 + p.ph) * 5 : 0;
+      const drawKind: FxParticleKind = p.fl
+        ? Math.floor(p.age * 10) % 2 === 0
           ? 'bfUp'
           : 'bfDn'
-        : p.kind;
-      const lifeLeft = 1 - p.ageS / p.maxAgeS;
-      fxCtx.globalAlpha = p.alphaFade && lifeLeft < 0.35 ? clamp(lifeLeft / 0.35, 0.15, 1) : 1;
-      drawFxParticle(fxCtx, drawKind, p.x + swayX, p.y + swayY, p.colorIdx, PX);
+        : p.k;
+      const lifeLeft = 1 - p.age / p.max;
+      fxCtx.globalAlpha = p.af && lifeLeft < 0.35 ? clamp(lifeLeft / 0.35, 0.15, 1) : 1;
+      drawFxParticle(fxCtx, drawKind, p.x + swayX, p.y + swayY, p.ci, PX);
     }
     fxCtx.globalAlpha = 1;
 
@@ -947,6 +995,325 @@ export function createMascotStage(
       return false;
     }
     return true;
+  };
+
+  const integrateFlightStep = (
+    st: SimState,
+    dt: number,
+    airDrag: number,
+    minX: number,
+    maxX: number,
+  ): boolean => {
+    let bounced = false;
+    st.vy += GRAVITY_PX_S2 * dt;
+    st.vx *= airDrag;
+    st.x += st.vx * dt;
+    st.y += st.vy * dt;
+
+    if (st.x < minX) {
+      st.x = minX;
+      st.vx = Math.abs(st.vx) * WALL_RESTITUTION;
+      st.dir = 1;
+      bounced = true;
+    } else if (st.x > maxX) {
+      st.x = maxX;
+      st.vx = -Math.abs(st.vx) * WALL_RESTITUTION;
+      st.dir = -1;
+      bounced = true;
+    }
+
+    if (st.y < ceilingY) {
+      st.y = ceilingY;
+      st.vy = Math.abs(st.vy) * CEILING_RESTITUTION;
+      bounced = true;
+    }
+    return bounced;
+  };
+
+  const findHitSibling = (self: PetActor, x: number, y: number, vx: number): PetActor | null => {
+    if (Math.abs(vx) <= 95) return null;
+    for (const other of actors.values()) {
+      if (other === self || other.drag || other.fly) continue;
+      const dx = other.x - x;
+      if (Math.abs(dx) < 44 && Math.abs(other.y - y) < 26 && ((dx > 0 && vx > 0) || (dx < 0 && vx < 0))) {
+        return other;
+      }
+    }
+    return null;
+  };
+
+  const querySnapTarget = (
+    mover: PetActor,
+    x: number,
+    y: number,
+    fromRelease: boolean,
+  ): { top: PetActor; root: PetActor; depth: number } | null => {
+    if (mode === 'peek' || mover.noSnap) return null;
+    const moverChain = getTowerMembers(mover.sp);
+    const moverIdx = moverChain.indexOf(mover);
+    const moverChainLen = moverIdx >= 0 ? moverChain.length - moverIdx : 1;
+    const ownSet = new Set<MascotSpecies>(moverChain.map((p) => p.sp));
+    const cx = x + ACTOR_CENTER_OFFSET_X;
+
+    let best: { top: PetActor; root: PetActor; depth: number } | null = null;
+    let bestDx = Infinity;
+
+    for (const rootPet of actors.values()) {
+      if (rootPet.on !== null || ownSet.has(rootPet.sp)) continue;
+      if (rootPet.drag || rootPet.fly || rootPet.y < -4) continue;
+
+      const baseChain = getTowerMembers(rootPet.sp);
+      if (baseChain.length + moverChainLen > 3) continue;
+      const top = getStackTop(rootPet.sp);
+      if (!top || top.drag || top.fly) continue;
+
+      const topFootY = computeWorldFootY(top);
+      const targetY = topFootY - STACK_STEP_H;
+      const minSnapY = fromRelease ? targetY - 26 : targetY - 22;
+      const maxSnapY = fromRelease ? topFootY + 4 : targetY + 14;
+      const dx = Math.abs(cx - getActorCx(top));
+      if (dx <= STACK_SNAP_DX && y >= minSnapY && y <= maxSnapY && dx < bestDx) {
+        bestDx = dx;
+        best = { top, root: rootPet, depth: baseChain.length };
+      }
+    }
+    return best;
+  };
+
+  const cancelFlight = (pet: PetActor, commitSample: boolean): void => {
+    const fl = pet.fl;
+    if (!fl) return;
+    pet.fl = null;
+    if (commitSample && fl.samples.length > 0) {
+      const elapsedMs = typeof fl.pos.currentTime === 'number' ? fl.pos.currentTime : performance.now() - fl.t0;
+      const elapsedSteps = clamp(elapsedMs * 0.06, 0, fl.steps);
+      let a = fl.samples[0];
+      let b = fl.samples[fl.samples.length - 1];
+      for (let i = 1; i < fl.samples.length; i += 1) {
+        const cur = fl.samples[i];
+        if (cur && cur[0] >= elapsedSteps) {
+          a = fl.samples[i - 1] ?? cur;
+          b = cur;
+          break;
+        }
+      }
+      if (a && b) {
+        const span = b[0] - a[0];
+        const k = span > 0 ? (elapsedSteps - a[0]) / span : 0;
+        pet.x = a[1] + (b[1] - a[1]) * k;
+        pet.y = a[2] + (b[2] - a[2]) * k;
+        pet.vx = a[3] + (b[3] - a[3]) * k;
+        pet.vy = a[4] + (b[4] - a[4]) * k;
+        pet.rot = a[5] + (b[5] - a[5]) * k;
+        pet.bnc = a[6];
+        if (Math.abs(pet.vx) > 45) pet.dir = pet.vx > 0 ? 1 : -1;
+      }
+    }
+    fl.pos.onfinish = null;
+    pet.dx = Number.NaN;
+    pet.dy = Number.NaN;
+    pet.dr = Number.NaN;
+    applyActorDomTransform(pet, false, performance.now());
+    try {
+      fl.pos.cancel();
+      fl.rot.cancel();
+    } catch {
+      void 0;
+    }
+  };
+
+  const releaseActorDom = (pet: PetActor): void => {
+    cancelFlight(pet, false);
+    pet.cv.width = 0;
+    pet.cv.height = 0;
+    pet.ctx = null;
+    pet.el.remove();
+  };
+
+  const finishLanding = (pet: PetActor, heavy: boolean, now: number): void => {
+    pet.y = 0;
+    resetActorPhysics(pet);
+    if (!(pet.cp === 'pet' && now < pet.cEnd)) {
+      clearClip(pet);
+      startSeq(pet, heavy ? LAND_HEAVY_STEPS : LAND_LIGHT_STEPS);
+    }
+    scheduleNextAuto(pet, now);
+    enforceGroundSeparation(null, false);
+    renderActorCanvas(pet, now);
+    applyActorDomTransform(pet, false, now);
+  };
+
+  const knockbackSibling = (pet: PetActor, other: PetActor, baseVx: number, now: number): void => {
+    const pushSign: 1 | -1 = other.x - pet.x >= 0 ? 1 : -1;
+    pet.vx = -baseVx * 0.45;
+    pet.rot = tiltFromVx(pet.vx);
+    detachActorFromStack(other, now);
+    startClip(other, 'wow', now, 850, { sym: 'bang', dir: pushSign < 0 ? 1 : -1 });
+    other.vx = clamp(pushSign * 165, -420, 420);
+    other.vy = -240;
+    other.bnc = 0;
+    launchFlight(other, now);
+  };
+
+  const launchFlight = (pet: PetActor, now: number): void => {
+    cancelFlight(pet, false);
+    if (paused || isDocHidden() || mode === 'peek') {
+      resetActorPhysics(pet);
+      if (pet.on === null) pet.y = 0;
+      return;
+    }
+    if (Math.abs(pet.vx) > 45) pet.dir = pet.vx > 0 ? 1 : -1;
+    pet.fly = true;
+
+    if (typeof pet.el.animate !== 'function' || typeof pet.cv.animate !== 'function') {
+      renderActorCanvas(pet, now);
+      applyActorDomTransform(pet, false, now);
+      ensureActiveRaf();
+      return;
+    }
+
+    pet.el.style.transition = 'none';
+    pet.ds = false;
+
+    const [minX, maxX] = getBoundsX();
+    const canInteract = actors.size > 1;
+    const sim: SimState = {
+      x: pet.x,
+      y: pet.y,
+      vx: pet.vx,
+      vy: pet.vy,
+      bnc: pet.bnc,
+      dir: pet.dir,
+    };
+    let rot = pet.rot;
+
+    const samples: FlightSample[] = [[0, sim.x, sim.y, sim.vx, sim.vy, rot, sim.bnc]];
+    let endKind: 'snap' | 'hit' | 'land' | 'continue' = 'continue';
+    let hitOther: PetActor | null = null;
+    let heavy = false;
+
+    for (let step = 1; step <= FLIGHT_MAX_STEPS; step += 1) {
+      let ev = integrateFlightStep(sim, FLIGHT_STEP_S, FLIGHT_AIR_DRAG, minX, maxX);
+
+      if (canInteract && sim.vy >= 0 && sim.y >= -90 && querySnapTarget(pet, sim.x, sim.y, false) !== null) {
+        rot = 0;
+        endKind = 'snap';
+        samples.push([step, sim.x, sim.y, sim.vx, sim.vy, 0, sim.bnc]);
+        break;
+      }
+
+      if (canInteract) {
+        const hit = findHitSibling(pet, sim.x, sim.y, sim.vx);
+        if (hit) {
+          hitOther = hit;
+          endKind = 'hit';
+          rot = tiltFromVx(sim.vx);
+          samples.push([step, sim.x, sim.y, sim.vx, sim.vy, rot, sim.bnc]);
+          break;
+        }
+      }
+
+      if (sim.y >= 0) {
+        sim.y = 0;
+        ev = true;
+        if (sim.vy > GROUND_BOUNCE_VY && sim.bnc < 2) {
+          sim.vy = -sim.vy * GROUND_RESTITUTION;
+          sim.vx *= 0.58;
+          sim.bnc += 1;
+          rot = tiltFromVx(sim.vx);
+        } else {
+          heavy = sim.vy > 360 || sim.bnc > 0;
+          sim.vx = 0;
+          sim.vy = 0;
+          rot = 0;
+          endKind = 'land';
+          samples.push([step, sim.x, 0, 0, 0, 0, sim.bnc]);
+          break;
+        }
+      } else {
+        rot = tiltFromVx(sim.vx);
+      }
+
+      if (ev || step % 2 === 0 || step === FLIGHT_MAX_STEPS) {
+        samples.push([step, sim.x, sim.y, sim.vx, sim.vy, rot, sim.bnc]);
+      }
+    }
+
+    const lastIdx = samples.length - 1;
+    const totalSteps = Math.max(1, samples[lastIdx]?.[0] ?? 1);
+    const totalMs = totalSteps * (1000 / 60);
+    const posFrames: Keyframe[] = [];
+    const rotFrames: Keyframe[] = [];
+
+    for (let i = 0; i <= lastIdx; i += 1) {
+      const s = samples[i];
+      if (!s) continue;
+      const offset = i === lastIdx ? 1 : i === 0 ? 0 : s[0] / totalSteps;
+      const r = Math.abs(s[5]) < 0.1 ? 0 : Math.round(s[5] * 10) / 10;
+      posFrames.push({ transform: `translate3d(${round2(s[1])}px, ${round2(s[2])}px, 0)`, offset });
+      rotFrames.push({ transform: `rotate(${r}deg)`, offset });
+    }
+
+    const animOpts: KeyframeAnimationOptions = {
+      duration: totalMs,
+      easing: 'linear',
+      fill: 'forwards',
+    };
+    const pos = pet.el.animate(posFrames, animOpts);
+    const rotAnim = pet.cv.animate(rotFrames, animOpts);
+    const gen = ++nextFlightGen;
+    pet.fl = { gen, t0: now, steps: totalSteps, samples, pos, rot: rotAnim };
+    renderActorCanvas(pet, now);
+
+    pos.onfinish = () => {
+      if (pet.fl?.gen !== gen) return;
+      pet.x = sim.x;
+      pet.y = sim.y;
+      pet.vx = sim.vx;
+      pet.vy = sim.vy;
+      pet.bnc = sim.bnc;
+      pet.dir = sim.dir;
+      pet.rot = 0;
+      cancelFlight(pet, false);
+      if (paused || isDocHidden()) {
+        resetActorPhysics(pet);
+        if (pet.on === null) pet.y = 0;
+        applyActorDomTransform(pet, false, performance.now());
+        return;
+      }
+      const finNow = performance.now();
+
+      if (endKind === 'snap') {
+        if (!trySnapToStack(pet, finNow, false)) {
+          launchFlight(pet, finNow);
+        }
+        scheduleTick(finNow);
+        return;
+      }
+
+      if (endKind === 'hit' && hitOther) {
+        if (
+          actors.has(hitOther.sp) &&
+          !hitOther.drag &&
+          !hitOther.fly &&
+          Math.abs(hitOther.x - pet.x) < 56 &&
+          Math.abs(hitOther.y - pet.y) < 34
+        ) {
+          knockbackSibling(pet, hitOther, sim.vx, finNow);
+        }
+        launchFlight(pet, finNow);
+        scheduleTick(finNow);
+        return;
+      }
+
+      if (endKind === 'continue' && pet.y < 0) {
+        launchFlight(pet, finNow);
+        return;
+      }
+
+      finishLanding(pet, heavy, finNow);
+      scheduleTick(finNow);
+    };
   };
 
   const stopActiveRaf = (): void => {
@@ -969,99 +1336,59 @@ export function createMascotStage(
     const dt = lastRafTs > 0 ? clamp((ts - lastRafTs) / 1000, 0.001, 0.05) : 0.016;
     lastRafTs = ts;
 
-    if (dragRenderDirty) {
-      dragRenderDirty = false;
-      for (const pet of actors.values()) {
-        if (pet.dragging) {
+    let anyDrag = false;
+    const dirtyDrag = dragRenderDirty;
+    dragRenderDirty = false;
+    for (const pet of actors.values()) {
+      if (pet.drag) {
+        anyDrag = true;
+        if (dirtyDrag) {
           renderActorCanvas(pet, ts);
           applyActorDomTransform(pet, false, ts);
         }
       }
     }
 
-    const airDrag = Math.pow(0.985, dt * 60);
-    const { minX, maxX } = getBoundsX();
+    const airDrag = Math.pow(FLIGHT_AIR_DRAG, dt * 60);
+    const [minX, maxX] = getBoundsX();
     let anyFlight = false;
 
     for (const pet of actors.values()) {
-      if (!pet.inFlight || pet.dragging) continue;
-      pet.vy += GRAVITY_PX_S2 * dt;
-      pet.vx *= airDrag;
-      pet.x += pet.vx * dt;
-      pet.y += pet.vy * dt;
+      if (!pet.fly || pet.drag || pet.fl !== null) continue;
+      integrateFlightStep(pet, dt, airDrag, minX, maxX);
 
-      if (pet.x < minX) {
-        pet.x = minX;
-        pet.vx = Math.abs(pet.vx) * WALL_RESTITUTION;
-        pet.facing = 1;
-      } else if (pet.x > maxX) {
-        pet.x = maxX;
-        pet.vx = -Math.abs(pet.vx) * WALL_RESTITUTION;
-        pet.facing = -1;
-      }
+      if (pet.vy >= 0 && trySnapToStack(pet, ts, false)) continue;
 
-      if (pet.y < ceilingY) {
-        pet.y = ceilingY;
-        pet.vy = Math.abs(pet.vy) * CEILING_RESTITUTION;
-      }
-
-      if (pet.vy >= 0 && trySnapToStack(pet, ts, false)) {
-        continue;
-      }
-
-      for (const other of actors.values()) {
-        if (other === pet || other.dragging || other.inFlight) continue;
-        const dx = other.x - pet.x;
-        if (Math.abs(dx) < 44 && Math.abs(other.y - pet.y) < 26 && Math.abs(pet.vx) > 95) {
-          if ((dx > 0 && pet.vx > 0) || (dx < 0 && pet.vx < 0)) {
-            const pushSign: 1 | -1 = dx >= 0 ? 1 : -1;
-            pet.vx = -pet.vx * 0.45;
-            detachActorFromStack(other, ts);
-            startClip(other, 'wow', ts, 850, { sym: 'bang', facing: pushSign < 0 ? 1 : -1 });
-            other.vx = clamp(pushSign * 165, -420, 420);
-            other.vy = -240;
-            other.bounces = 0;
-            other.inFlight = true;
-            anyFlight = true;
-          }
-        }
+      const hit = findHitSibling(pet, pet.x, pet.y, pet.vx);
+      if (hit) {
+        knockbackSibling(pet, hit, pet.vx, ts);
+        anyFlight = true;
       }
 
       if (pet.y >= 0) {
         pet.y = 0;
-        if (pet.vy > GROUND_BOUNCE_VY && pet.bounces < 2) {
+        if (pet.vy > GROUND_BOUNCE_VY && pet.bnc < 2) {
           pet.vy = -pet.vy * GROUND_RESTITUTION;
           pet.vx *= 0.58;
-          pet.bounces += 1;
-          startSeq(pet, [{ pose: 'flat', ticks: 1, sqW: 2, sqH: -1, liftPx: 0 }]);
+          pet.bnc += 1;
+          startSeq(pet, BOUNCE_FLAT_STEPS);
           anyFlight = true;
+          renderActorCanvas(pet, ts);
+          applyActorDomTransform(pet, false, ts);
         } else {
-          const heavy = pet.vy > 360 || pet.bounces > 0;
-          pet.vx = 0;
-          pet.vy = 0;
-          pet.rotDeg = 0;
-          pet.bounces = 0;
-          pet.inFlight = false;
-          pet.noSnapFlight = false;
-          if (!(pet.clipPose === 'pet' && ts < pet.clipEndsAt)) {
-            clearClip(pet);
-            startSeq(pet, heavy ? LAND_HEAVY_STEPS : LAND_LIGHT_STEPS);
-          }
-          pet.nextAutoAt = ts + randBetween(5000, 11000);
-          enforceGroundSeparation(null, false);
+          finishLanding(pet, pet.vy > 360 || pet.bnc > 0, ts);
         }
       } else {
-        pet.rotDeg = clamp(-pet.vx * 0.014, -14, 14);
+        pet.rot = tiltFromVx(pet.vx);
         anyFlight = true;
+        renderActorCanvas(pet, ts);
+        applyActorDomTransform(pet, false, ts);
       }
-
-      renderActorCanvas(pet, ts);
-      applyActorDomTransform(pet, false, ts);
     }
 
     let anySettle = false;
     for (const pet of actors.values()) {
-      if (pet.settleStartAt > 0 || pet.nodStartAt > 0) {
+      if (pet.sAt > 0 || pet.nAt > 0) {
         anySettle = true;
         break;
       }
@@ -1070,18 +1397,14 @@ export function createMascotStage(
       syncAllStackedFollowers(ts, false);
       let stillSettling = false;
       for (const pet of actors.values()) {
-        if (pet.nodStartAt > 0) {
-          applyActorDomTransform(pet, isSmoothWalking(pet), ts);
-        }
-        if (pet.settleStartAt > 0 || pet.nodStartAt > 0) {
-          stillSettling = true;
-        }
+        if (pet.nAt > 0) applyActorDomTransform(pet, isSmoothWalking(pet), ts);
+        if (pet.sAt > 0 || pet.nAt > 0) stillSettling = true;
       }
       anySettle = stillSettling;
     }
 
     const anyFx = stepAndPaintFx(dt);
-    if (anyFlight || anyFx || dragRenderDirty || anySettle) {
+    if (anyFlight || anyFx || anyDrag || dragRenderDirty || anySettle) {
       if (activeRafId === null) {
         activeRafId = window.requestAnimationFrame(stepActiveRaf);
       }
@@ -1097,136 +1420,73 @@ export function createMascotStage(
   };
 
   const detachActorFromStack = (pet: PetActor, now: number): void => {
-    const prevHolder = pet.stackedOn;
-    pet.settleStartAt = 0;
-    pet.settleFromX = 0;
-    pet.settleFromY = 0;
-    pet.nodStartAt = 0;
-    pet.nodY = 0;
-    pet.balRotDeg = 0;
-    if (pet.stackedOn !== null) {
-      pet.stackedOn = null;
-      delete pet.actorEl.dataset.stacked;
-    }
+    const prevHolder = pet.on;
+    const keepNoSnap = pet.noSnap;
+    resetMotionState(pet);
+    pet.noSnap = keepNoSnap;
+    if (pet.on !== null) clearStackLink(pet);
+
     const prevHolderPet = prevHolder !== null ? (actors.get(prevHolder) ?? null) : null;
-    const directRider = findDirectRider(pet.species);
+    const directRider = findDirectRider(pet.sp);
     if (!directRider) {
-      if (prevHolderPet) {
-        renderActorCanvas(prevHolderPet, now);
-      }
+      if (prevHolderPet) renderActorCanvas(prevHolderPet, now);
       return;
     }
     if (prevHolder !== null && prevHolderPet) {
       const prevRiderX = directRider.x;
       const prevRiderY = directRider.y;
-      directRider.stackedOn = prevHolder;
+      directRider.on = prevHolder;
       syncAllStackedFollowers(now, false);
-      directRider.settleFromX = prevRiderX - directRider.x;
-      directRider.settleFromY = prevRiderY - directRider.y;
-      directRider.settleStartAt = now;
-      prevHolderPet.nodY = 2.2;
-      prevHolderPet.nodStartAt = now;
+      directRider.sx = prevRiderX - directRider.x;
+      directRider.sy = prevRiderY - directRider.y;
+      directRider.sAt = now;
+      prevHolderPet.ny = 2.2;
+      prevHolderPet.nAt = now;
       renderActorCanvas(prevHolderPet, now);
       ensureActiveRaf();
       return;
     }
     let cur: PetActor | null = directRider;
     const seen = new Set<MascotSpecies>();
-    while (cur && !seen.has(cur.species)) {
-      seen.add(cur.species);
-      const nextRider = findDirectRider(cur.species);
-      cur.stackedOn = null;
-      delete cur.actorEl.dataset.stacked;
-      cur.settleStartAt = 0;
-      cur.settleFromX = 0;
-      cur.settleFromY = 0;
-      cur.nodStartAt = 0;
-      cur.nodY = 0;
-      cur.balRotDeg = 0;
-      cur.vx = 0;
-      cur.vy = 0;
-      cur.bounces = 0;
-      cur.noSnapFlight = false;
-      cur.inFlight = true;
+    while (cur && !seen.has(cur.sp)) {
+      seen.add(cur.sp);
+      const nextRider = findDirectRider(cur.sp);
+      clearStackLink(cur);
+      resetMotionState(cur);
+      resetActorPhysics(cur);
+      launchFlight(cur, now);
       cur = nextRider;
     }
-    ensureActiveRaf();
   };
 
   const trySnapToStack = (mover: PetActor, now: number, fromRelease = false): boolean => {
-    if (mode === 'peek' || mover.noSnapFlight) return false;
-    const moverChain = getTowerMembers(mover.species);
-    const moverIdx = moverChain.indexOf(mover);
-    const moverSubChain = moverIdx >= 0 ? moverChain.slice(moverIdx) : [mover];
-    const moverChainLen = moverSubChain.length;
-    const ownTowerSet = new Set<MascotSpecies>(moverChain.map((p) => p.species));
-    const moverCx = getActorCx(mover);
+    const hit = querySnapTarget(mover, mover.x, mover.y, fromRelease);
+    if (!hit) return false;
 
-    let bestTop: PetActor | null = null;
-    let bestRoot: PetActor | null = null;
-    let bestDepth = 1;
-    let bestDx = Infinity;
+    const { top: bestTop, root: bestRoot, depth: bestDepth } = hit;
+    cancelFlight(mover, false);
+    const initDx = mover.x - bestRoot.x;
+    const initDy = mover.y - (bestRoot.y - bestDepth * STACK_STEP_H);
 
-    for (const rootPet of actors.values()) {
-      if (rootPet.stackedOn !== null) continue;
-      if (ownTowerSet.has(rootPet.species)) continue;
-      if (rootPet.dragging || rootPet.inFlight || rootPet.y < -4) continue;
-
-      const baseChain = getTowerMembers(rootPet.species);
-      if (baseChain.length + moverChainLen > 3) continue;
-      const top = getStackTop(rootPet.species);
-      if (!top || top.dragging || top.inFlight) continue;
-
-      const topFootY = computeWorldFootY(top);
-      const targetY = topFootY - STACK_STEP_H;
-      const minSnapY = fromRelease ? targetY - 26 : targetY - 22;
-      const maxSnapY = fromRelease ? topFootY + 4 : targetY + 14;
-      const dx = Math.abs(moverCx - getActorCx(top));
-      if (dx <= STACK_SNAP_DX && mover.y >= minSnapY && mover.y <= maxSnapY && dx < bestDx) {
-        bestDx = dx;
-        bestTop = top;
-        bestRoot = rootPet;
-        bestDepth = baseChain.length;
-      }
-    }
-
-    if (!bestTop || !bestRoot) return false;
-
-    const targetX = bestRoot.x;
-    const targetY = bestRoot.y - bestDepth * STACK_STEP_H;
-    const initDx = mover.x - targetX;
-    const initDy = mover.y - targetY;
-
-    mover.stackedOn = bestTop.species;
-    mover.inFlight = false;
-    mover.noSnapFlight = false;
-    mover.bounces = 0;
-    mover.vx = 0;
-    mover.vy = 0;
-    mover.rotDeg = 0;
-    mover.balRotDeg = 0;
-    mover.walkTargetX = null;
+    mover.on = bestTop.sp;
+    resetMotionState(mover);
+    resetActorPhysics(mover);
+    mover.walkX = null;
     mover.seq = null;
-    mover.settleFromX = initDx;
-    mover.settleFromY = initDy;
-    mover.settleStartAt = now;
-    mover.nodY = 0;
-    mover.nodStartAt = 0;
+    mover.sx = initDx;
+    mover.sy = initDy;
+    mover.sAt = now;
 
-    bestTop.blinkTick = tickIdx;
-    bestTop.blinkDouble = false;
-    bestTop.nextBlinkTick = tickIdx + ticksBetween(2600, 5600);
-    bestTop.nodY = 2.5;
-    bestTop.nodStartAt = now;
-    if (bestTop.clipPose === null) {
-      startSeq(bestTop, CARRIER_CUSHION_STEPS);
-    }
+    bestTop.bkAt = tickIdx;
+    bestTop.bk2 = false;
+    bestTop.bkNext = tickIdx + ticksBetween(2600, 5600);
+    bestTop.ny = 2.5;
+    bestTop.nAt = now;
+    if (bestTop.cp === null) startSeq(bestTop, CARRIER_CUSHION_STEPS);
     if (bestRoot !== bestTop) {
-      bestRoot.nodY = 1.8;
-      bestRoot.nodStartAt = now;
-      if (bestRoot.clipPose === null) {
-        startSeq(bestRoot, CARRIER_CUSHION_STEPS);
-      }
+      bestRoot.ny = 1.8;
+      bestRoot.nAt = now;
+      if (bestRoot.cp === null) startSeq(bestRoot, CARRIER_CUSHION_STEPS);
     }
 
     startClip(mover, 'happy', now, 900, { sym: 'heart' });
@@ -1238,14 +1498,14 @@ export function createMascotStage(
   };
 
   const pickWalkTarget = (pet: PetActor): number => {
-    const { minX, maxX } = getBoundsX();
+    const [minX, maxX] = getBoundsX();
     if (maxX - minX < 36) return pet.x;
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const candidate = Math.round(randBetween(minX, maxX));
       if (Math.abs(candidate - pet.x) < 32) continue;
       let clear = true;
       for (const other of actors.values()) {
-        if (other !== pet && other.stackedOn === null && Math.abs(other.x - candidate) < MIN_SIBLING_DIST_PX + 6) {
+        if (other !== pet && other.on === null && Math.abs(other.x - candidate) < MIN_SIBLING_DIST_PX + 6) {
           clear = false;
           break;
         }
@@ -1260,48 +1520,28 @@ export function createMascotStage(
     lastSocialAt = now;
     const faceToSib: 1 | -1 = sibling.x >= pet.x ? 1 : -1;
     const faceBack: 1 | -1 = faceToSib === 1 ? -1 : 1;
-    const closeEnough = Math.abs(sibling.x - pet.x) <= 92;
 
-    if (closeEnough && Math.random() < 0.52) {
-      startClip(pet, 'highFive', now, 1600, {
-        facing: faceToSib,
-        mirror: faceToSib < 0,
-        sym: 'spark',
-      });
-      startClip(sibling, 'highFive', now, 1600, {
-        facing: faceBack,
-        mirror: faceBack < 0,
-        sym: 'heart',
-      });
+    if (Math.abs(sibling.x - pet.x) <= 92 && Math.random() < 0.52) {
+      startClip(pet, 'highFive', now, 1600, { dir: faceToSib, mir: faceToSib < 0, sym: 'spark' });
+      startClip(sibling, 'highFive', now, 1600, { dir: faceBack, mir: faceBack < 0, sym: 'heart' });
       spawnHearts(sibling, 2);
       spawnSparks(pet, 5, true);
     } else {
-      startClip(pet, 'wave', now, 1900, {
-        facing: faceToSib,
-        mirror: faceToSib < 0,
-        sym: 'note',
-      });
-      startClip(sibling, 'lookNod', now, 1800, {
-        facing: faceBack,
-        mirror: false,
-        param: 2,
-      });
+      startClip(pet, 'wave', now, 1900, { dir: faceToSib, mir: faceToSib < 0, sym: 'note' });
+      startClip(sibling, 'lookNod', now, 1800, { dir: faceBack, mir: false, arg: 2 });
     }
-    pet.nextAutoAt = now + randBetween(5500, 11000);
-    sibling.nextAutoAt = now + randBetween(5500, 11000);
+    scheduleNextAuto(pet, now, 5500, 11000);
+    scheduleNextAuto(sibling, now, 5500, 11000);
   };
 
   const pickAutonomousAction = (pet: PetActor, now: number): void => {
-    const isStacked = pet.stackedOn !== null;
-    const { minX, maxX } = getBoundsX();
-    const span = maxX - minX;
+    const isStacked = pet.on !== null;
+    const [minX, maxX] = getBoundsX();
     let nearest: PetActor | null = null;
     let nearestDist = Infinity;
     if (!isStacked) {
       for (const other of actors.values()) {
-        if (other === pet || other.stackedOn !== null || other.dragging || other.inFlight || other.clipPose !== null) {
-          continue;
-        }
+        if (other === pet || other.on !== null || other.drag || other.fly || other.cp !== null) continue;
         const d = Math.abs(other.x - pet.x);
         if (d < nearestDist) {
           nearestDist = d;
@@ -1315,49 +1555,46 @@ export function createMascotStage(
       triggerSiblingDuet(pet, nearest, now);
       return;
     }
-    if (!isStacked && r < 0.36 && span >= 44) {
+    if (!isStacked && r < 0.36 && maxX - minX >= 44) {
       const target = pickWalkTarget(pet);
       if (Math.abs(target - pet.x) >= 20) {
-        pet.walkTargetX = target;
-        const dir: 1 | -1 = target >= pet.x ? 1 : -1;
-        startClip(pet, 'walk', now, 0, { facing: dir, mirror: false });
+        pet.walkX = target;
+        startClip(pet, 'walk', now, 0, { dir: target >= pet.x ? 1 : -1 });
         return;
       }
     }
     if (r < 0.47) {
-      pet.facing = 1;
-      startClip(pet, pet.species === 'c' ? 'stretch' : 'loaf', now, 4200, { mirror: false });
+      startClip(pet, pet.sp === 'c' ? 'stretch' : 'loaf', now, 4200, { dir: 1 });
       return;
     }
     if (r < 0.58) {
-      const pose: MascotPoseKey = isLateNightHour() ? 'nightSip' : 'sip';
-      startClip(pet, pose, now, 3200, { facing: 1, mirror: false });
+      startClip(pet, isLateNightHour() ? 'nightSip' : 'sip', now, 3200, { dir: 1 });
       spawnCoffeeSteam(pet);
       return;
     }
     if (r < 0.69) {
-      startClip(pet, 'butterflies', now, 4400, { facing: 1, mirror: false });
+      startClip(pet, 'butterflies', now, 4400, { dir: 1 });
       spawnFlutterButterfly(pet);
       return;
     }
     if (r < 0.80) {
       const snackPose: MascotPoseKey =
-        pet.species === 'k'
+        pet.sp === 'k'
           ? Math.random() < 0.65
             ? 'eatFish'
             : 'snack'
-          : pet.species === 'w'
+          : pet.sp === 'w'
             ? Math.random() < 0.55
               ? 'whaleSpout'
               : 'eatFish'
             : Math.random() < 0.55
               ? 'eat'
               : 'snack';
-      startClip(pet, snackPose, now, 3800, { facing: 1, mirror: false });
+      startClip(pet, snackPose, now, 3800, { dir: 1 });
       return;
     }
     if (r < 0.89) {
-      startClip(pet, 'mail', now, 3800, { facing: 1, mirror: false });
+      startClip(pet, 'mail', now, 3800, { dir: 1 });
       return;
     }
     if (r < 0.95) {
@@ -1367,16 +1604,16 @@ export function createMascotStage(
       return;
     }
     const extraPose: MascotPoseKey =
-      pet.species === 'k'
+      pet.sp === 'k'
         ? !isStacked && Math.random() < 0.5
           ? 'chaseDot'
           : 'groom'
-        : pet.species === 'c'
+        : pet.sp === 'c'
           ? isStacked || Math.random() < 0.5
             ? 'polish'
             : 'plant'
           : 'wave';
-    startClip(pet, extraPose, now, extraPose === 'plant' ? 4600 : 2800, { facing: 1, mirror: false });
+    startClip(pet, extraPose, now, extraPose === 'plant' ? 4600 : 2800, { dir: 1 });
   };
 
   const stopTicker = (): void => {
@@ -1390,8 +1627,8 @@ export function createMascotStage(
     if (mode === 'peek') return TICK_SLEEP_MS;
     if (mode === 'sleep') {
       for (const pet of actors.values()) {
-        if (pet.dragging || pet.inFlight || pet.seq !== null) return TICK_AWAKE_MS;
-        if (pet.clipPose !== null && (pet.clipEndsAt === 0 || now < pet.clipEndsAt)) return TICK_AWAKE_MS;
+        if (pet.drag || pet.fly || pet.seq !== null) return TICK_AWAKE_MS;
+        if (pet.cp !== null && (pet.cEnd === 0 || now < pet.cEnd)) return TICK_AWAKE_MS;
       }
       return TICK_SLEEP_MS;
     }
@@ -1400,34 +1637,27 @@ export function createMascotStage(
 
   const updateTowerBalance = (): void => {
     for (const pet of actors.values()) {
-      if (pet.stackedOn === null || pet.dragging || pet.inFlight) {
-        pet.balRotDeg = 0;
+      if (pet.on === null || pet.drag || pet.fly) {
+        pet.bRot = 0;
         continue;
       }
-      const rootPet = getTowerRoot(pet.species);
-      if (!rootPet || rootPet.dragging || rootPet.inFlight) {
-        pet.balRotDeg = 0;
+      const rootPet = getTowerRoot(pet.sp);
+      if (!rootPet || rootPet.drag || rootPet.fly) {
+        pet.bRot = 0;
         continue;
       }
-      const dx = rootPet.x - rootPet.prevX;
+      const dx = rootPet.x - rootPet.px;
       let target = 0;
-      if (rootPet.clipPose === 'walk' && Math.abs(dx) > 0.5) {
-        const chain = getTowerMembers(rootPet.species);
-        const depth = Math.max(1, chain.indexOf(pet));
+      if (rootPet.cp === 'walk' && Math.abs(dx) > 0.5) {
+        const depth = Math.max(1, getTowerMembers(rootPet.sp).indexOf(pet));
         const sway = (tickIdx % 2 === 0 ? 1 : -1) * 2.2;
-        const scale = depth >= 2 ? 1.25 : 1;
-        target = clamp((-dx * 0.65 + sway) * scale, -8, 8);
+        target = clamp((-dx * 0.65 + sway) * (depth >= 2 ? 1.25 : 1), -8, 8);
       }
-      pet.balRotDeg =
-        Math.abs(target) >= Math.abs(pet.balRotDeg)
-          ? target
-          : pet.balRotDeg * 0.45 + target * 0.55;
-      if (Math.abs(pet.balRotDeg) < 0.4) {
-        pet.balRotDeg = 0;
-      }
+      pet.bRot = Math.abs(target) >= Math.abs(pet.bRot) ? target : pet.bRot * 0.45 + target * 0.55;
+      if (Math.abs(pet.bRot) < 0.4) pet.bRot = 0;
     }
     for (const pet of actors.values()) {
-      pet.prevX = pet.x;
+      pet.px = pet.x;
     }
   };
 
@@ -1442,12 +1672,12 @@ export function createMascotStage(
     const roots: PetActor[] = [];
     const riders: PetActor[] = [];
     for (const pet of actors.values()) {
-      if (pet.stackedOn === null) roots.push(pet);
+      if (pet.on === null) roots.push(pet);
       else riders.push(pet);
     }
 
     const stepSingleActor = (pet: PetActor): void => {
-      if (pet.dragging || pet.inFlight) {
+      if (pet.drag || pet.fly) {
         renderActorCanvas(pet, now);
         return;
       }
@@ -1461,15 +1691,12 @@ export function createMascotStage(
         return;
       }
 
-      if (pet.stackedOn === null && pet.y !== 0) {
-        pet.y = 0;
-      }
+      if (pet.on === null && pet.y !== 0) pet.y = 0;
 
-      if (mode === 'work') {
-        if (pet.clipPose && pet.clipPose !== 'salute' && pet.clipPose !== 'worry') {
+      if (mode === 'work' || mode === 'sleep') {
+        if (mode === 'work' && pet.cp && pet.cp !== 'salute' && pet.cp !== 'worry') {
           clearClip(pet);
-        }
-        if (pet.clipPose && pet.clipEndsAt > 0 && now >= pet.clipEndsAt) {
+        } else if (pet.cp && pet.cEnd > 0 && now >= pet.cEnd) {
           clearClip(pet);
         }
         renderActorCanvas(pet, now);
@@ -1477,28 +1704,17 @@ export function createMascotStage(
         return;
       }
 
-      if (mode === 'sleep') {
-        if (pet.clipPose && pet.clipEndsAt > 0 && now >= pet.clipEndsAt) {
-          clearClip(pet);
-        }
-        renderActorCanvas(pet, now);
-        applyActorDomTransform(pet, false, now);
-        return;
-      }
+      if (pet.on !== null && pet.cp === 'walk') clearClip(pet);
 
-      if (pet.stackedOn !== null && pet.clipPose === 'walk') {
-        clearClip(pet);
-      }
-
-      if (pet.clipPose === 'walk') {
-        const target = pet.walkTargetX ?? pet.x;
+      if (pet.cp === 'walk') {
+        const target = pet.walkX ?? pet.x;
         const delta = target - pet.x;
         const stepDir: 1 | -1 = delta >= 0 ? 1 : -1;
         let blockedBySibling: PetActor | null = null;
         const proposedX = pet.x + stepDir * WALK_STEP_PX;
 
         for (const other of actors.values()) {
-          if (other === pet || other.stackedOn !== null || other.dragging || other.inFlight) continue;
+          if (other === pet || other.on !== null || other.drag || other.fly) continue;
           const distNow = Math.abs(other.x - pet.x);
           const distNext = Math.abs(other.x - proposedX);
           if (distNext < MIN_SIBLING_DIST_PX && distNext < distNow) {
@@ -1509,10 +1725,10 @@ export function createMascotStage(
 
         if (blockedBySibling) {
           clearClip(pet);
-          if (now - lastSocialAt > 4000 && blockedBySibling.clipPose === null) {
+          if (now - lastSocialAt > 4000 && blockedBySibling.cp === null) {
             triggerSiblingDuet(pet, blockedBySibling, now);
           } else {
-            pet.nextAutoAt = now + randBetween(5000, 10000);
+            scheduleNextAuto(pet, now, 5000, 10000);
           }
           enforceGroundSeparation(null, true);
           renderActorCanvas(pet, now);
@@ -1524,38 +1740,35 @@ export function createMascotStage(
         if (Math.abs(delta) <= WALK_STEP_PX) {
           pet.x = clampActorX(target);
           clearClip(pet);
-          pet.nextAutoAt = now + randBetween(5000, 11000);
+          scheduleNextAuto(pet, now);
           enforceGroundSeparation(pet, true);
-          renderActorCanvas(pet, now);
-          applyActorDomTransform(pet, true, now);
-          syncAllStackedFollowers(now, true);
         } else {
-          pet.facing = stepDir;
+          pet.dir = stepDir;
           pet.x = clampActorX(proposedX);
-          renderActorCanvas(pet, now);
-          applyActorDomTransform(pet, true, now);
-          syncAllStackedFollowers(now, true);
         }
+        renderActorCanvas(pet, now);
+        applyActorDomTransform(pet, true, now);
+        syncAllStackedFollowers(now, true);
         return;
       }
 
-      if (pet.clipPose !== null) {
+      if (pet.cp !== null) {
         if (
-          (pet.clipPose === 'sip' || pet.clipPose === 'nightSip' || pet.clipPose === 'feedCoffee') &&
-          (tickIdx - pet.clipStartTick) === 9
+          (pet.cp === 'sip' || pet.cp === 'nightSip' || pet.cp === 'feedCoffee') &&
+          tickIdx - pet.cTick === 9
         ) {
           spawnCoffeeSteam(pet);
         }
-        if (pet.clipEndsAt > 0 && now >= pet.clipEndsAt) {
+        if (pet.cEnd > 0 && now >= pet.cEnd) {
           clearClip(pet);
-          pet.nextAutoAt = now + randBetween(5000, 11000);
+          scheduleNextAuto(pet, now);
         }
         renderActorCanvas(pet, now);
         applyActorDomTransform(pet, isSmoothWalking(pet), now);
         return;
       }
 
-      if (pet.seq === null && now >= pet.nextAutoAt && !(pet.stackedOn !== null && isSmoothWalking(pet))) {
+      if (pet.seq === null && now >= pet.autoAt && !(pet.on !== null && isSmoothWalking(pet))) {
         pickAutonomousAction(pet, now);
       }
 
@@ -1563,13 +1776,9 @@ export function createMascotStage(
       applyActorDomTransform(pet, isSmoothWalking(pet), now);
     };
 
-    for (const rootPet of roots) {
-      stepSingleActor(rootPet);
-    }
+    for (const rootPet of roots) stepSingleActor(rootPet);
     updateTowerBalance();
-    for (const riderPet of riders) {
-      stepSingleActor(riderPet);
-    }
+    for (const riderPet of riders) stepSingleActor(riderPet);
 
     enforceGroundSeparation(null, anyWalkStep);
     scheduleTick(now);
@@ -1582,7 +1791,7 @@ export function createMascotStage(
   };
 
   const computeHomePositions = (list: readonly PetActor[]): number[] => {
-    const { minX, maxX } = getBoundsX();
+    const [minX, maxX] = getBoundsX();
     const out: number[] = [];
     const n = list.length;
     if (n === 0) return out;
@@ -1590,8 +1799,7 @@ export function createMascotStage(
     const step = n > 1 ? Math.min(RIGHT_SPAWN_STEP, Math.max(MIN_SIBLING_DIST_PX, Math.floor(avail / n))) : RIGHT_SPAWN_STEP;
     const rightmost = clamp(Math.round(stageWidth - RIGHT_SPAWN_FIRST_OFFSET), minX, maxX);
     for (let i = 0; i < n; i += 1) {
-      const idxFromRight = n - 1 - i;
-      out.push(clamp(rightmost - idxFromRight * step, minX, maxX));
+      out.push(clamp(rightmost - (n - 1 - i) * step, minX, maxX));
     }
     return out;
   };
@@ -1607,24 +1815,23 @@ export function createMascotStage(
       if (!pet) continue;
       if (!pet.placed || forceReposition) {
         pet.x = homes[i] ?? clampActorX(pet.x);
-        if (pet.stackedOn === null) pet.y = 0;
+        if (pet.on === null) pet.y = 0;
         if (hasValidLayout) pet.placed = true;
-      } else if (!pet.dragging) {
+      } else if (!pet.drag) {
         pet.x = clampActorX(pet.x);
-        if (pet.walkTargetX !== null) {
-          pet.walkTargetX = clampActorX(pet.walkTargetX);
-        }
+        if (pet.walkX !== null) pet.walkX = clampActorX(pet.walkX);
       }
     }
     enforceGroundSeparation(null, false);
     for (const pet of list) {
-      pet.prevX = pet.x;
+      pet.px = pet.x;
       applyActorDomTransform(pet, false, now);
     }
   };
 
   const attachPointerListeners = (pet: PetActor): (() => void) => {
-    const el = pet.actorEl;
+    const el = pet.el;
+    const dragSamples: DragSample[] = [];
     let pointerId: number | null = null;
     let startClientX = 0;
     let startClientY = 0;
@@ -1632,8 +1839,6 @@ export function createMascotStage(
     let stageBottom = 0;
     let grabOffsetX = 0;
     let grabOffsetY = 0;
-    let lastClientX = 0;
-    let lastClientY = 0;
     let lastMoveTs = 0;
     let moved = false;
     let winDragBound = false;
@@ -1641,25 +1846,23 @@ export function createMascotStage(
     const detachWinDrag = (): void => {
       if (!winDragBound) return;
       winDragBound = false;
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerEnd);
-      window.removeEventListener('pointercancel', onPointerEnd);
-      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('pointermove', onPointerMove, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+      window.removeEventListener('blur', abortActiveDrag);
     };
 
     const attachWinDrag = (): void => {
       if (winDragBound) return;
       winDragBound = true;
-      window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', onPointerEnd);
-      window.addEventListener('pointercancel', onPointerEnd);
-      window.addEventListener('blur', onWindowBlur);
+      window.addEventListener('pointermove', onPointerMove, true);
+      window.addEventListener('pointerup', onPointerEnd, true);
+      window.addEventListener('pointercancel', onPointerEnd, true);
+      window.addEventListener('blur', abortActiveDrag);
     };
 
-    const abortActiveDrag = (): void => {
-      detachWinDrag();
-      if (pointerId === null) return;
-      if (el.hasPointerCapture(pointerId)) {
+    const releaseCapture = (): void => {
+      if (pointerId !== null && el.hasPointerCapture(pointerId)) {
         try {
           el.releasePointerCapture(pointerId);
         } catch {
@@ -1667,36 +1870,36 @@ export function createMascotStage(
         }
       }
       pointerId = null;
+    };
+
+    const abortActiveDrag = (): void => {
+      detachWinDrag();
+      if (pointerId === null) return;
+      releaseCapture();
+      dragSamples.length = 0;
       moved = false;
-      pet.dragging = false;
-      pet.vx = 0;
-      pet.vy = 0;
-      pet.rotDeg = 0;
+      pet.drag = false;
+      resetActorPhysics(pet);
       delete el.dataset.dragging;
       const now = performance.now();
-      if (pet.stackedOn !== null) {
-        pet.inFlight = false;
+      if (pet.on !== null) {
         syncAllStackedFollowers(now, false);
       } else if (pet.y < 0 && !paused && !isDocHidden()) {
-        pet.inFlight = true;
-        ensureActiveRaf();
+        launchFlight(pet, now);
       } else {
-        pet.inFlight = false;
         pet.y = 0;
         applyActorDomTransform(pet, false, now);
       }
     };
 
-    const onWindowBlur = (): void => {
-      abortActiveDrag();
-    };
-
-    pet.cancelDrag = abortActiveDrag;
+    pet.abort = abortActiveDrag;
 
     const onPointerDown = (ev: PointerEvent): void => {
       if (ev.button !== 0 || pointerId !== null || paused || mode === 'peek') return;
       ev.preventDefault();
       ev.stopPropagation();
+
+      cancelFlight(pet, true);
 
       const rect = root.getBoundingClientRect();
       if (rect.width >= MIN_VALID_STAGE_WIDTH) {
@@ -1707,31 +1910,23 @@ export function createMascotStage(
       stageBottom = rect.bottom;
       ceilingY = -Math.max(240, Math.min(520, stageBottom - CANVAS_H));
 
+      const now = performance.now();
       pointerId = ev.pointerId;
       startClientX = ev.clientX;
       startClientY = ev.clientY;
-      lastClientX = ev.clientX;
-      lastClientY = ev.clientY;
-      lastMoveTs = performance.now();
+      lastMoveTs = now;
+      dragSamples.length = 0;
+      dragSamples.push([ev.clientX, ev.clientY, now]);
       grabOffsetX = ev.clientX - (stageLeft + pet.x);
       grabOffsetY = ev.clientY - (stageBottom - CANVAS_H + pet.y);
       moved = false;
 
-      pet.vx = 0;
-      pet.vy = 0;
-      pet.rotDeg = 0;
-      pet.bounces = 0;
-      pet.inFlight = false;
-      pet.noSnapFlight = false;
-      pet.walkTargetX = null;
+      resetActorPhysics(pet);
+      pet.walkX = null;
       pet.seq = null;
 
-      if (el.nextSibling !== fxCanvas) {
-        root.insertBefore(el, fxCanvas);
-      }
-      if (findDirectRider(pet.species) !== null) {
-        syncAllStackedFollowers(lastMoveTs, false);
-      }
+      if (el.nextSibling !== fxCanvas) root.insertBefore(el, fxCanvas);
+      if (findDirectRider(pet.sp) !== null) syncAllStackedFollowers(now, false);
       try {
         el.setPointerCapture(pointerId);
       } catch {
@@ -1739,39 +1934,60 @@ export function createMascotStage(
       }
       attachWinDrag();
       onWake();
-      scheduleTick();
+      scheduleTick(now);
     };
 
     const onPointerMove = (ev: PointerEvent): void => {
       if (pointerId === null || ev.pointerId !== pointerId) return;
+      ev.stopPropagation();
+      ev.preventDefault();
       if (ev.pointerType === 'mouse' && (ev.buttons & 1) === 0) {
         onPointerEnd(ev);
         return;
       }
-      const dist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY);
-      if (!moved && dist >= DRAG_THRESHOLD_PX) {
+
+      const now = performance.now();
+      if (!moved && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) >= DRAG_THRESHOLD_PX) {
         moved = true;
-        pet.dragging = true;
-        detachActorFromStack(pet, performance.now());
+        pet.drag = true;
+        detachActorFromStack(pet, now);
         clearClip(pet);
         el.dataset.dragging = '1';
       }
       if (!moved) return;
 
-      const now = performance.now();
-      const dtS = Math.max(0.006, (now - lastMoveTs) / 1000);
-      const instVx = (ev.clientX - lastClientX) / dtS;
-      const instVy = (ev.clientY - lastClientY) / dtS;
-      pet.vx = pet.vx * 0.4 + instVx * 0.6;
-      pet.vy = pet.vy * 0.4 + instVy * 0.6;
-      if (Math.abs(pet.vx) > 45) pet.facing = pet.vx > 0 ? 1 : -1;
-      pet.rotDeg = clamp(-pet.vx * 0.012, -14, 14);
+      while (dragSamples.length > 1 && now - (dragSamples[0]?.[2] ?? now) > DRAG_WINDOW_MS) {
+        dragSamples.shift();
+      }
+      const tail = dragSamples[dragSamples.length - 1];
+      const prev = dragSamples[dragSamples.length - 2];
+      if (tail && prev && now - prev[2] < 11) {
+        tail[0] = ev.clientX;
+        tail[1] = ev.clientY;
+        tail[2] = now;
+      } else {
+        dragSamples.push([ev.clientX, ev.clientY, now]);
+        if (dragSamples.length > DRAG_MAX_SAMPLES) dragSamples.shift();
+      }
+      if (dragSamples.length > 1 && now - (dragSamples[0]?.[2] ?? now) > DRAG_WINDOW_MS) {
+        dragSamples.shift();
+      }
 
-      lastClientX = ev.clientX;
-      lastClientY = ev.clientY;
+      const oldest = dragSamples[0];
+      if (oldest) {
+        const dtS = (now - oldest[2]) / 1000;
+        if (dtS >= 0.008) {
+          const vx = (ev.clientX - oldest[0]) / dtS;
+          pet.vx = vx;
+          pet.vy = (ev.clientY - oldest[1]) / dtS;
+          if (Math.abs(vx) > 45) pet.dir = vx > 0 ? 1 : -1;
+          pet.rot = pet.rot * 0.45 + clamp(-vx * 0.012, -14, 14) * 0.55;
+        }
+      }
+
       lastMoveTs = now;
 
-      const { minX, maxX } = getBoundsX();
+      const [minX, maxX] = getBoundsX();
       pet.x = clamp(ev.clientX - stageLeft - grabOffsetX, minX, maxX);
       pet.y = clamp(ev.clientY - stageBottom + CANVAS_H - grabOffsetY, ceilingY, 0);
 
@@ -1781,83 +1997,91 @@ export function createMascotStage(
 
     const onPointerEnd = (ev: PointerEvent): void => {
       if (pointerId === null || ev.pointerId !== pointerId) return;
-      detachWinDrag();
-      if (el.hasPointerCapture(pointerId)) {
-        try {
-          el.releasePointerCapture(pointerId);
-        } catch {
-          void 0;
-        }
+      ev.stopPropagation();
+      ev.preventDefault();
+      if (ev.type === 'pointercancel') {
+        abortActiveDrag();
+        return;
       }
-      pointerId = null;
-      const wasDragging = pet.dragging;
-      pet.dragging = false;
+      detachWinDrag();
+      releaseCapture();
+      const wasDragging = pet.drag;
+      pet.drag = false;
       delete el.dataset.dragging;
       const now = performance.now();
 
       if (!moved && !wasDragging) {
-        if (now - pet.lastPokeAt > 4200) pet.pokeCount = 0;
-        pet.pokeCount += 1;
-        pet.lastPokeAt = now;
+        dragSamples.length = 0;
+        if (now - pet.pokeAt > 4200) pet.pokes = 0;
+        pet.pokes += 1;
+        pet.pokeAt = now;
 
         if (ev.altKey) {
-          startClip(pet, 'feedCoffee', now, 2400, { sym: 'heart', facing: 1, mirror: false });
+          startClip(pet, 'feedCoffee', now, 2400, { sym: 'heart', dir: 1 });
           spawnCoffeeSteam(pet);
           spawnHearts(pet, 3);
-        } else if (pet.pokeCount <= 3) {
+        } else if (pet.pokes <= 3) {
           startClip(pet, 'pet', now, 1350, { sym: 'heart' });
           spawnHearts(pet, 4);
-          if (pet.stackedOn === null && findDirectRider(pet.species) === null) {
+          if (pet.on === null && findDirectRider(pet.sp) === null) {
             pet.vy = -330;
             pet.vx = 0;
-            pet.bounces = 0;
-            pet.inFlight = true;
-            ensureActiveRaf();
-          } else {
-            startSeq(pet, LAND_LIGHT_STEPS);
+            pet.bnc = 0;
+            launchFlight(pet, now);
+            scheduleTick(now);
+            return;
           }
-        } else if (pet.pokeCount === 4) {
+          startSeq(pet, LAND_LIGHT_STEPS);
+        } else if (pet.pokes === 4) {
           startClip(pet, 'poke', now, 1000, { sym: 'note' });
           spawnSparks(pet, 6, true);
-        } else if (pet.pokeCount === 5) {
-          startClip(pet, 'tilt', now, 1150, { sym: 'q', rotDeg: -9 });
+        } else if (pet.pokes === 5) {
+          startClip(pet, 'tilt', now, 1150, { sym: 'q', rot: -9 });
         } else {
-          pet.pokeCount = 0;
-          startClip(pet, 'sulk', now, 2600, { sym: 'vein', mirror: true });
+          pet.pokes = 0;
+          startClip(pet, 'sulk', now, 2600, { sym: 'vein', mir: true });
         }
-        renderActorCanvas(pet, now);
-        applyActorDomTransform(pet, false, now);
+        if (pet.on === null && pet.y < -1) {
+          launchFlight(pet, now);
+        } else {
+          renderActorCanvas(pet, now);
+          applyActorDomTransform(pet, false, now);
+        }
         scheduleTick(now);
         return;
       }
 
       moved = false;
-      if (now - lastMoveTs > STALE_VEL_GUARD_MS) {
-        pet.vx = 0;
-        pet.vy = 0;
-      } else {
-        pet.vx = clamp(pet.vx, -1450, 1450);
-        pet.vy = clamp(pet.vy, -1450, 650);
+      let vx = 0;
+      let vy = 0;
+      const latest = dragSamples[dragSamples.length - 1];
+      if (latest && now - lastMoveTs <= STALE_VEL_GUARD_MS) {
+        const oldest = dragSamples.find((s) => latest[2] - s[2] <= DRAG_WINDOW_MS) ?? latest;
+        const dtS = (latest[2] - oldest[2]) / 1000;
+        if (dtS >= 0.008) {
+          vx = clamp((latest[0] - oldest[0]) / dtS, -1450, 1450);
+          vy = clamp((latest[1] - oldest[1]) / dtS, -1450, 650);
+        }
       }
+      dragSamples.length = 0;
+      pet.vx = vx;
+      pet.vy = vy;
 
-      if (Math.hypot(pet.vx, pet.vy) < 620 && trySnapToStack(pet, now, true)) {
+      if (Math.hypot(vx, vy) < 620 && trySnapToStack(pet, now, true)) {
         scheduleTick(now);
         return;
       }
 
-      if (pet.y >= -1 && Math.abs(pet.vy) < 85 && Math.abs(pet.vx) < 65) {
+      if (pet.y >= -1 && Math.abs(vy) < 85 && Math.abs(vx) < 65) {
         pet.y = 0;
-        pet.vx = 0;
-        pet.vy = 0;
-        pet.rotDeg = 0;
+        resetActorPhysics(pet);
         startSeq(pet, LAND_LIGHT_STEPS);
         enforceGroundSeparation(null, false);
         renderActorCanvas(pet, now);
         applyActorDomTransform(pet, false, now);
       } else {
-        pet.bounces = 0;
-        pet.inFlight = true;
-        ensureActiveRaf();
+        pet.bnc = 0;
+        launchFlight(pet, now);
       }
       scheduleTick(now);
     };
@@ -1868,17 +2092,17 @@ export function createMascotStage(
       ev.stopPropagation();
       onWake();
       const now = performance.now();
-      const wasStacked = pet.stackedOn !== null;
+      const wasStacked = pet.on !== null;
+      cancelFlight(pet, true);
       detachActorFromStack(pet, now);
-      pet.pokeCount = 0;
+      pet.pokes = 0;
       pet.vy = -560;
       pet.vx = wasStacked ? (Math.random() < 0.5 ? -1 : 1) * randBetween(85, 145) : randBetween(-85, 85);
-      pet.bounces = 0;
-      pet.noSnapFlight = wasStacked;
-      pet.inFlight = true;
+      pet.bnc = 0;
+      pet.noSnap = wasStacked;
       startClip(pet, 'spinHop', now, 1050, { sym: 'spark' });
       spawnSparks(pet, 8, false);
-      ensureActiveRaf();
+      launchFlight(pet, now);
       scheduleTick(now);
     };
 
@@ -1888,9 +2112,8 @@ export function createMascotStage(
       ev.stopPropagation();
       onWake();
       const now = performance.now();
-      pet.pokeCount = 0;
-      const foodPose: MascotPoseKey = pet.species === 'k' ? 'eatFish' : 'feedDonut';
-      startClip(pet, foodPose, now, 2600, { sym: 'heart', facing: 1, mirror: false });
+      pet.pokes = 0;
+      startClip(pet, pet.sp === 'k' ? 'eatFish' : 'feedDonut', now, 2600, { sym: 'heart', dir: 1 });
       spawnHearts(pet, 3);
       renderActorCanvas(pet, now);
       applyActorDomTransform(pet, false, now);
@@ -1903,7 +2126,7 @@ export function createMascotStage(
 
     return () => {
       abortActiveDrag();
-      pet.cancelDrag = null;
+      pet.abort = null;
       el.removeEventListener('pointerdown', onPointerDown);
       el.removeEventListener('dblclick', onDblClick);
       el.removeEventListener('contextmenu', onContextMenu);
@@ -1920,77 +2143,81 @@ export function createMascotStage(
     canvas.className = 'sv2-mascot-sprite';
     canvas.width = Math.round(CANVAS_W * dpr);
     canvas.height = Math.round(CANVAS_H * dpr);
-    canvas.style.width = `${CANVAS_W}px`;
-    canvas.style.height = `${CANVAS_H}px`;
-    canvas.style.display = 'block';
-    canvas.style.imageRendering = 'pixelated';
-    canvas.style.transformOrigin = `${ACTOR_CENTER_OFFSET_X}px ${ACTOR_ANCHOR_Y}px`;
+    Object.assign(canvas.style, {
+      width: `${CANVAS_W}px`,
+      height: `${CANVAS_H}px`,
+      display: 'block',
+      imageRendering: 'pixelated',
+      transformOrigin: `${ACTOR_CENTER_OFFSET_X}px ${ACTOR_ANCHOR_Y}px`,
+    });
     actorEl.appendChild(canvas);
 
     const now = performance.now();
     const phaseSeed = species === 'k' ? 7 : species === 'w' ? 13 : 0;
     const pet: PetActor = {
-      species,
-      actorEl,
-      canvas,
-      ctx2d: canvas.getContext('2d'),
+      sp: species,
+      el: actorEl,
+      cv: canvas,
+      ctx: canvas.getContext('2d'),
       x: 0,
       y: 0,
       vx: 0,
       vy: 0,
-      rotDeg: 0,
-      facing: 1,
-      mirror: false,
+      rot: 0,
+      dir: 1,
+      mir: false,
       pose: 'idle',
-      clipPose: null,
-      clipStartTick: 0,
-      clipEndsAt: 0,
-      clipRotDeg: 0,
-      clipParam: null,
+      cp: null,
+      cTick: 0,
+      cEnd: 0,
+      cRot: 0,
+      cArg: null,
       sym: null,
-      symEndsAt: 0,
+      symEnd: 0,
       seq: null,
-      seqStartTick: 0,
-      walkTargetX: null,
-      nextAutoAt: now + randBetween(4800, 9600) + index * 1100,
-      phaseOff: index * 4 + phaseSeed,
-      blinkTick: -99,
-      blinkDouble: false,
-      nextBlinkTick: tickIdx + phaseSeed + ticksBetween(2200, 5200),
-      breathTick: -99,
-      nextBreathTick: tickIdx + phaseSeed + ticksBetween(2400, 4000),
-      twitchTick: -99,
-      twitchLen: 1,
-      twitchSide: 'R',
-      nextTwitchTick: tickIdx + phaseSeed + ticksBetween(5200, 9200),
-      snapTick: -99,
-      snapSide: 'R',
-      nextSnapTick: tickIdx + phaseSeed + ticksBetween(6500, 10500),
-      glanceDir: 0,
-      glanceEndsAt: 0,
-      glanceSecond: false,
-      nextGlanceAt: now + randBetween(3200, 7200),
-      pokeCount: 0,
-      lastPokeAt: 0,
-      stackedOn: null,
-      settleFromX: 0,
-      settleFromY: 0,
-      settleStartAt: 0,
-      nodY: 0,
-      nodStartAt: 0,
-      balRotDeg: 0,
-      prevX: 0,
-      noSnapFlight: false,
-      dragging: false,
-      inFlight: false,
-      bounces: 0,
+      seqTick: 0,
+      walkX: null,
+      autoAt: now + randBetween(4800, 9600) + index * 1100,
+      ph: index * 4 + phaseSeed,
+      bkAt: -99,
+      bk2: false,
+      bkNext: tickIdx + phaseSeed + ticksBetween(2200, 5200),
+      brAt: -99,
+      brNext: tickIdx + phaseSeed + ticksBetween(2400, 4000),
+      twAt: -99,
+      twLen: 1,
+      twSide: 'R',
+      twNext: tickIdx + phaseSeed + ticksBetween(5200, 9200),
+      snAt: -99,
+      snSide: 'R',
+      snNext: tickIdx + phaseSeed + ticksBetween(6500, 10500),
+      glDir: 0,
+      glEnd: 0,
+      gl2: false,
+      glNext: now + randBetween(3200, 7200),
+      pokes: 0,
+      pokeAt: 0,
+      on: null,
+      sx: 0,
+      sy: 0,
+      sAt: 0,
+      ny: 0,
+      nAt: 0,
+      bRot: 0,
+      px: 0,
+      noSnap: false,
+      drag: false,
+      fly: false,
+      bnc: 0,
+      fl: null,
       placed: false,
-      cancelDrag: null,
-      lastRenderSig: '',
-      lastDomX: Number.NaN,
-      lastDomY: Number.NaN,
-      lastDomRot: Number.NaN,
-      lastDomSmooth: false,
+      abort: null,
+      fSig: '',
+      rSig: '',
+      dx: Number.NaN,
+      dy: Number.NaN,
+      dr: Number.NaN,
+      ds: false,
     };
 
     cleanups.set(species, attachPointerListeners(pet));
@@ -2004,17 +2231,13 @@ export function createMascotStage(
       if (!desired.has(sp)) {
         cleanups.get(sp)?.();
         cleanups.delete(sp);
-        pet.canvas.width = 0;
-        pet.canvas.height = 0;
-        pet.ctx2d = null;
-        pet.actorEl.remove();
+        releaseActorDom(pet);
         actors.delete(sp);
       }
     }
     for (const rider of actors.values()) {
-      if (rider.stackedOn !== null && !actors.has(rider.stackedOn)) {
-        rider.stackedOn = null;
-        delete rider.actorEl.dataset.stacked;
+      if (rider.on !== null && !actors.has(rider.on)) {
+        clearStackLink(rider);
         rider.y = 0;
       }
     }
@@ -2027,8 +2250,8 @@ export function createMascotStage(
         actors.set(sp, pet);
         added = true;
       }
-      if (pet.actorEl.parentElement !== root) {
-        root.insertBefore(pet.actorEl, fxCanvas);
+      if (pet.el.parentElement !== root) {
+        root.insertBefore(pet.el, fxCanvas);
       }
     }
     if (actors.size === 0) {
@@ -2053,54 +2276,41 @@ export function createMascotStage(
 
     for (const pet of actors.values()) {
       if (next === 'peek') {
-        pet.stackedOn = null;
-        delete pet.actorEl.dataset.stacked;
-        pet.settleStartAt = 0;
-        pet.settleFromX = 0;
-        pet.settleFromY = 0;
-        pet.nodStartAt = 0;
-        pet.nodY = 0;
-        pet.balRotDeg = 0;
-        pet.noSnapFlight = false;
-        pet.cancelDrag?.();
-        pet.inFlight = false;
-        pet.vx = 0;
-        pet.vy = 0;
-        pet.rotDeg = 0;
+        clearStackLink(pet);
+        pet.abort?.();
+        cancelFlight(pet, true);
+        pet.x = clampActorX(pet.x);
+        resetMotionState(pet);
+        resetActorPhysics(pet);
         pet.y = 0;
         clearClip(pet);
         pet.seq = null;
-      } else if (!pet.dragging && !pet.inFlight) {
-        if (pet.stackedOn === null) pet.y = 0;
+      } else if (!pet.drag && !pet.fly) {
+        if (pet.on === null) pet.y = 0;
         if (next === 'work') {
           clearClip(pet);
           pet.seq = null;
         } else if (next === 'sleep') {
           pet.seq = null;
           if (prev !== 'sleep') {
-            const yawnPose: MascotPoseKey = isLateNightHour() ? 'nightSip' : pet.species === 'k' ? 'yawnStretch' : 'yawn';
-            const yawnDur = yawnPose === 'yawnStretch' ? 2400 : 1760;
-            startClip(pet, yawnPose, now, yawnDur + idx * 240, { facing: 1, mirror: false });
+            const yawnPose: MascotPoseKey = isLateNightHour() ? 'nightSip' : pet.sp === 'k' ? 'yawnStretch' : 'yawn';
+            startClip(pet, yawnPose, now, (yawnPose === 'yawnStretch' ? 2400 : 1760) + idx * 240, { dir: 1 });
           } else {
             clearClip(pet);
           }
         } else if (prev === 'sleep') {
-          const wakePose: MascotPoseKey = pet.species === 'w' ? 'whaleSpout' : 'stretch';
-          startClip(pet, wakePose, now, 1280, { facing: 1, mirror: false });
-          pet.nextAutoAt = now + randBetween(5000, 11000);
+          startClip(pet, pet.sp === 'w' ? 'whaleSpout' : 'stretch', now, 1280, { dir: 1 });
+          scheduleNextAuto(pet, now);
         } else if (prev === 'work' || prev === 'peek') {
           clearClip(pet);
-          pet.nextAutoAt = now + randBetween(5000, 11000);
+          scheduleNextAuto(pet, now);
         }
       }
       idx += 1;
     }
 
-    if (next === 'peek') {
-      enforceGroundSeparation(null, false);
-    } else {
-      syncAllStackedFollowers(now, false);
-    }
+    if (next === 'peek') enforceGroundSeparation(null, false);
+    else syncAllStackedFollowers(now, false);
     renderAllActors(now);
     scheduleTick(now);
   };
@@ -2111,13 +2321,37 @@ export function createMascotStage(
     if (!widthValid && cleanMin === minSafeX) return;
 
     const firstValidMeasurement = widthValid && !hasValidLayout;
+    const nextWidth = widthValid ? Math.round(width) : stageWidth;
+    if (!firstValidMeasurement && nextWidth === stageWidth && cleanMin === minSafeX) return;
+
+    const flying: PetActor[] = [];
+    for (const pet of actors.values()) {
+      if (pet.fl !== null) {
+        if (firstValidMeasurement) {
+          cancelFlight(pet, false);
+          resetActorPhysics(pet);
+        } else {
+          cancelFlight(pet, true);
+          flying.push(pet);
+        }
+      }
+    }
+
     if (widthValid) {
-      stageWidth = Math.round(width);
+      stageWidth = nextWidth;
       hasValidLayout = true;
     }
     minSafeX = cleanMin;
     syncActorLayout(firstValidMeasurement);
-    renderAllActors(performance.now());
+    const now = performance.now();
+    for (const pet of flying) {
+      if (pet.y < 0 || Math.abs(pet.vx) > 20 || Math.abs(pet.vy) > 20) {
+        launchFlight(pet, now);
+      } else {
+        finishLanding(pet, false, now);
+      }
+    }
+    renderAllActors(now);
   };
 
   const setStageWidth = (width: number): void => {
@@ -2130,35 +2364,20 @@ export function createMascotStage(
     releaseFxCanvas();
     const now = performance.now();
     for (const pet of actors.values()) {
-      pet.cancelDrag?.();
-      pet.noSnapFlight = false;
-      pet.settleStartAt = 0;
-      pet.settleFromX = 0;
-      pet.settleFromY = 0;
-      pet.nodStartAt = 0;
-      pet.nodY = 0;
-      pet.balRotDeg = 0;
-      if (pet.inFlight) {
-        pet.inFlight = false;
-        pet.vx = 0;
-        pet.vy = 0;
-        pet.rotDeg = 0;
-      }
-      if (pet.stackedOn === null) {
-        pet.y = 0;
-      }
-      if (pet.pose === 'dangle') {
-        pet.pose = 'idle';
-      }
-      if (pet.clipPose === 'dangle' || pet.clipPose === 'walk') {
-        clearClip(pet);
-      }
+      pet.abort?.();
+      cancelFlight(pet, true);
+      pet.x = clampActorX(pet.x);
+      resetMotionState(pet);
+      if (pet.fly) resetActorPhysics(pet);
+      if (pet.on === null) pet.y = 0;
+      if (pet.pose === 'dangle') pet.pose = 'idle';
+      if (pet.cp === 'dangle' || pet.cp === 'walk') clearClip(pet);
       pet.seq = null;
     }
     enforceGroundSeparation(null, false);
     syncDprIfNeeded();
     for (const pet of actors.values()) {
-      pet.prevX = pet.x;
+      pet.px = pet.x;
       renderActorCanvas(pet, now);
       applyActorDomTransform(pet, false, now);
     }
@@ -2183,26 +2402,25 @@ export function createMascotStage(
     if (paused || isDocHidden() || mode === 'peek' || actors.size === 0) return;
     const eligible: PetActor[] = [];
     for (const pet of actors.values()) {
-      if (!pet.dragging && !pet.inFlight) eligible.push(pet);
+      if (!pet.drag && !pet.fly) eligible.push(pet);
     }
     if (eligible.length === 0) return;
     const now = performance.now();
 
     if (kind === 'complete') {
-      const list = eligible;
-      const first = list[0];
-      const second = list[1];
-      for (const pet of list) {
+      const first = eligible[0];
+      const second = eligible[1];
+      for (const pet of eligible) {
         let face: 1 | -1 = 1;
         if (first && second) {
           const partner = pet === first ? second : first;
           face = partner.x >= pet.x ? 1 : -1;
         }
-        const celPose: MascotPoseKey = pet.species === 'w' ? 'whaleSpout' : Math.random() < 0.35 ? 'cheerSticks' : 'happy';
+        const celPose: MascotPoseKey = pet.sp === 'w' ? 'whaleSpout' : Math.random() < 0.35 ? 'cheerSticks' : 'happy';
         startClip(pet, celPose, now, 2000, {
-          facing: face,
-          mirror: false,
-          sym: pet.species === 'c' ? 'heart' : 'spark',
+          dir: face,
+          mir: false,
+          sym: pet.sp === 'c' ? 'heart' : 'spark',
         });
         startSeq(pet, HOP_SEQ_STEPS);
         spawnSparks(pet, 6, true);
@@ -2220,7 +2438,7 @@ export function createMascotStage(
         startClip(picked, 'salute', now, 900, { sym: 'spark' });
         spawnSparks(picked, 4, true);
       } else {
-        startClip(picked, 'mail', now, 3400, { facing: 1, mirror: false });
+        startClip(picked, 'mail', now, 3400, { dir: 1 });
       }
     } else if (kind === 'error') {
       startClip(picked, Math.random() < 0.5 ? 'worry' : 'sulk', now, 2200, { sym: 'sweat' });
@@ -2256,12 +2474,7 @@ export function createMascotStage(
     fxCtx = null;
     for (const cleanup of cleanups.values()) cleanup();
     cleanups.clear();
-    for (const pet of actors.values()) {
-      pet.canvas.width = 0;
-      pet.canvas.height = 0;
-      pet.ctx2d = null;
-      pet.actorEl.remove();
-    }
+    for (const pet of actors.values()) releaseActorDom(pet);
     actors.clear();
     fxCanvas.remove();
     root.remove();
