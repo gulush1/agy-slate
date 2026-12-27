@@ -51,9 +51,10 @@ else if(U[i].w>0.&&g>=0.&&g<1.55){float a=1.-g/1.55,b=(length(d)-g*.72)/.085;a*=
 }
 t=min(t,1.);r=min(r,1.);
 if(k>6&&k<14)k=clamp(k+int(H(c)*4.)-1,7,13);
-if(r>.08){g=floor(T*30.);if(H(c*1.37+g)<smoothstep(.08,.45,r))k=5+int(H(c+g)*11.);}
+float sw=.32+.68*(float(k)/15.);
+if(r>.08){g=floor(T*30.);if(H(c*1.37+g)<smoothstep(.08,.45,r))k=clamp(k+int(H(c+g)*5.)-2,1,15);}
 vec2 e=clamp(min(u,1.-u)*11.,0.,1.);
-l=mix(mix((U[1].y>.5?.18:.26)*(.55+.5*l),.52,t),.9,r)*texture(A,vec2((float(k)+v.x)/16.,v.y)).a*(1.-smoothstep(I*1.3-.35,I*1.3,length(u-.5)))*min(I*5.,1.)*sqrt(e.x*e.y);
+l=mix(mix((U[1].y>.5?.18:.26)*(.55+.5*l),.54*sw,t),.92*sw,r)*texture(A,vec2((float(k)+v.x)/16.,v.y)).a*(1.-smoothstep(I*1.3-.35,I*1.3,length(u-.5)))*min(I*5.,1.)*sqrt(e.x*e.y);
 O=vec4(mix(U[2].xyz,U[3].xyz,min(t*.65+r*.95,1.))*l,l);
 }`;
 
