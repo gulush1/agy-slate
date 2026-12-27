@@ -105,32 +105,41 @@ function readWindowActive(): boolean {
   return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
 }
 
-function syncRootAttrs(config: SlateConfig, isLight: boolean, windowActive: boolean): void {
+function setAttrIfChanged(root: HTMLElement, name: string, value: string): void {
+  if (root.getAttribute(name) !== value) root.setAttribute(name, value);
+}
+
+function syncWinBlurAttr(windowActive: boolean): void {
   const root = document.documentElement;
-  root.setAttribute('data-slate-v2', '1');
-  root.setAttribute('data-slate-v2-theme', isLight ? 'light' : 'dark');
-  root.setAttribute('data-slate-v2-density', config.density);
-  root.setAttribute('data-slate-v2-corners', config.cornerStyle);
-  root.setAttribute('data-slate-v2-serif', config.chatFont === 'serif' ? '1' : '0');
-  root.setAttribute('data-slate-v2-sidebar', config.sidebarPolish ? '1' : '0');
-  root.setAttribute('data-slate-v2-sb-compact', config.sidebarCompact ? '1' : '0');
-  root.setAttribute('data-slate-v2-overview', config.flatOverview ? '1' : '0');
-  root.setAttribute('data-slate-v2-unfold', config.alwaysOpenChat ? '1' : '0');
-  root.setAttribute('data-slate-v2-focus', config.suppressFocusRing ? '1' : '0');
-  root.setAttribute('data-slate-v2-tables', config.cleanTables ? '1' : '0');
-  root.setAttribute('data-slate-v2-composer', config.claudeComposer ? '1' : '0');
-  root.setAttribute('data-slate-v2-pulse', config.pulse ? '1' : '0');
-  root.setAttribute('data-slate-v2-home', config.homeLayout);
-  if (config.perfGuard) {
-    root.setAttribute('data-slate-v2-perf', '1');
-  } else {
-    root.removeAttribute('data-slate-v2-perf');
-  }
   if (!windowActive) {
-    root.setAttribute('data-slate-v2-win-blur', '1');
-  } else {
+    setAttrIfChanged(root, 'data-slate-v2-win-blur', '1');
+  } else if (root.hasAttribute('data-slate-v2-win-blur')) {
     root.removeAttribute('data-slate-v2-win-blur');
   }
+}
+
+function syncRootAttrs(config: SlateConfig, isLight: boolean, windowActive: boolean): void {
+  const root = document.documentElement;
+  setAttrIfChanged(root, 'data-slate-v2', '1');
+  setAttrIfChanged(root, 'data-slate-v2-theme', isLight ? 'light' : 'dark');
+  setAttrIfChanged(root, 'data-slate-v2-density', config.density);
+  setAttrIfChanged(root, 'data-slate-v2-corners', config.cornerStyle);
+  setAttrIfChanged(root, 'data-slate-v2-serif', config.chatFont === 'serif' ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-sidebar', config.sidebarPolish ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-sb-compact', config.sidebarCompact ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-overview', config.flatOverview ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-unfold', config.alwaysOpenChat ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-focus', config.suppressFocusRing ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-tables', config.cleanTables ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-composer', config.claudeComposer ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-pulse', config.pulse ? '1' : '0');
+  setAttrIfChanged(root, 'data-slate-v2-home', config.homeLayout);
+  if (config.perfGuard) {
+    setAttrIfChanged(root, 'data-slate-v2-perf', '1');
+  } else if (root.hasAttribute('data-slate-v2-perf')) {
+    root.removeAttribute('data-slate-v2-perf');
+  }
+  syncWinBlurAttr(windowActive);
 }
 
 function clearRootAttrs(): void {
@@ -340,7 +349,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   const setWindowActive = (next: boolean): void => {
     if (next === windowActive) return;
     windowActive = next;
-    syncRootAttrs(config, isLight, windowActive);
+    syncWinBlurAttr(windowActive);
     for (const cb of Array.from(activeListeners)) {
       try {
         cb(windowActive);
