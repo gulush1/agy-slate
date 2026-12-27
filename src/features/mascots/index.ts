@@ -11,15 +11,15 @@ const CHECK_DEBOUNCE_MS = 90;
 const TAKEOVER_ATTR = 'data-takeover-hidden';
 const COMPOSER_WRAPPER_SEL = ':scope > div.relative.w-full';
 const COMPOSER_CAPSULE_SEL = `${COMPOSER_WRAPPER_SEL} > div.w-full.rounded-lg`;
-const ATTACHMENT_STRIP_SEL = `${COMPOSER_WRAPPER_SEL} > div.border-b, :scope > div.border-b`;
+const ATTACHMENT_STRIP_SEL = ':scope > div.relative.w-full > div.border-b';
 const POPUP_TRIGGER_IN_CARD_SEL = `:is(${COMPOSER_CAPSULE_SEL},${HOST_SEL.composerFooter},${HOST_SEL.inputBottomToolbar}) [data-popup-open]:not([data-tooltip-id])`;
 const GLOBAL_COMPOSER_POPUP_SEL = `${HOST_SEL.modelSelectorPanel},[data-testid="slash-command-menu"],${HOST_SEL.permissionsMenu}`;
 const TAKEOVER_CARD_SEL = '[data-testid="interaction-takeover-card"],[data-testid="queued-messages-card"],[data-testid="side-question-panel"],[data-mention-menu]';
 const MASCOT_RELEVANT_TOUCH_SEL = `${HOST_SEL.agentInputBox},${HOST_SEL.composerCard},${HOST_SEL.stopButton},${HOST_SEL.inputCancelButton},${GLOBAL_COMPOSER_POPUP_SEL},${TAKEOVER_CARD_SEL}`;
-const THUMB_SAFE_PAD_PX = 12;
+const THUMB_SAFE_PAD_PX = 10;
 const PER_MASCOT_SPAN_PX = 68;
-const BASE_REQUIRED_SPAN_PX = 40;
-const capsuleClips = new WeakMap<HTMLElement, boolean>();
+const BASE_REQUIRED_SPAN_PX = 56;
+let capsuleClips = new WeakMap<HTMLElement, boolean>();
 
 interface StageTargetMeasurement {
   readonly anchor: HTMLElement;
@@ -28,15 +28,16 @@ interface StageTargetMeasurement {
   readonly strip: HTMLElement | null;
   readonly width: number;
   readonly minSafeX: number;
+  readonly bottomLiftPx: number;
 }
 
 function measureAttachmentRightEdge(
   strip: HTMLElement,
   containerWidth: number,
-): { rightPx: number; fullRow: boolean } {
-  if (strip.children.length === 0) return { rightPx: 0, fullRow: false };
+): { rightPx: number; fullRow: boolean; stripHeight: number } {
+  if (strip.children.length === 0) return { rightPx: 0, fullRow: false, stripHeight: 0 };
   const stripH = strip.offsetHeight;
-  if (stripH <= 0) return { rightPx: 0, fullRow: false };
+  if (stripH <= 0) return { rightPx: 0, fullRow: false, stripHeight: 0 };
 
   let items: Element[] = Array.from(strip.children);
   for (let depth = 0; depth < 2; depth += 1) {
@@ -70,12 +71,12 @@ function measureAttachmentRightEdge(
   }
 
   if (maxRight <= 0) {
-    return { rightPx: containerWidth, fullRow: true };
+    return { rightPx: containerWidth, fullRow: true, stripHeight: stripH };
   }
   if (wrappedRows || (containerWidth > 0 && maxRight >= containerWidth - 24) || maxBottom > 96) {
-    return { rightPx: maxRight, fullRow: true };
+    return { rightPx: maxRight, fullRow: true, stripHeight: stripH };
   }
-  return { rightPx: maxRight, fullRow: false };
+  return { rightPx: maxRight, fullRow: false, stripHeight: stripH };
 }
 
 function isComposerPopupOpen(card: HTMLElement): boolean {
@@ -151,40 +152,45 @@ function measureStageAnchor(
 
   const baseAnchor = capsule ?? wrapper ?? card;
   const width = card === knownCard && knownWidth > 0 ? knownWidth : baseAnchor.clientWidth || card.clientWidth;
-  const strip = card.querySelector<HTMLElement>(ATTACHMENT_STRIP_SEL);
+  const strip = isComposer ? card.querySelector<HTMLElement>(ATTACHMENT_STRIP_SEL) : null;
 
   if (!strip || strip.children.length === 0) {
-    return { anchor: baseAnchor, card, wrapper, strip, width, minSafeX: 0 };
+    return { anchor: baseAnchor, card, wrapper, strip, width, minSafeX: 0, bottomLiftPx: 0 };
   }
 
-  const { rightPx, fullRow } = measureAttachmentRightEdge(strip, width);
+  const { rightPx, fullRow, stripHeight } = measureAttachmentRightEdge(strip, width);
   if (rightPx <= 0 && !fullRow) {
-    return { anchor: baseAnchor, card, wrapper, strip, width, minSafeX: 0 };
+    return { anchor: baseAnchor, card, wrapper, strip, width, minSafeX: 0, bottomLiftPx: 0 };
   }
 
   const requiredSpan = Math.max(112, Math.max(1, speciesCount) * PER_MASCOT_SPAN_PX + BASE_REQUIRED_SPAN_PX);
   const candidateMinX = Math.ceil(rightPx + THUMB_SAFE_PAD_PX);
 
   if (!fullRow && width > 0 && width - candidateMinX >= requiredSpan) {
+    return { anchor: baseAnchor, card, wrapper, strip, width, minSafeX: candidateMinX, bottomLiftPx: 0 };
+  }
+
+  if (getComputedStyle(strip).position === 'absolute') {
     return {
       anchor: baseAnchor,
       card,
       wrapper,
       strip,
       width,
-      minSafeX: candidateMinX,
+      minSafeX: 0,
+      bottomLiftPx: Math.ceil(stripHeight + 6),
     };
   }
 
   const elevatedAnchor = wrapper ?? card;
-  const elevatedWidth = elevatedAnchor.clientWidth || width;
   return {
     anchor: elevatedAnchor,
     card,
     wrapper,
     strip,
-    width: elevatedWidth,
+    width: elevatedAnchor.clientWidth || width,
     minSafeX: 0,
+    bottomLiftPx: 0,
   };
 }
 
@@ -201,6 +207,8 @@ export function createMascotsModule(): SlateModule {
   let observedCardWidth = 0;
   let lastWidth = 0;
   let lastMinSafeX = -1;
+  let lastBottomLiftPx = -1;
+  let lastClaudeComposer: boolean | null = null;
   let species: MascotSpecies[] = [];
   let dozeMs = 45000;
   let sleeping = false;
@@ -353,6 +361,7 @@ export function createMascotsModule(): SlateModule {
           anchor = null;
           lastWidth = 0;
           lastMinSafeX = -1;
+          lastBottomLiftPx = -1;
           disconnectLocalObservers();
           stage?.root.remove();
           clearDozeTimer();
@@ -367,6 +376,7 @@ export function createMascotsModule(): SlateModule {
           stage.setState(currentState);
           lastWidth = target.width > 0 ? target.width : 0;
           lastMinSafeX = target.minSafeX;
+          lastBottomLiftPx = -1;
         }
 
         if (anchor !== target.anchor || stage.root.parentElement !== target.anchor) {
@@ -377,6 +387,16 @@ export function createMascotsModule(): SlateModule {
           target.anchor.appendChild(stage.root);
           lastWidth = 0;
           lastMinSafeX = -1;
+          lastBottomLiftPx = -1;
+        }
+
+        if (target.bottomLiftPx !== lastBottomLiftPx) {
+          lastBottomLiftPx = target.bottomLiftPx;
+          if (target.bottomLiftPx > 0) {
+            stage.root.style.bottom = `calc(100% + ${target.bottomLiftPx}px)`;
+          } else {
+            stage.root.style.removeProperty('bottom');
+          }
         }
 
         applyTakeoverAttr(takeoverOpen);
@@ -413,6 +433,8 @@ export function createMascotsModule(): SlateModule {
       const cfg = runtimeCtx.getConfig();
       species = [...cfg.mascots];
       dozeMs = cfg.mascotDozeMs;
+      lastClaudeComposer = cfg.claudeComposer;
+      capsuleClips = new WeakMap();
       sleeping = false;
       currentState = 'idle';
 
@@ -460,6 +482,10 @@ export function createMascotsModule(): SlateModule {
     },
     update(cfg: SlateConfig): void {
       const dozeChanged = dozeMs !== cfg.mascotDozeMs;
+      if (cfg.claudeComposer !== lastClaudeComposer) {
+        lastClaudeComposer = cfg.claudeComposer;
+        capsuleClips = new WeakMap();
+      }
       species = [...cfg.mascots];
       dozeMs = cfg.mascotDozeMs;
       stage?.setSpecies(species);
@@ -478,6 +504,9 @@ export function createMascotsModule(): SlateModule {
       anchor = null;
       lastWidth = 0;
       lastMinSafeX = -1;
+      lastBottomLiftPx = -1;
+      lastClaudeComposer = null;
+      capsuleClips = new WeakMap();
       ctx = null;
       sleeping = false;
       currentState = 'idle';

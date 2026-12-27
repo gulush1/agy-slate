@@ -43,6 +43,10 @@ const VEIL_POLL_MS = 16;
 const VEIL_MAX_MS = 380;
 const WHEEL_GUARD_MS = 135;
 const WHEEL_GUARD_MOVE_PX = 2;
+const SIDEBAR_OVERSCAN_FULL_MAX = 160;
+const SIDEBAR_OVERSCAN_LARGE = 45;
+const SIDEBAR_FIBER_MAX_DEPTH = 18;
+const SIDEBAR_HYDRATE_DELAY_MS = 120;
 const PASSIVE_OPT: AddEventListenerOptions = { passive: true };
 const CAP_PASSIVE = { capture: true, passive: true } as const;
 
@@ -73,6 +77,72 @@ interface UnfoldMeasure {
   toStamp: HTMLElement[];
   toObserve: Array<[Element, HTMLElement]>;
   nextRetryMs: number;
+}
+
+interface SidebarVirtualizerOptions extends Record<string, unknown> {
+  count?: unknown;
+  overscan?: unknown;
+  onChange?: (instance: SidebarVirtualizer, sync: boolean) => void;
+}
+
+interface SidebarVirtualizer {
+  options: SidebarVirtualizerOptions;
+  getVirtualItems: (...args: unknown[]) => unknown;
+  setOptions: (opts: Record<string, unknown>) => unknown;
+}
+
+interface PatchedSidebar {
+  el: Element;
+  inst: SidebarVirtualizer;
+  origSetOptions: (opts: Record<string, unknown>) => unknown;
+  lastRawOverscan: number;
+}
+
+interface SidebarFiberNode {
+  return?: SidebarFiberNode | null;
+  memoizedState?: unknown;
+}
+
+function isSidebarVirtualizer(v: unknown): v is SidebarVirtualizer {
+  if (typeof v !== 'object' || v === null) return false;
+  const cand = v as Record<string, unknown>;
+  return (
+    typeof cand.getVirtualItems === 'function' &&
+    typeof cand.setOptions === 'function' &&
+    Boolean(cand.options) &&
+    typeof cand.options === 'object'
+  );
+}
+
+function findSidebarVirtualizer(sb: Element): SidebarVirtualizer | null {
+  const rec = sb as unknown as Record<string, unknown>;
+  let fiber: SidebarFiberNode | null = null;
+  for (const key of Object.keys(rec)) {
+    if (key.startsWith('__reactFiber$')) {
+      const val = rec[key];
+      if (typeof val === 'object' && val !== null) {
+        fiber = val as SidebarFiberNode;
+      }
+      break;
+    }
+  }
+  for (let depth = 0; fiber && depth <= SIDEBAR_FIBER_MAX_DEPTH; depth += 1) {
+    let hook = fiber.memoizedState;
+    for (let step = 0; step < 64 && typeof hook === 'object' && hook !== null; step += 1) {
+      const hookRec = hook as Record<string, unknown>;
+      const state = hookRec.memoizedState;
+      if (isSidebarVirtualizer(state)) return state;
+      if (typeof state === 'object' && state !== null) {
+        const inner = Array.isArray(state)
+          ? state[0]
+          : (state as Record<string, unknown>).current;
+        if (isSidebarVirtualizer(inner)) return inner;
+      }
+      hook = hookRec.next;
+    }
+    fiber = fiber.return ?? null;
+  }
+  return null;
 }
 
 const docEl = (): HTMLElement => document.documentElement;
@@ -224,8 +294,101 @@ export function createPerfGuardModule(): SlateModule {
   let wheelGuardUntil = 0;
   let wheelGuardX = -9999;
   let wheelGuardY = -9999;
+  let patchedSidebar: PatchedSidebar | null = null;
+  let sbHydrateId: number | null = null;
+  let sbHydrateIdle = false;
 
   const isGateActive = (): boolean => mounted && Boolean(config?.perfGuard);
+
+  const cancelSidebarHydrate = (): void => {
+    if (sbHydrateId === null) return;
+    if (
+      sbHydrateIdle &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(sbHydrateId);
+    } else if (typeof window !== 'undefined') {
+      window.clearTimeout(sbHydrateId);
+    }
+    sbHydrateId = null;
+    sbHydrateIdle = false;
+  };
+
+  const restoreSidebarVirtualizer = (): void => {
+    cancelSidebarHydrate();
+    const entry = patchedSidebar;
+    if (!entry) return;
+    patchedSidebar = null;
+    const { el, inst, origSetOptions, lastRawOverscan } = entry;
+    inst.setOptions = origSetOptions;
+    try {
+      origSetOptions.call(inst, { ...inst.options, overscan: lastRawOverscan });
+      if (el.isConnected && typeof inst.options.onChange === 'function') {
+        inst.options.onChange(inst, false);
+      }
+    } catch {
+      return;
+    }
+  };
+
+  const syncSidebarVirtualizer = (): void => {
+    if (!isGateActive()) return;
+    if (patchedSidebar && !patchedSidebar.el.isConnected) {
+      restoreSidebarVirtualizer();
+    }
+    const sb = qs(HOST_SEL.sidebar);
+    if (!sb || sb === patchedSidebar?.el) return;
+    if (patchedSidebar) restoreSidebarVirtualizer();
+    const inst = findSidebarVirtualizer(sb);
+    if (!inst) return;
+    const origSetOptions = inst.setOptions;
+    const entry: PatchedSidebar = {
+      el: sb,
+      inst,
+      origSetOptions,
+      lastRawOverscan: typeof inst.options.overscan === 'number' ? inst.options.overscan : 10,
+    };
+    inst.setOptions = (opts: Record<string, unknown>): unknown => {
+      if (!opts || typeof opts !== 'object') {
+        return origSetOptions.call(inst, opts);
+      }
+      const raw =
+        opts === inst.options
+          ? entry.lastRawOverscan
+          : typeof opts.overscan === 'number'
+            ? opts.overscan
+            : 10;
+      entry.lastRawOverscan = raw;
+      const count = typeof opts.count === 'number' ? opts.count : 0;
+      const target =
+        count > 0 && count <= SIDEBAR_OVERSCAN_FULL_MAX
+          ? count
+          : SIDEBAR_OVERSCAN_LARGE;
+      const nextOverscan = raw >= target ? raw : target;
+      return origSetOptions.call(
+        inst,
+        nextOverscan !== opts.overscan ? { ...opts, overscan: nextOverscan } : opts,
+      );
+    };
+    patchedSidebar = entry;
+    inst.setOptions(inst.options);
+    const hydrate = (): void => {
+      sbHydrateId = null;
+      sbHydrateIdle = false;
+      if (!isGateActive() || patchedSidebar !== entry || !entry.el.isConnected) return;
+      if (typeof entry.inst.options.onChange === 'function') {
+        entry.inst.options.onChange(entry.inst, false);
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      sbHydrateIdle = true;
+      sbHydrateId = window.requestIdleCallback(hydrate, { timeout: 300 });
+    } else if (typeof window !== 'undefined') {
+      sbHydrateIdle = false;
+      sbHydrateId = window.setTimeout(hydrate, SIDEBAR_HYDRATE_DELAY_MS);
+    }
+  };
 
   const stampBodyScrollbar = (body: HTMLElement | null): void => {
     if (body && !body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
@@ -1051,6 +1214,7 @@ export function createPerfGuardModule(): SlateModule {
     let needNativeSb = false;
     let needFind = false;
     let needPruneUnfold = false;
+    let needSidebarVirt = false;
 
     if (config.perfGuard) {
       const adoptedLen = document.adoptedStyleSheets?.length ?? 0;
@@ -1123,6 +1287,15 @@ export function createPerfGuardModule(): SlateModule {
           (record.addedNodes.length > 0 || record.removedNodes.length > 0)
         ) {
           needFind = true;
+        }
+        if (
+          config.perfGuard &&
+          !needSidebarVirt &&
+          !inViewport &&
+          record.addedNodes.length > 0 &&
+          !patchedSidebar?.el.isConnected
+        ) {
+          needSidebarVirt = true;
         }
 
         if (config.perfGuard && !needCss) {
@@ -1200,6 +1373,7 @@ export function createPerfGuardModule(): SlateModule {
 
     if (needPruneUnfold) pruneUnfoldObservers();
     if (needFind) syncFindBar();
+    if (needSidebarVirt) syncSidebarVirtualizer();
     if (needNativeSb) scheduleNativeScrollbarSync();
     if (needCss) scheduleCssSync();
     if (needPo) flushPopupOpenHosts();
@@ -1218,6 +1392,7 @@ export function createPerfGuardModule(): SlateModule {
       }
       syncFindBar();
       scheduleCssSync();
+      syncSidebarVirtualizer();
     }
     if (CHAT_ROUTE_RE.test(window.location.pathname) || nextChatId !== null) {
       if (prevChatId !== nextChatId && onChatSwitched(prevChatId)) {
@@ -1235,6 +1410,7 @@ export function createPerfGuardModule(): SlateModule {
     syncFindBar();
     bindWheelGuard();
     syncHostStyles(true);
+    syncSidebarVirtualizer();
   };
 
   const stopPerf = (): void => {
@@ -1246,6 +1422,7 @@ export function createPerfGuardModule(): SlateModule {
     unbindWheelGuard();
     uninstallScrollbarGate();
     releaseChatVeil();
+    restoreSidebarVirtualizer();
     restoreCssPatches();
     restoreNativeScrollbars();
   };

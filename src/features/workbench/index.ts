@@ -210,12 +210,19 @@ function createForkSvg(): SVGSVGElement {
 }
 
 function resolveForkTitleHost(banner: HTMLElement): HTMLElement | null {
-  const pane = banner.closest<HTMLElement>('[data-pane-id]');
-  if (pane) {
-    const paneHost = pane.querySelector<HTMLElement>(TITLEBAR_HOST_SEL);
+  let cur = banner.closest<HTMLElement>('[data-pane-id]');
+  while (cur) {
+    const paneHost = cur.querySelector<HTMLElement>(TITLEBAR_HOST_SEL);
     if (paneHost) return paneHost;
-    if (document.querySelectorAll('[data-pane-id]').length > 1) return null;
+    cur = cur.parentElement?.closest<HTMLElement>('[data-pane-id]') ?? null;
   }
+  const distinctPaneIds = new Set<string>();
+  const panes = document.querySelectorAll<HTMLElement>('[data-pane-id]');
+  for (let i = 0; i < panes.length; i += 1) {
+    const id = panes[i]?.getAttribute('data-pane-id')?.trim();
+    if (id) distinctPaneIds.add(id);
+  }
+  if (distinctPaneIds.size > 1) return null;
   return document.querySelector<HTMLElement>(TITLEBAR_HOST_SEL);
 }
 
@@ -1000,6 +1007,12 @@ export function createWorkbenchModule(): SlateModule {
         ) {
           shouldCode = true;
           forceCodeImmediate = true;
+        }
+        continue;
+      }
+      if (rec.type === 'characterData') {
+        if (!shouldFork && !inViewport && targetIn(target, FORK_BANNER_SEL)) {
+          shouldFork = true;
         }
         continue;
       }

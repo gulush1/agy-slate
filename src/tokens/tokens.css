@@ -4,8 +4,8 @@
   --sl-sidebar: var(--sidebar, var(--sl-bg));
   --sl-fg: var(--foreground, #e6e8ec);
   --sl-fg-2: var(--secondary-foreground, color-mix(in srgb, var(--sl-fg) 74%, transparent));
-  --sl-fg-muted: var(--muted-foreground, color-mix(in srgb, var(--sl-fg) 64%, transparent));
-  --sl-fg-subtle: color-mix(in srgb, var(--sl-fg) 42%, transparent);
+  --sl-fg-muted: color-mix(in srgb, var(--sl-fg) 68%, var(--sl-bg));
+  --sl-fg-subtle: color-mix(in srgb, var(--sl-fg) 56%, var(--sl-bg));
 
   --sl-surface: var(--card, color-mix(in srgb, var(--sl-fg) 4%, var(--sl-bg)));
   --sl-surface-2: var(--secondary, color-mix(in srgb, var(--sl-fg) 7%, var(--sl-bg)));
@@ -190,6 +190,7 @@
 :host([data-slate-v2-theme="light"]) {
   --sl-bg: var(--background, #f7f8fa);
   --sl-fg: var(--foreground, #14171f);
+  --sl-fg-subtle: color-mix(in srgb, var(--sl-fg) 64%, var(--sl-bg));
   --sl-popup-bg: color-mix(in srgb, var(--sl-bg) 24%, #ffffff);
   --sl-tooltip-bg: color-mix(in srgb, var(--sl-bg) 12%, #ffffff);
   --sl-accent: var(--primary, #2563eb);

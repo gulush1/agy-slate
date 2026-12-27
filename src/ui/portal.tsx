@@ -79,6 +79,7 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
   let activeData: unknown = undefined;
   let escapeGuard: (() => boolean) | null = null;
   let keyListening = false;
+  let outsideListening = false;
   let destroyed = false;
 
   const notifyActive = (): void => {
@@ -183,6 +184,29 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
     }
   };
 
+  const onOutsideInteract = (event: Event): void => {
+    const inside = event
+      .composedPath()
+      .some(
+        (n) =>
+          n instanceof Element &&
+          n.matches('.sl-popover, .sl-ctx-menu, .sl-toast, .sv2-ctx-ring'),
+      );
+    if (!inside) close();
+  };
+
+  const syncOutsideListener = (enabled: boolean): void => {
+    if (enabled === outsideListening) return;
+    outsideListening = enabled;
+    if (enabled) {
+      window.addEventListener('pointerdown', onOutsideInteract, true);
+      window.addEventListener('click', onOutsideInteract, true);
+    } else {
+      window.removeEventListener('pointerdown', onOutsideInteract, true);
+      window.removeEventListener('click', onOutsideInteract, true);
+    }
+  };
+
   const syncKeyListener = (enabled: boolean): void => {
     if (enabled && !keyListening) {
       window.addEventListener('keydown', onKeyDown, true);
@@ -220,6 +244,7 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
     anchor = nextAnchor;
     activeData = data;
     syncKeyListener(true);
+    syncOutsideListener(id === 'pulse' || id === 'context-menu');
     renderActive();
     if (prev !== active) notifyActive();
   };
@@ -231,6 +256,7 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
     activeData = undefined;
     syncAppRegion(false);
     syncKeyListener(false);
+    syncOutsideListener(false);
     render(null, mount);
     notifyActive();
   };
@@ -292,6 +318,7 @@ export function createPortal(tokensCss: string, primitivesCss: string): PortalCo
     escapeGuard = null;
     syncAppRegion(false);
     syncKeyListener(false);
+    syncOutsideListener(false);
     for (const timer of toastTimers.values()) {
       clearTimeout(timer);
     }
