@@ -1,17 +1,6 @@
 # Slate (`agy-slate`)
 
-Clean, native-theme UI polish, 300Hz performance guard, and modular widgets for Google Antigravity (`2.40–2.41+`).
-
-## Features
-- **Native-theme UI polish:** Zero `!important` palette overrides. Native Antigravity themes own all colors; optional matte presets ship in `themes/slate-dark.json` and `themes/slate-light.json` (WCAG AA `>= 4.5:1`).
-- **300Hz `perf-guard`:** Single `DomScheduler` with strict `read()` -> `write()` phasing, typing/tooltip mutation filtering, and AG 2.41.1 `:has()` stylesheet purge.
-- **Pulse context & quota:** Compact context ring and popover tracking token usage and quota without background layout churn.
-- **Memory modal:** Fast in-app browser and editor for workspace/global memory inside a shared Shadow DOM portal (`#slate-v2-portal`).
-- **Markdown reader:** Clean distraction-free reader modal for rendered markdown artifacts and docs.
-- **Swarm Overview:** Embedded live overview of active swarm workers and normalized model names.
-- **Home Studio:** Clean landing-page refinements tuned to a single 4px geometric density scale.
-- **Mascots:** GPU-composited (`transform: translate3d`) pixel mascots with zero idle layout cost.
-- **Zero-restart GitHub auto-updates:** Self-updating plugin package carrying `package.json` and `tools/install-plugin.mjs` with atomic `--target` replacement and one-time `slate-v2` -> `agy-slate` config/telemetry migration.
+Clean, native-theme UI polish, 300Hz performance guard, and modular widgets for Google Antigravity (`2.40–2.43+`).
 
 ## Quick Install
 
@@ -27,11 +16,11 @@ irm https://raw.githubusercontent.com/gulush1/agy-slate/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/gulush1/agy-slate/main/install.sh | bash
 ```
 
-Both installers verify the latest release zip against `SHA256SUMS.txt` and install to `~/.gemini/config/plugins/agy-slate`. On Windows, `install.ps1` also installs Node.js LTS via `winget` if missing and patches Antigravity shortcuts with `--remote-debugging-port=0` (use `& ([scriptblock]::Create((irm ...))) -NoShortcutPatch` to skip shortcut patching).
+Both installers download the latest GitHub Release, verify `SHA256SUMS.txt`, and install to `~/.gemini/config/plugins/agy-slate`. On Windows, `install.ps1` also installs Node.js LTS via `winget` if missing and patches Antigravity shortcuts with `--remote-debugging-port=0` (use `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gulush1/agy-slate/main/install.ps1))) -NoShortcutPatch` to skip).
 
 **Uninstall:**
 ```powershell
-# Windows (PowerShell)
+# Windows (PowerShell) — also restores patched shortcuts
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/gulush1/agy-slate/main/install.ps1))) -Uninstall
 ```
 ```bash
@@ -39,7 +28,20 @@ Both installers verify the latest release zip against `SHA256SUMS.txt` and insta
 curl -fsSL https://raw.githubusercontent.com/gulush1/agy-slate/main/install.sh | bash -s -- --uninstall
 ```
 
-### Manual (From GitHub Release)
+## Features
+- **Native-theme UI polish:** Zero `!important` palette overrides. Native Antigravity themes own all colors; optional matte presets ship in `themes/slate-dark.json` and `themes/slate-light.json` (WCAG AA `>= 4.5:1`).
+- **300Hz `perf-guard`:** Single `DomScheduler` with strict `read()` -> `write()` phasing, typing/tooltip mutation filtering, virtualized sidebar overscan, and AG 2.41.1+ `:has()` stylesheet purge.
+- **Pulse context & quota:** Compact context ring and popover tracking token usage and quota without background layout churn.
+- **Memory modal:** Fast in-app browser and editor for workspace/global memory inside a shared Shadow DOM portal (`#slate-v2-portal`).
+- **Markdown reader:** Clean distraction-free reader modal for rendered markdown artifacts and docs.
+- **Swarm Overview:** Embedded live overview of active swarm workers and normalized model names.
+- **Home Studio:** Clean landing-page refinements tuned to a single 4px geometric density scale.
+- **Mascots:** GPU-composited (`transform: translate3d`) pixel mascots with zero idle layout cost.
+- **Zero-restart GitHub auto-updates:** Self-updating plugin package carrying `package.json` and `tools/install-plugin.mjs` with atomic `--target` replacement and one-time `slate-v2` -> `agy-slate` config/telemetry migration.
+
+## Manual / Source Install
+
+### From GitHub Release
 1. Download and extract the latest release zip (`agy-slate-v*.zip`) from [Releases](https://github.com/gulush1/agy-slate/releases).
 2. Run:
    ```bash
