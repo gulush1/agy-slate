@@ -15,8 +15,32 @@ Clean, native-theme UI polish, 300Hz performance guard, and modular widgets for 
 
 ## Quick Install
 
-### From GitHub Release
-1. Download and extract `agy-slate-v2.0.0.zip` from [Releases](https://github.com/gulush1/agy-slate/releases).
+### One-Line Auto-Install (Recommended)
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/gulush1/agy-slate/main/install.ps1 | iex
+```
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/gulush1/agy-slate/main/install.sh | bash
+```
+
+Both installers verify the latest release zip against `SHA256SUMS.txt` and install to `~/.gemini/config/plugins/agy-slate`. On Windows, `install.ps1` also installs Node.js LTS via `winget` if missing and patches Antigravity shortcuts with `--remote-debugging-port=0` (use `& ([scriptblock]::Create((irm ...))) -NoShortcutPatch` to skip shortcut patching).
+
+**Uninstall:**
+```powershell
+# Windows (PowerShell)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gulush1/agy-slate/main/install.ps1))) -Uninstall
+```
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/gulush1/agy-slate/main/install.sh | bash -s -- --uninstall
+```
+
+### Manual (From GitHub Release)
+1. Download and extract the latest release zip (`agy-slate-v*.zip`) from [Releases](https://github.com/gulush1/agy-slate/releases).
 2. Run:
    ```bash
    node tools/install-plugin.mjs --install
