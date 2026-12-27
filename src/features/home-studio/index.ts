@@ -82,7 +82,10 @@ export function createHomeStudioModule(): SlateModule {
         dither = null;
       }
       if (!dither) dither = mountHomeDither(home, isDitherActive(), ctx.isLightTheme());
-      else if (dither.canvas && home.firstElementChild !== dither.canvas) home.prepend(dither.canvas);
+      else {
+        if (dither.canvas && home.firstElementChild !== dither.canvas) home.prepend(dither.canvas);
+        dither.setActive(isDitherActive());
+      }
     }
     if (!hostEl || !mountEl) {
       hostEl = doc.createElement('div');

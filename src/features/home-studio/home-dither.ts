@@ -15,11 +15,11 @@ const SKIP_SEL =
   '.sv2-home-mount,.agy-composer-box,[data-testid="agent-input-box"],button,a,input,textarea,[contenteditable],[role="menu"],[role="dialog"]';
 
 const SH_WORDS =
-  'vec|float|smoothstep(|1.|)*|in(|clamp(|.x|=floor(|);|~2 |#version 300 es\n|mix(|return|fract(|int|),|.5|gl_VertexID==|*31Y7X43758%|gl_FragCoord|void maW){|l*=l*exp(-|;uniform |;for(B i=|g>=0.&&g<'.split(
+  'vec|float|smoothstep(|1.|)*|in(|clamp(|.x|=floor(|);|~2 |#version 300 es\n|mix(|return|fract(|int|),|.5|gl_VertexID==|*31Y7X43758%|gl_FragCoord|void maW){|a*=a*exp(-|;uniform |;for(B i=|g>=0.&&g<'.split(
     '|',
   );
 let SH_RAW =
-  'K!3gl_Position=~4(!01?3:-1,!02?3:-1,0,1M}$Kprecision highp j!5sampler2D A!5~4 U[18];out ~4 O;j H(Lp){G EsWpQ*127.1+p.y!1M}j C(Lq){~4 b=~4(0,0,1,1@iNqQyxy)+b,f=EqQyxy)-b,h=EsWiQzxz*127.1+i.yyww!1X6.28,g=cos(hXfQzxz+sWhXf.yyww;Lu=Z0.,Y,fQyMG Y5*JJgQ,g.z,uQ@Jg.y,g.w,uQ@u.yM}j F(Lp){j v=0.,a=%!60;i<3;i++)v+=a*C(p@p=mat2(Y6,-Y2,Y2,Y6Xp+9.,a*=%;G v;}!3LR=U[0]Qy,D=~2(RQ/R.y,1@w=~2(0@px=~2(!2Q,R.y-!2.yMj sN13.*U[0].z+%@T=U[0].w,I=U[1]Q,t=0.,r=0.,g,l;LcNpx/s@v=SEpx/s@.06,.94@u=(c+%Xs/R!64;i<18;i++){g=T-U[i].z;Ld=(u-U[i]QyXD;if(i<14){if(!7.75)l=Y-g/.75,!4dot(d,d)/.009@t+=l*%6,w-=d*l*.26;}else if(U[i].w>0.&&!7Y55){l=Y-g/Y55;j e=length(d@b=(e-g*.95)/.075;!4b*bMr+=l;w-=d/(e+1e-3Xl*.16;}}t=mWt,YMr=mWr,YMLp=(u-%XD*2.6+w;g=F(p-T*.055Ml=SZ-%,.62,F(p+g*Y4+T*.024)+.14*sWg*6.-T*.2+pQ*Y3))+t*.34+r*.72,0.,YMB y=B(c.y)&3,z=(B(cQ)&3)^y,k=B(Sl*16.+j((z&1X8+(y&1X4+(z&2)+y/2X.24-Y8,0.,15.9)Mif(k>6&&k<14)k=Sk+B(H(cX4.)-1,7,13Mif(r>.14){gNT*22.Mif(H(c*Y37+g)<Z.14,.48,r))k=5+B(H(c+gX1YM}if(k<1){O=~4(0MG;}Le=SmWu,Y-uX1Y,0.,YMl=JJ(U[1].y>%?.14:.18X(.6+%*l@.38,t@.72,rXtexture(A,~2((j(k)+vQ)/16.,v.y)).a*(Y-ZI*Y3-.35,I*Y3,length(u-%))XmWI*5.,YXsqrt(eQ*e.yMO=~4(JU[2]Qyz,U[3]Qyz,mWt*%8+r*.95,Y)Xl,lM}';
+  'K!3gl_Position=~4(!01?3:-1,!02?3:-1,0,1M}$Kprecision highp j!5sampler2D A!5~4 U[18];out ~4 O;j H(Lp){G EsWpQ*127.1+p.y!1M}j C(Lq){~4 b=~4(0,0,1,1@iNqQyxy)+b,f=EqQyxy)-b,h=EsWiQzxz*127.1+i.yyww!1X6.28,g=cos(hXfQzxz+sWhXf.yyww;Lu=Z0.,Y,fQyMG Y5*JJgQ,g.z,uQ@Jg.y,g.w,uQ@u.yM}j F(Lp){j v=0.,a=%!60;i<3;i++)v+=a*C(p@p=mat2(Y6,-Y2,Y2,Y6Xp+9.,a*=%;G v;}!3LR=U[0]Qy,D=~2(RQ/R.y,1@px=~2(!2Q,R.y-!2.yMj sN9.*U[0].z+%@T=U[0].w,I=U[1]Q,t=0.,r=0.,g,l;LcNpx/s@v=SEpx/s@.04,.96@u=(c+%Xs/R,p=(u-%XD*5.2;g=F(p-T*.055Ml=SZ.02,.56,F(p+g*Y4+T*.024)+.14*sWg*6.-T*.2+pQ*Y3)@0.,YMB y=B(c.y)&3,z=(B(cQ)&3)^y,k=B(Sl*16.+j((z&1X8+(y&1X4+(z&2)+y/2X.24-2.2,0.,15.9)Mif(k<1){O=~4(0MG;}t=0.!64;i<18;i++){g=T-U[i].z;Ld=(u-U[i]QyXD;if(i<14){if(!7.4){j a=Y-g/.4;!4dot(d,d)/.0055Mt+=a*.7;}}else if(U[i].w>0.&&!7Y55){j a=Y-g/Y55,b=(length(d)-g*.72)/.085;!4b*bMr+=a;}}t=mWt,YMr=mWr,YMif(k>6&&k<14)k=Sk+B(H(cX4.)-1,7,13Mif(r>.08){gNT*30.Mif(H(c*Y37+g)<Z.08,.45,r))k=5+B(H(c+gX1YM}Le=SmWu,Y-uX1Y,0.,YMl=JJ(U[1].y>%?.16:.22X(.55+%*l),.48,t@.85,rXtexture(A,~2((j(k)+vQ)/16.,v.y)).a*(Y-ZI*Y3-.35,I*Y3,length(u-%))XmWI*5.,YXsqrt(eQ*e.yMO=~4(JU[2]Qyz,U[3]Qyz,mWt*.65+r*.95,Y)Xl,lM}';
 for (let i = 25; i >= 0; i--) {
   const tok = i < 18 ? ('~jZYXWSQNMLKJGEB@%'[i] ?? '') : `!${i - 18}`;
   SH_RAW = SH_RAW.split(tok).join(SH_WORDS[i]!);
@@ -100,11 +100,11 @@ export function mountHomeDither(
   ac.width = 384;
   ac.height = 24;
   const rcs = (): CSSStyleDeclaration => getComputedStyle(doc.documentElement);
-  c2.font = `500 16px ${rcs().getPropertyValue('--sl-font-mono').trim() || 'monospace'}`;
+  c2.font = `600 20px ${rcs().getPropertyValue('--sl-font-mono').trim() || 'monospace'}`;
   c2.textAlign = 'center';
   c2.textBaseline = 'middle';
   c2.fillStyle = '#fff';
-  for (let i = 1; i < 16; i++) c2.fillText(GLYPHS[i] ?? '', i * 24 + 12, 12.5);
+  for (let i = 1; i < 16; i++) c2.fillText(GLYPHS[i] ?? '', i * 24 + 12, 13);
 
   gl.useProgram(prog);
   gl.clearColor(0, 0, 0, 0);
@@ -163,22 +163,12 @@ export function mountHomeDither(
   };
 
   const blocked = (): unknown =>
-    dead ||
-    !active ||
-    doc.hidden ||
-    !canvas.isConnected ||
-    gl.isContextLost() ||
-    doc.getElementById('slate-v2-portal')?.shadowRoot?.querySelector('.sl-portal-mount')
-      ?.firstChild;
+    dead || !active || doc.hidden || !canvas.isConnected || gl.isContextLost();
 
   const drawAt = (ts: number, force = false): void => {
     step(ts);
-    if (
-      !force &&
-      lastDraw &&
-      ts - lastDraw < (sim < 1.2 || sim - lastTrail < 0.8 || sim - lastRip < 1.6 ? 14 : 50)
-    )
-      return;
+    const fast = sim < 1.2 || sim - lastTrail < 0.45 || sim - lastRip < 1.65;
+    if (!force && !fast && lastDraw && ts - lastDraw < 32) return;
     const dpr = min(devicePixelRatio || 1, 1.5);
     const nw = round(home.clientWidth * dpr);
     const nh = round(home.clientHeight * dpr);
@@ -188,7 +178,7 @@ export function mountHomeDither(
       canvas.height = nh;
       gl.viewport(0, 0, nw, nh);
     }
-    lastDraw = ts;
+    if (ts > 0) lastDraw = ts;
     U[0] = nw;
     U[1] = nh;
     U[2] = dpr;
@@ -213,7 +203,7 @@ export function mountHomeDither(
       stop();
       return drawAt(0, true);
     }
-    if (imm) drawAt(performance.now(), true);
+    if (imm) lastDraw = 0;
     if (!raf) raf = requestAnimationFrame(tick);
   };
 
@@ -237,8 +227,7 @@ export function mountHomeDither(
       const r = home.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return;
       const ts = performance.now();
-      step(ts);
-      if (!down && ts - lastStep >= 26) {
+      if (!down && ts - lastStep >= 20) {
         tHead = (tHead + 1) % 10;
         lastStep = ts;
       }
@@ -270,6 +259,7 @@ export function mountHomeDither(
     ev.preventDefault();
     stop();
   });
+  on(canvas, 'webglcontextrestored', wakeNow);
   on(mql, 'change', () => {
     reduced = Boolean(mql?.matches);
     if (reduced) U.fill(-99, 16);
@@ -281,10 +271,9 @@ export function mountHomeDither(
   return {
     canvas,
     setActive(next: boolean): void {
-      if (active !== next) {
-        active = next;
-        wakeNow();
-      }
+      const ch = active !== next;
+      active = next;
+      wake(ch);
     },
     syncTheme(light: boolean): void {
       if (!dead) {
