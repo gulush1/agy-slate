@@ -245,13 +245,59 @@ function migrateLegacySlateV2Data(targetDir) {
   }
 }
 
+function lstatOrNull(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && typeof err === 'object' && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+function assertNoSymlinkDir(dirPath) {
+  const st = lstatOrNull(dirPath);
+  if (st && (st.isSymbolicLink() || !st.isDirectory())) {
+    throw new Error(`Refusing symlink or non-directory telemetry target: ${dirPath}`);
+  }
+}
+
+function canonicalForCompare(targetPath) {
+  const abs = path.resolve(targetPath);
+  let resolved = abs;
+  try {
+    resolved = fs.realpathSync(abs);
+  } catch {
+    try {
+      resolved = path.join(fs.realpathSync(path.dirname(abs)), path.basename(abs));
+    } catch {
+      resolved = abs;
+    }
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isSameOrNestedPath(parentPath, candidatePath) {
+  const rel = path.relative(canonicalForCompare(parentPath), canonicalForCompare(candidatePath));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 function copyMissingFiles(srcDir, dstDir) {
+  assertNoSymlinkDir(dstDir);
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
     const srcPath = path.join(srcDir, entry.name);
     const dstPath = path.join(dstDir, entry.name);
-    if (entry.isDirectory()) {
+    let isDir = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (!isDir && !isFile) {
+      const st = lstatOrNull(srcPath);
+      if (!st || st.isSymbolicLink()) continue;
+      isDir = st.isDirectory();
+      isFile = st.isFile();
+    }
+    if (isDir) {
       copyMissingFiles(srcPath, dstPath);
-    } else if (entry.isFile() && !fs.existsSync(dstPath)) {
+    } else if (isFile && lstatOrNull(dstPath) === null) {
       copyFileAtomic(srcPath, dstPath);
     }
   }
@@ -260,17 +306,20 @@ function copyMissingFiles(srcDir, dstDir) {
 function moveTelemetryOutOfPluginDir(targetDir) {
   const oldTelemetry = path.join(targetDir, 'telemetry');
   const newTelemetry = path.join(getSlateDataDir(), 'telemetry');
-  if (fs.existsSync(oldTelemetry) && path.resolve(oldTelemetry) !== path.resolve(newTelemetry)) {
-    try {
-      if (fs.lstatSync(oldTelemetry).isDirectory()) {
+  try {
+    const oldStat = lstatOrNull(oldTelemetry);
+    if (oldStat && !oldStat.isSymbolicLink() && oldStat.isDirectory()) {
+      assertNoSymlinkDir(getSlateDataDir());
+      assertNoSymlinkDir(newTelemetry);
+      if (!isSameOrNestedPath(oldTelemetry, newTelemetry)) {
         copyMissingFiles(oldTelemetry, newTelemetry);
         fs.rmSync(oldTelemetry, { recursive: true, force: true, maxRetries: 5 });
         console.log(`[install] Moved telemetry out of plugin dir to ${newTelemetry}.`);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[install] Skipped moving telemetry out of plugin dir: ${msg}`);
     }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[install] Skipped moving telemetry out of plugin dir: ${msg}`);
   }
   try {
     fs.rmSync(path.join(targetDir, '.agy-slate.pid'), { force: true });
