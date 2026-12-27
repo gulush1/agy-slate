@@ -38,7 +38,7 @@ void main(){
 vec2 R=U[0].xy,D=vec2(R.x/R.y,1),px=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y);
 float s=floor(7.*U[0].z+.5),T=U[0].w,I=U[1].x,t=0.,r=0.,g,l;
 vec2 c=floor(px/s),v=clamp(fract(px/s),.04,.96),u=(c+.5)*s/R;
-vec2 p=mat2(.8,-.6,.6,.8)*((u-.5)*D*2.6);
+vec2 p=mat2(.8,-.6,.6,.8)*((u-.5)*D*2.0);
 vec2 w=vec2(F(p+T*.035,2),F(p+vec2(5.2,1.3)-T*.028,2));
 l=clamp(smoothstep(-.16,.56,F(p+w*1.35+vec2(1.7,9.2)+T*.018,3)),0.,1.);
 float bn=fract(52.9829189*fract(dot(c,vec2(.06711056,.00583715))));
@@ -80,76 +80,28 @@ export function mountHomeDither(
   canvas.ariaHidden = 'true';
 
   const c2 = mk().getContext('2d');
-  const gl =
-    c2 &&
-    canvas.getContext('webgl2', {
-      alpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      powerPreference: 'low-power',
-    });
-  if (!gl || !c2) return NOOP;
+  if (!c2) return NOOP;
 
-  const prog = gl.createProgram();
-  const tex = gl.createTexture();
-  const buf = gl.createBuffer();
+  let gl: WebGL2RenderingContext | null = null;
+  let prog: WebGLProgram | null = null;
+  let tex: WebGLTexture | null = null;
+  let buf: WebGLBuffer | null = null;
+  let uU: WebGLUniformLocation | null = null;
+  let glState: 0 | 1 | -1 = 0;
   let dead = false;
+  let isLight = initLight;
+  const rcs = (): CSSStyleDeclaration => getComputedStyle(doc.documentElement);
 
   const dropGl = (): void => {
-    if (!gl.isContextLost()) {
-      gl.deleteBuffer(buf);
-      gl.deleteTexture(tex);
-      gl.deleteProgram(prog);
+    if (gl && !gl.isContextLost()) {
+      if (buf) gl.deleteBuffer(buf);
+      if (tex) gl.deleteTexture(tex);
+      if (prog) gl.deleteProgram(prog);
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
+    gl = prog = tex = buf = uU = null;
   };
 
-  const sh = (t: number, src: string): number => {
-    const o = prog && gl.createShader(t);
-    if (!o) return 0;
-    gl.shaderSource(o, src);
-    gl.compileShader(o);
-    const ok = +Boolean(gl.getShaderParameter(o, 35713));
-    if (ok) gl.attachShader(prog, o);
-    gl.deleteShader(o);
-    return ok;
-  };
-
-  if (
-    !prog ||
-    !tex ||
-    !buf ||
-    !sh(35633, VERT_SRC) ||
-    !sh(35632, FRAG_SRC) ||
-    (gl.linkProgram(prog), !gl.getProgramParameter(prog, 35714))
-  ) {
-    dropGl();
-    return NOOP;
-  }
-
-  const ac = c2.canvas;
-  ac.width = 384;
-  ac.height = 24;
-  const rcs = (): CSSStyleDeclaration => getComputedStyle(doc.documentElement);
-  c2.font = `600 21px ${rcs().getPropertyValue('--sl-font-mono').trim() || 'monospace'}`;
-  c2.textAlign = 'center';
-  c2.textBaseline = 'middle';
-  c2.fillStyle = '#fff';
-  for (let i = 1; i < 16; i++) c2.fillText(GLYPHS[i] ?? '', i * 24 + 12, 13);
-
-  gl.useProgram(prog);
-  gl.clearColor(0, 0, 0, 0);
-  gl.bindBuffer(34962, buf);
-  gl.bindTexture(3553, tex);
-  const tp = (p: number, v: number): void => gl.texParameteri(3553, p, v);
-  tp(10241, 9729);
-  tp(10242, 33071);
-  tp(10243, 33071);
-  gl.texImage2D(3553, 0, 6408, 6408, 5121, ac);
-  ac.width = ac.height = 1;
-
-  const uU = gl.getUniformLocation(prog, 'U');
   const U = new Float32Array(72).fill(-99);
   let active = initActive;
   let raf = 0;
@@ -167,6 +119,7 @@ export function mountHomeDither(
   const ctl = new AbortController();
 
   const readTheme = (light: boolean): void => {
+    isLight = light;
     U[5] = +light;
     const cs = rcs();
     const gv = (k: string): Rgb | null => {
@@ -184,6 +137,68 @@ export function mountHomeDither(
     U.set(gv('--sl-accent') ?? gv('--primary') ?? [0.85, 0.47, 0.34], 12);
   };
 
+  const ensureGl = (): boolean => {
+    if (glState) return glState > 0;
+    gl = canvas.getContext('webgl2', {
+      alpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'low-power',
+    });
+    if (!gl) {
+      glState = -1;
+      return false;
+    }
+    prog = gl.createProgram();
+    tex = gl.createTexture();
+    buf = gl.createBuffer();
+    const sh = (t: number, src: string): number => {
+      const o = gl && prog && gl.createShader(t);
+      if (!o || !gl || !prog) return 0;
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      const ok = +Boolean(gl.getShaderParameter(o, 35713));
+      if (ok) gl.attachShader(prog, o);
+      gl.deleteShader(o);
+      return ok;
+    };
+    if (
+      !prog ||
+      !tex ||
+      !buf ||
+      !sh(35633, VERT_SRC) ||
+      !sh(35632, FRAG_SRC) ||
+      (gl.linkProgram(prog), !gl.getProgramParameter(prog, 35714))
+    ) {
+      dropGl();
+      glState = -1;
+      return false;
+    }
+    const ac = c2.canvas;
+    ac.width = 384;
+    ac.height = 24;
+    c2.font = `600 21px ${rcs().getPropertyValue('--sl-font-mono').trim() || 'monospace'}`;
+    c2.textAlign = 'center';
+    c2.textBaseline = 'middle';
+    c2.fillStyle = '#fff';
+    for (let i = 1; i < 16; i++) c2.fillText(GLYPHS[i] ?? '', i * 24 + 12, 13);
+    gl.useProgram(prog);
+    gl.clearColor(0, 0, 0, 0);
+    gl.bindBuffer(34962, buf);
+    gl.bindTexture(3553, tex);
+    const tp = (p: number, v: number): void => gl?.texParameteri(3553, p, v);
+    tp(10241, 9729);
+    tp(10242, 33071);
+    tp(10243, 33071);
+    gl.texImage2D(3553, 0, 6408, 6408, 5121, ac);
+    ac.width = ac.height = 1;
+    uU = gl.getUniformLocation(prog, 'U');
+    readTheme(isLight);
+    glState = 1;
+    return true;
+  };
+
   const step = (ts: number): void => {
     if (clk > 0 && !reduced) sim += min(max((ts - clk) * 0.001, 0), 0.1);
     clk = ts;
@@ -195,9 +210,10 @@ export function mountHomeDither(
   };
 
   const blocked = (): unknown =>
-    dead || !active || doc.hidden || !canvas.isConnected || gl.isContextLost();
+    dead || !active || doc.hidden || !canvas.isConnected || glState < 0 || Boolean(gl?.isContextLost());
 
   const drawAt = (ts: number, force = false): void => {
+    if (!ensureGl() || !gl) return;
     step(ts);
     const fast = sim < 1.2 || sim - lastTrail < 0.45 || sim - lastRip < 1.65;
     if (!force && !fast && lastDraw && ts - lastDraw < 32) return;
@@ -279,7 +295,6 @@ export function mountHomeDither(
 
   home.querySelector(`.${CLS}`)?.remove();
   home.prepend(canvas);
-  readTheme(initLight);
 
   const ro = window.ResizeObserver ? new ResizeObserver(wakeNow) : null;
   ro?.observe(home);
@@ -291,7 +306,11 @@ export function mountHomeDither(
     ev.preventDefault();
     stop();
   });
-  on(canvas, 'webglcontextrestored', wakeNow);
+  on(canvas, 'webglcontextrestored', () => {
+    gl = prog = tex = buf = uU = null;
+    glState = 0;
+    wakeNow();
+  });
   on(mql, 'change', () => {
     reduced = Boolean(mql?.matches);
     if (reduced) U.fill(-99, 16);
@@ -309,8 +328,12 @@ export function mountHomeDither(
     },
     syncTheme(light: boolean): void {
       if (!dead) {
-        readTheme(light);
-        wakeNow();
+        if (glState > 0) {
+          readTheme(light);
+          wakeNow();
+        } else {
+          isLight = light;
+        }
       }
     },
     destroy(): void {

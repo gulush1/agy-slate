@@ -220,13 +220,15 @@ export function installHostAccel(enabled = true): HostAccelHandle {
     focusQ = new Map<EventListener, Event>(),
     focusLive = new Map<EventListener, EventListener>(),
     chatId = (): string => /^\/c\/([^/?#]+)/.exec(location.pathname)?.[1] ?? '',
-    isAct = (c: string, a = chatId()): boolean => !c || !a || c === a,
+    isAct = (c: string, a = chatId()): boolean => !c || (a ? c === a : location.pathname !== '/'),
     qAct = (r: QEntry): boolean => isAct(r[2]),
     bgMode = (): boolean => doc.hidden || !focused,
     busy = (t = now()): boolean => t - lastIn < 48 || (ptrDown && t - lastIn < 1500),
     addB = (dt: number): void => {
-      frameSpent += dt;
-      bRaf ||= rAF(() => (bRaf = frameSpent = 0));
+      if (dt > 0) {
+        frameSpent += dt;
+        bRaf ||= rAF(() => (bRaf = frameSpent = 0));
+      }
     },
     arm = (): void => {
       const bg = bgMode(),
@@ -376,19 +378,31 @@ export function installHostAccel(enabled = true): HostAccelHandle {
         const g = sock._g,
           m = active ? parseMsg(ev.data) : null,
           sid = m?.[SID] ?? '',
-          kind = sid && g.get(sid);
+          kind = sid && g.get(sid),
+          ts = now();
         if (!m || !kind || m.type !== 'data') {
           if (kind) {
             handle._flushSock(sock, sid);
             if (m?.type === 'end') g.delete(sid);
+          } else if (
+            active &&
+            m &&
+            (m.type === 'data' || m.type === 'end') &&
+            !bgMode() &&
+            (frameSpent >= 6 || q.some((it) => it[0] === sock && it[1] === sid))
+          ) {
+            nDef++;
+            q.push([sock, sid, '', ev, m, false, ts]);
+            return arm();
           }
           nByp++;
-          return sock._e(ev);
+          sock._e(ev);
+          if (active) addB(now() - ts);
+          return;
         }
         const pay = m.payload as PlainObj,
           cidRaw = (pay as { update?: PlainObj })?.update?.[CID],
-          cid = isStr(cidRaw) ? cidRaw : '',
-          ts = now();
+          cid = isStr(cidRaw) ? cidRaw : '';
         if (isAct(cid) && !bgMode() && !busy(ts) && !q.length && frameSpent < 6) {
           sock._e(ev);
           return addB(now() - ts);

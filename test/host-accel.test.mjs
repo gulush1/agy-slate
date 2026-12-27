@@ -1340,4 +1340,54 @@ describe('WindowFocusHub staggered focus deferral', () => {
       env.restore();
     }
   });
+
+  it('defers heavy unary RPCs to next rAF in strict FIFO once frameSpent >= 6 and paces chats on Home /', () => {
+    const env = createMockEnv('/');
+    let handle;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const received = [];
+
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        received.push(msg);
+        if (msg.streamId === 'u-slow') env.setNow(env.getNow() + 10);
+      };
+
+      // On Home (/), chat streams are background and paced via 180ms timer
+      ws.send(JSON.stringify({ streamId: 's-bg', type: 'start', stream: true, procedure: '/rpc/StreamAgentStateUpdates' }));
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s-bg', 'chat-z', 't1', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'bg0' }], totalLength: 1 } },
+        }),
+      );
+      assert.equal(received.length, 0);
+      assert.equal(env.pendingTimerCount(), 1);
+
+      // Slow unary RPC runs synchronously and charges frameSpent = 10 (>= 6)
+      ws.send(JSON.stringify({ streamId: 'u-slow', type: 'start', stream: false, procedure: '/rpc/GetSkills' }));
+      ws.send(JSON.stringify({ streamId: 'u-next', type: 'start', stream: false, procedure: '/rpc/GetMeta' }));
+      env.emitServerMessage(rawWs, { streamId: 'u-slow', type: 'data', payload: { big: 1 } });
+      assert.equal(received.length, 1);
+
+      // Next unary frames in the same frame defer to next rAF in strict FIFO order
+      env.emitServerMessage(rawWs, { streamId: 'u-next', type: 'data', payload: { m: 1 } });
+      env.emitServerMessage(rawWs, { streamId: 'u-next', type: 'end', statusCode: 0 });
+      assert.equal(received.length, 1);
+      assert.ok(env.pendingRafCount() >= 1);
+
+      env.flushRaf(16);
+      assert.equal(received.length, 3);
+      assert.equal(received[1].streamId, 'u-next');
+      assert.equal(received[1].type, 'data');
+      assert.equal(received[2].streamId, 'u-next');
+      assert.equal(received[2].type, 'end');
+    } finally {
+      handle?.destroy();
+      env.restore();
+    }
+  });
 });
