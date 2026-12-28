@@ -569,8 +569,24 @@ export function createPerfGuardModule(): SlateModule {
     ev.stopPropagation();
   };
 
+  const isSidebarRowHoverCardTarget = (target: EventTarget | null): boolean => {
+    if (!isEl(target)) return false;
+    const item = target.closest('[data-index]');
+    if (!item || item.closest(HOST_SEL.sidebar) === null) return false;
+    return target.closest(HOST_SEL.sidebarRow) !== null || qs(HOST_SEL.sidebarRow, item) !== null;
+  };
+
+  const onWindowSidebarCardHover = (ev: MouseEvent): void => {
+    if (!isGateActive() || ev.buttons !== 0) return;
+    if (isSidebarRowHoverCardTarget(ev.target)) ev.stopImmediatePropagation();
+  };
+
   const onWindowScrollbarPointer = (ev: PointerEvent): void => {
-    if (isGateActive() && isEl(ev.target) && isOverlayScrollbarHost(ev.target)) {
+    if (!isGateActive()) return;
+    if (
+      (isEl(ev.target) && isOverlayScrollbarHost(ev.target)) ||
+      (ev.buttons === 0 && isSidebarRowHoverCardTarget(ev.target))
+    ) {
       ev.stopImmediatePropagation();
     }
   };
@@ -581,6 +597,9 @@ export function createPerfGuardModule(): SlateModule {
     [SB_PTR_EVENTS[2], onWindowPointerOver, true],
     [SB_PTR_EVENTS[0], onWindowScrollbarPointer, true],
     [SB_PTR_EVENTS[1], onWindowScrollbarPointer, true],
+    ['mouseenter', onWindowSidebarCardHover, true],
+    ['mouseleave', onWindowSidebarCardHover, true],
+    ['mousemove', onWindowSidebarCardHover, true],
   ] as const;
 
   const bindWheelGuard = (): void => {
