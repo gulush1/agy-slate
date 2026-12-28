@@ -121,11 +121,11 @@ function toggleRootFlag(root: HTMLElement, suffix: string, on: boolean): void {
   }
 }
 
-function syncWinBlurAttr(windowActive: boolean): void {
-  toggleRootFlag(document.documentElement, '-win-blur', !windowActive);
+function syncWinBlurAttr(): void {
+  toggleRootFlag(document.documentElement, '-win-blur', Boolean(document.hidden));
 }
 
-function syncRootAttrs(config: SlateConfig, isLight: boolean, windowActive: boolean): void {
+function syncRootAttrs(config: SlateConfig, isLight: boolean): void {
   const root = document.documentElement;
   const b = (v: boolean): string => (v ? '1' : '0');
   setRootAttr(root, '', '1');
@@ -143,7 +143,7 @@ function syncRootAttrs(config: SlateConfig, isLight: boolean, windowActive: bool
   setRootAttr(root, '-pulse', b(config.pulse));
   setRootAttr(root, '-home', config.homeLayout);
   toggleRootFlag(root, '-perf', config.perfGuard);
-  syncWinBlurAttr(windowActive);
+  syncWinBlurAttr();
 }
 
 function clearRootAttrs(): void {
@@ -231,7 +231,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   const chromeStyle = injectStyle(CHROME_STYLE_ID, hostChromeCss);
   const overlaysStyle = injectStyle(OVERLAYS_STYLE_ID, hostOverlaysCss);
   const featuresStyle = injectStyle(FEATURES_STYLE_ID, hostFeaturesCss);
-  syncRootAttrs(config, isLight, windowActive);
+  syncRootAttrs(config, isLight);
   const hostAccel = installHostAccel(config.perfGuard);
 
   const scheduler = createDomScheduler();
@@ -274,7 +274,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
     const prevCorners = config.cornerStyle;
     localWriteSeq += 1;
     config = mergeConfig(config, patch);
-    syncRootAttrs(config, isLight, windowActive);
+    syncRootAttrs(config, isLight);
     hostAccel.setEnabled(config.perfGuard);
     portal.syncHostState(isLight, config.density, config.cornerStyle);
     registry.sync(config, ctx);
@@ -342,7 +342,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       write: (next) => {
         if (destroyed || next === isLight) return;
         isLight = next;
-        syncRootAttrs(config, isLight, windowActive);
+        syncRootAttrs(config, isLight);
         portal.syncHostState(isLight, config.density, config.cornerStyle);
         for (const cb of Array.from(themeListeners)) {
           try {
@@ -358,7 +358,6 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   const setWindowActive = (next: boolean): void => {
     if (next === windowActive) return;
     windowActive = next;
-    syncWinBlurAttr(windowActive);
     for (const cb of Array.from(activeListeners)) {
       try {
         cb(windowActive);
@@ -369,6 +368,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
   };
 
   const onVisibilityChange = (): void => {
+    syncWinBlurAttr();
     setWindowActive(readWindowActive());
   };
 

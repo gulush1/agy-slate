@@ -330,27 +330,39 @@ export function createWorkbenchModule(): SlateModule {
     }
   };
 
+  let cachedSidecarKey = '';
+  let cachedSidecarVars: Record<string, string> | null = null;
+  let cachedSidecarSig = '';
+
   const readSidecarSnapshot = (): SidecarSnapshot | null => {
     if (!ctx || !mounted) return null;
     const iframes = Array.from(document.querySelectorAll<HTMLIFrameElement>(SIDECAR_IFRAME_SEL));
+    if (iframes.length === 0) return null;
     const isLight = ctx.isLightTheme();
-    const cssVariables: Record<string, string> = {};
-    const computed = getComputedStyle(document.documentElement);
-    const sigParts: string[] = [isLight ? 'L' : 'D'];
-    for (let i = 0; i < SIDECAR_CSS_VARS.length; i += 1) {
-      const name = SIDECAR_CSS_VARS[i];
-      if (!name) continue;
-      const val = computed.getPropertyValue(name).trim();
-      if (val) {
-        cssVariables[name] = val;
-        sigParts.push(`${name}:${val}`);
+    const cfg = ctx.getConfig();
+    const key = `${isLight ? 'L' : 'D'}|${cfg.density}|${cfg.cornerStyle}`;
+    if (!cachedSidecarVars || cachedSidecarKey !== key) {
+      const cssVariables: Record<string, string> = {};
+      const computed = getComputedStyle(document.documentElement);
+      const sigParts: string[] = [isLight ? 'L' : 'D'];
+      for (let i = 0; i < SIDECAR_CSS_VARS.length; i += 1) {
+        const name = SIDECAR_CSS_VARS[i];
+        if (!name) continue;
+        const val = computed.getPropertyValue(name).trim();
+        if (val) {
+          cssVariables[name] = val;
+          sigParts.push(`${name}:${val}`);
+        }
       }
+      cachedSidecarKey = key;
+      cachedSidecarVars = cssVariables;
+      cachedSidecarSig = sigParts.join(';');
     }
     return {
       iframes,
       isLight,
-      cssVariables,
-      sig: sigParts.join(';'),
+      cssVariables: cachedSidecarVars,
+      sig: cachedSidecarSig,
     };
   };
 
@@ -394,6 +406,7 @@ export function createWorkbenchModule(): SlateModule {
 
   const scheduleSidecarSync = (force: boolean = false): void => {
     if (!ctx || !mounted) return;
+    if (force) cachedSidecarVars = null;
     ctx.scheduler.schedule<SidecarSnapshot | null>({
       id: JOB_SIDECAR,
       read: readSidecarSnapshot,
@@ -980,7 +993,13 @@ export function createWorkbenchModule(): SlateModule {
       const inViewport = target.closest(HOST_SEL.autoscrollViewport) !== null;
 
       if (rec.type === 'attributes') {
-        if (!inViewport && target === document.documentElement) {
+        const attr = rec.attributeName;
+        if (
+          !inViewport &&
+          (target === document.documentElement || target === document.body) &&
+          (attr === 'class' || attr === 'style' || attr === 'data-theme' || attr === 'data-agy-theme')
+        ) {
+          cachedSidecarVars = null;
           shouldSidecar = true;
         }
         if (
@@ -1204,6 +1223,9 @@ export function createWorkbenchModule(): SlateModule {
       lastCodeScanMs = 0;
       cachedStreaming = false;
       pendingCodeRescan = false;
+      cachedSidecarKey = '';
+      cachedSidecarVars = null;
+      cachedSidecarSig = '';
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('click', onCaptureClick, true);
       stopGlide();

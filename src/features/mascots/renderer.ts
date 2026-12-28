@@ -136,6 +136,8 @@ interface PetActor extends SimState {
   ns: boolean;
   drag: boolean;
   fly: boolean;
+  ch: number;
+  wk: boolean;
   fl: ActiveFlight | null;
   pl: boolean;
   ab: (() => void) | null;
@@ -228,7 +230,11 @@ const P_WALK = "walk" as const;
 const P_PEEK = "peek" as const;
 const P_SLEEP = "sleep" as const;
 const P_DUEL = "duel" as const;
+const P_CHUTE = "parachute" as const;
+const P_VIBE = "vibeCode" as const;
 const P_HOP = "spinHop" as const;
+const PARACHUTE_CHANCE = 0.4;
+const LAPTOP_WORK_CHANCE = 0.45;
 const S_HEART = "heart" as const;
 const S_SPARK = "spark" as const;
 
@@ -458,6 +464,7 @@ export function createMascotStage(
     pet.rot = 0;
     pet.bnc = 0;
     pet.fly = false;
+    pet.ch = 0;
     pet.ns = false;
   };
 
@@ -605,6 +612,7 @@ export function createMascotStage(
     if (pet.drag) return 'dangle';
     const st = activeSeqStep(pet);
     if (st) return st[0];
+    if (pet.fly && pet.ch > 0) return P_CHUTE;
     if (pet.fly && (pet.fl !== null || pet.y < -2)) {
       if (pet.cp === P_HOP || pet.cp === 'pet' || pet.cp === 'happy' || pet.cp === 'wow') return pet.cp;
       return 'dangle';
@@ -612,7 +620,7 @@ export function createMascotStage(
     if (mode === P_PEEK) return P_PEEK;
     if (pet.cp && (pet.ce === 0 || now < pet.ce)) return pet.cp;
     if (pet.cp && pet.ce > 0 && now >= pet.ce) clearClip(pet);
-    if (mode === 'work') return 'write';
+    if (mode === 'work') return pet.wk ? P_VIBE : 'write';
     if (mode === P_SLEEP) return P_SLEEP;
     return pet.pose;
   };
@@ -725,7 +733,9 @@ export function createMascotStage(
     const cw = pet.cv.width;
     const ch = pet.cv.height;
     const clipTick = M_max(0, tickIdx - pet.ct);
-    const fastSig = `${effectivePose}|${tickIdx}|${clipTick}|${activeSym ?? ''}|${blinkStage ?? ''}|${breath ? 1 : 0}|${earTwitch ?? ''}|${clawSnap ?? ''}|${pet.ca ?? ''}|${eyeScan}|${pet.dir}|${mirror ? 1 : 0}|${sqW}|${sqH}|${tyPx}|${cw}x${ch}`;
+    const chuteEl = effectivePose === P_CHUTE ? M_max(0, now - pet.ch) : 0;
+    const cArg = effectivePose === P_CHUTE ? (chuteEl < 150 ? 0 : chuteEl % 760 < 380 ? 1 : 2) : pet.ca;
+    const fastSig = `${effectivePose}|${tickIdx}|${clipTick}|${activeSym ?? ''}|${blinkStage ?? ''}|${breath ? 1 : 0}|${earTwitch ?? ''}|${clawSnap ?? ''}|${cArg ?? ''}|${eyeScan}|${pet.dir}|${mirror ? 1 : 0}|${sqW}|${sqH}|${tyPx}|${cw}x${ch}`;
     if (pet.fs === fastSig && pet.rs !== '') return;
     pet.fs = fastSig;
 
@@ -736,7 +746,7 @@ export function createMascotStage(
       breath,
       earTwitch,
       clawSnap,
-      clipParam: pet.ca,
+      clipParam: cArg,
       eyeScan,
       dir,
     });
@@ -1242,6 +1252,26 @@ export function createMascotStage(
     launchFlight(other, now);
   };
 
+  const openParachute = (pet: PetActor, now: number): void => {
+    clearClip(pet);
+    pet.seq = null;
+    pet.ch = now;
+    pet.fly = true;
+    pet.bnc = 0;
+    pet.el.style.transition = 'none';
+    pet.ds = false;
+    const cx = getActorCx(pet);
+    const baseY = FX_CANVAS_H - 64 + pet.y;
+    if (baseY > 4) {
+      for (let i = 0; i < 4; i += 1) {
+        const side = i < 2 ? -1 : 1;
+        emitParticle(i % 2 ? 'sparkDot' : 'sparkPlus', cx + side * randBetween(6, 18), baseY, side * randBetween(26, 58), -randBetween(14, 42), 55, randBetween(0.28, 0.48), i % 3);
+      }
+    }
+    paintPet(pet, now);
+    ensureActiveRaf();
+  };
+
   const launchFlight = (pet: PetActor, now: number): void => {
     cancelFlight(pet, false);
     if (isOff() || mode === P_PEEK) {
@@ -1249,10 +1279,18 @@ export function createMascotStage(
       if (pet.on === null) pet.y = 0;
       return;
     }
+    if (pet.ch > 0) {
+      pet.fly = true;
+      paintPet(pet, now);
+      ensureActiveRaf();
+      return;
+    }
     if (M_abs(pet.vx) > 45) pet.dir = pet.vx > 0 ? 1 : -1;
     pet.fly = true;
+    const wantChute = pet.bnc === 0 && pet.ch === 0 && M_rn() < PARACHUTE_CHANCE;
 
     if (typeof pet.el.animate !== 'function' || typeof pet.cv.animate !== 'function') {
+      if (wantChute) pet.ch = -1;
       paintPet(pet, now);
       ensureActiveRaf();
       return;
@@ -1274,12 +1312,19 @@ export function createMascotStage(
     let rot = pet.rot;
 
     const samples: FlightSample[] = [[0, sim.x, sim.y, sim.vx, sim.vy, rot, sim.bnc]];
-    let endKind: 'snap' | 'hit' | 'land' | 'continue' = 'continue';
+    let endKind: 'snap' | 'hit' | 'land' | 'chute' | 'continue' = 'continue';
     let hitOther: PetActor | null = null;
     let heavy = false;
 
     for (let step = 1; step <= FLIGHT_MAX_STEPS; step += 1) {
       let ev = integrateFlightStep(sim, FLIGHT_STEP_S, FLIGHT_AIR_DRAG, minX, maxX);
+
+      if (wantChute && step >= 6 && sim.vy >= 135 && sim.y <= -85) {
+        rot = tiltFromVx(sim.vx);
+        endKind = 'chute';
+        samples.push([step, sim.x, sim.y, sim.vx, sim.vy, rot, sim.bnc]);
+        break;
+      }
 
       if (canInteract && sim.vy >= 0 && sim.y >= -90 && querySnapTarget(pet, sim.x, sim.y, false) !== null) {
         rot = 0;
@@ -1369,6 +1414,13 @@ export function createMascotStage(
       }
       const finNow = nowMs();
 
+      if (endKind === 'chute') {
+        pet.rot = rot;
+        openParachute(pet, finNow);
+        scheduleTick(finNow);
+        return;
+      }
+
       if (endKind === 'snap') {
         if (!trySnapToStack(pet, finNow, false)) {
           launchFlight(pet, finNow);
@@ -1434,19 +1486,56 @@ export function createMascotStage(
       }
     }
 
+    const now = nowMs();
     const airDrag = M.pow(FLIGHT_AIR_DRAG, dt * 60);
+    const chuteDrag = M.pow(0.88, dt * 60);
     const [minX, maxX] = getBoundsX();
     let anyFlight = false;
 
     for (const pet of vals()) {
       if (!pet.fly || pet.drag || pet.fl !== null) continue;
+      if (pet.ch > 0) {
+        const el = M_max(0, (now - pet.ch) / 1000);
+        const phase = el * 3.8 + pet.ph;
+        pet.vy += (112 - pet.vy) * M_min(1, dt * 8.5);
+        pet.vx *= chuteDrag;
+        pet.x += (pet.vx + M.cos(phase) * 44) * dt;
+        pet.y += pet.vy * dt;
+        if (pet.x < minX) {
+          pet.x = minX;
+          pet.vx = M_abs(pet.vx) * 0.4;
+        } else if (pet.x > maxX) {
+          pet.x = maxX;
+          pet.vx = -M_abs(pet.vx) * 0.4;
+        }
+        if (pet.y < ceilingY) {
+          pet.y = ceilingY;
+          pet.vy = M_max(40, pet.vy);
+        }
+        if (pet.vy >= 0 && trySnapToStack(pet, now, false)) continue;
+        if (pet.y >= 0) {
+          pet.y = 0;
+          finishLanding(pet, false, now);
+        } else {
+          const targetRot = -M.sin(phase) * 9;
+          pet.rot += (targetRot - pet.rot) * M_min(1, dt * 8);
+          anyFlight = true;
+          paintPet(pet, now);
+        }
+        continue;
+      }
       integrateFlightStep(pet, dt, airDrag, minX, maxX);
+      if (pet.ch < 0 && pet.vy >= 135 && pet.y <= -85) {
+        openParachute(pet, now);
+        anyFlight = true;
+        continue;
+      }
 
-      if (pet.vy >= 0 && trySnapToStack(pet, ts, false)) continue;
+      if (pet.vy >= 0 && trySnapToStack(pet, now, false)) continue;
 
       const hit = findHitSibling(pet, pet.x, pet.y, pet.vx);
       if (hit) {
-        knockbackSibling(pet, hit, pet.vx, ts);
+        knockbackSibling(pet, hit, pet.vx, now);
         anyFlight = true;
       }
 
@@ -1456,16 +1545,17 @@ export function createMascotStage(
           pet.vy = -pet.vy * GROUND_RESTITUTION;
           pet.vx *= 0.58;
           pet.bnc += 1;
+          pet.ch = 0;
           startSeq(pet, BOUNCE_FLAT_STEPS);
           anyFlight = true;
-          paintPet(pet, ts);
+          paintPet(pet, now);
         } else {
-          finishLanding(pet, pet.vy > 360 || pet.bnc > 0, ts);
+          finishLanding(pet, pet.vy > 360 || pet.bnc > 0, now);
         }
       } else {
         pet.rot = tiltFromVx(pet.vx);
         anyFlight = true;
-        paintPet(pet, ts);
+        paintPet(pet, now);
       }
     }
 
@@ -1783,26 +1873,19 @@ export function createMascotStage(
       r.nx = 4 + 6 * eo;
       r.y = -2 * eo;
       r.rot = 11 * eo;
-    } else if (kind === 'hitL') {
+    } else if (kind === 'hitL' || kind === 'hitR') {
+      const s = kind === 'hitL' ? 1 : -1;
+      const a = s > 0 ? l : r;
+      const b = s > 0 ? r : l;
       const imp = p < 0.3 ? 1 - (1 - p / 0.3) ** 2 : 1 - ((p - 0.3) / 0.7) * 0.25;
       const recP = p < 0.22 ? 0 : M.sin(M.PI * clamp((p - 0.22) / 0.78, 0, 1));
-      const isUp = la === 5;
-      l.nx = -4 + (isUp ? 19 : 16.5) * imp;
-      l.y = isUp ? -arc * 10 - 1 : -imp * 9 - 2;
-      l.rot = (isUp ? 11 : 3) * (1 - p * 0.35);
-      r.nx = recP * 7;
-      r.y = -recP * 4;
-      r.rot = 10 * recP;
-    } else if (kind === 'hitR') {
-      const imp = p < 0.3 ? 1 - (1 - p / 0.3) ** 2 : 1 - ((p - 0.3) / 0.7) * 0.25;
-      const recP = p < 0.22 ? 0 : M.sin(M.PI * clamp((p - 0.22) / 0.78, 0, 1));
-      const isUp = ra === 5;
-      r.nx = 4 - (isUp ? 19 : 16.5) * imp;
-      r.y = isUp ? -arc * 11 - 1 : -imp * 9 - 2;
-      r.rot = -(isUp ? 11 : 3) * (1 - p * 0.35);
-      l.nx = -recP * 7;
-      l.y = -recP * 4;
-      l.rot = -10 * recP;
+      const isUp = (s > 0 ? la : ra) === 5;
+      a.nx = s * (-4 + (isUp ? 19 : 16.5) * imp);
+      a.y = isUp ? -arc * (s > 0 ? 10 : 11) - 1 : -imp * 9 - 2;
+      a.rot = s * (isUp ? 11 : 3) * (1 - p * 0.35);
+      b.nx = s * recP * 7;
+      b.y = -recP * 4;
+      b.rot = s * 10 * recP;
     } else if (kind === 'lock') {
       const vib = M.sin(el * 0.095) * 2.0;
       l.nx = 9 + vib;
@@ -2442,6 +2525,7 @@ export function createMascotStage(
       const wasStacked = pet.on !== null;
       cancelFlight(pet, true);
       detachActorFromStack(pet, now);
+      pet.ch = 0;
       pet.pk = 0;
       pet.vy = -560;
       pet.vx = wasStacked ? (M_rn() < 0.5 ? -1 : 1) * randBetween(85, 145) : randBetween(-85, 85);
@@ -2555,6 +2639,8 @@ export function createMascotStage(
       ns: false,
       drag: false,
       fly: false,
+      ch: 0,
+      wk: M_rn() < LAPTOP_WORK_CHANCE,
       bnc: 0,
       fl: null,
       pl: false,
@@ -2627,6 +2713,7 @@ export function createMascotStage(
     let idx = 0;
 
     for (const pet of vals()) {
+      if (next === 'work' && prev !== 'work') pet.wk = M_rn() < LAPTOP_WORK_CHANCE;
       if (next === P_PEEK) {
         clearStackLink(pet);
         pet.ab?.();

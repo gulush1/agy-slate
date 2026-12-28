@@ -240,7 +240,17 @@ export function resolveLocalTargetPath(
     }
   }
   if (WIN_DRIVE_RE.test(rawPart) || rawPart.startsWith('/')) {
-    return { filePath: rawPart.replaceAll('\\', '/'), anchor };
+    let norm = rawPart.replaceAll('\\', '/');
+    if (/^\/[a-zA-Z]:\//.test(norm)) norm = norm.slice(1);
+    if (/%[0-9a-fA-F]{2}/.test(norm)) {
+      try {
+        const dec = decodeURIComponent(norm);
+        if (!CTRL_OR_NULL_RE.test(dec)) norm = dec;
+      } catch {
+        void 0;
+      }
+    }
+    return { filePath: norm, anchor };
   }
 
   const normBase = baseFilePath.replaceAll('\\', '/');

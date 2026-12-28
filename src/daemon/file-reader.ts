@@ -140,6 +140,8 @@ function normalizeCandidatePath(rawInput: string): { ok: true; normalized: strin
       return { ok: false, status: 403, error: 'UNC and device paths are forbidden' };
     }
     candidate = decoded;
+  } else if (/^\/[a-zA-Z]:[\\/]/.test(trimmed)) {
+    candidate = trimmed.slice(1);
   } else if (!WIN_DRIVE_ABS_RE.test(trimmed) && URL_SCHEME_RE.test(trimmed)) {
     return { ok: false, status: 400, error: 'Unsupported URI scheme' };
   }

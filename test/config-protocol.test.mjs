@@ -7,7 +7,7 @@ const { isEligibleTarget } = await loadTs('src/daemon/cdp.ts');
 const { ALLOWED_MEMORY_ROUTES, isAllowedMemoryRoute, redactSecrets } = await loadTs('src/daemon/memory-client.ts');
 const { readLocalFileSafe, isSensitiveFilePath } = await loadTs('src/daemon/file-reader.ts');
 const { createSwarmReader } = await loadTs('src/daemon/swarm-reader.ts');
-const { parseMarkdown, sanitizeMarkdownUrl } = await loadTs('src/features/md-reader/parser.ts');
+const { parseMarkdown, resolveLocalTargetPath, sanitizeMarkdownUrl } = await loadTs('src/features/md-reader/parser.ts');
 const { parseModelLabelInfo } = await loadTs('src/core/model-meta.ts');
 
 describe('config schema sanitization', () => {
@@ -191,6 +191,16 @@ describe('new v2 config, file-reader security, swarm-reader, model-meta & md-rea
     assert.equal(readLocalFileSafe({ path: 'C:\\Users\\vital\\.env' }).ok, false);
     assert.equal(readLocalFileSafe({ path: 'C:\\Users\\vital\\.ssh\\id_rsa' }).ok, false);
     assert.equal(readLocalFileSafe({ path: 'C:\\Windows\\System32\\cmd.exe' }).ok, false);
+    assert.equal(readLocalFileSafe({ path: '/C:/Users/vital/.env' }).ok, false);
+    assert.equal(readLocalFileSafe({ path: '//server/share/img.png' }).ok, false);
+    assert.equal(
+      resolveLocalTargetPath('C:/x/doc.md', '/C:/Users/vital/shot%201.png')?.filePath,
+      'C:/Users/vital/shot 1.png',
+    );
+    assert.equal(
+      resolveLocalTargetPath('C:/x/doc.md', 'file:///C:/Users/vital/shot%201.png')?.filePath,
+      'C:/Users/vital/shot 1.png',
+    );
     assert.equal(isSensitiveFilePath('C:/Users/vital/.gemini/config/plugins/memory/data/api.json'), true);
     assert.equal(isSensitiveFilePath('C:/Users/vital/.gemini/config/plugins/tg-drop/state/config.json'), true);
     assert.equal(isSensitiveFilePath('C:/Users/vital/.config/gcloud/application_default_credentials.json'), true);
