@@ -31,24 +31,69 @@ const RANGE_KEYS: ReadonlyArray<{ days: RangeDays; key: string }> = [
 
 const EMPTY_TIP: TooltipState = { shown: false, text: '', x: 0, y: 0 };
 const CACHE_KEY_PREFIX = 'sv2:hs:';
+const CACHE_STORES = ['localStorage', 'sessionStorage'] as const;
 const MAX_RETRIES = 5;
+const EMPTY_ROLLUP: HomeUsageRollup = {
+  sessions: -1,
+  messages: -1,
+  totalTokens: -1,
+  activeDays: -1,
+  currentStreak: 0,
+  longestStreak: 0,
+  peakHour: null,
+  favoriteModel: null,
+  daily: [],
+  models: [],
+  updatedAt: 0,
+};
 
 function readCachedRollup(rangeDays: RangeDays): HomeUsageRollup | null {
-  try {
-    const raw = sessionStorage.getItem(`${CACHE_KEY_PREFIX}${rangeDays}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as HomeUsageRollup;
-    return parsed && Array.isArray(parsed.daily) && Array.isArray(parsed.models) ? parsed : null;
-  } catch {
-    return null;
+  const key = `${CACHE_KEY_PREFIX}${rangeDays}`;
+  for (const name of CACHE_STORES) {
+    try {
+      const raw = window[name].getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as HomeUsageRollup;
+      if (
+        parsed &&
+        typeof parsed.sessions === 'number' &&
+        typeof parsed.messages === 'number' &&
+        typeof parsed.totalTokens === 'number' &&
+        typeof parsed.currentStreak === 'number' &&
+        typeof parsed.longestStreak === 'number' &&
+        Array.isArray(parsed.daily) &&
+        Array.isArray(parsed.models)
+      ) {
+        return parsed;
+      }
+    } catch {
+      void 0;
+    }
   }
+  return null;
 }
 
 function writeCachedRollup(rangeDays: RangeDays, data: HomeUsageRollup): void {
+  const key = `${CACHE_KEY_PREFIX}${rangeDays}`;
+  let raw: string;
   try {
-    sessionStorage.setItem(`${CACHE_KEY_PREFIX}${rangeDays}`, JSON.stringify(data));
+    raw = JSON.stringify(data);
   } catch {
-    void 0;
+    return;
+  }
+  for (const name of CACHE_STORES) {
+    try {
+      window[name].setItem(key, raw);
+      return;
+    } catch {
+      if (name === 'localStorage') {
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          void 0;
+        }
+      }
+    }
   }
 }
 
@@ -123,6 +168,7 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
     let active = true;
     let retryTimer = 0;
     let settled = false;
+    let inFlight = false;
     reqSeqRef.current += 1;
     const seq = reqSeqRef.current;
     const cached = readCachedRollup(rangeDays);
@@ -130,10 +176,23 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
     setLoading(true);
     setTip(EMPTY_TIP);
 
-    const retry = (attempt: number): void => {
+    const clearRetry = (): void => {
+      if (retryTimer !== 0) {
+        window.clearTimeout(retryTimer);
+        retryTimer = 0;
+      }
+    };
+
+    const retry = (attempt: number, isRefresh = false): void => {
+      if (isRefresh) {
+        settled = true;
+        return;
+      }
       if (attempt < MAX_RETRIES) {
+        clearRetry();
         retryTimer = window.setTimeout(() => {
           retryTimer = 0;
+          if (!active || seq !== reqSeqRef.current) return;
           load(attempt + 1);
         }, 1500 * (attempt + 1));
       } else {
@@ -141,30 +200,43 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
       }
     };
 
-    const load = (attempt: number): void => {
+    const load = (attempt: number, isRefresh = false): void => {
+      inFlight = true;
       void bridge.readUsageRollup({ rangeDays }).then(
         (res) => {
+          inFlight = false;
           if (!active || seq !== reqSeqRef.current) return;
           if (res.ok && res.data) {
-            settled = true;
-            setLoading(false);
             setRollup(res.data);
+            setLoading(false);
             writeCachedRollup(rangeDays, res.data);
+            if (!isRefresh && Number.isFinite(res.data.updatedAt) && Date.now() - res.data.updatedAt > 15_000) {
+              clearRetry();
+              retryTimer = window.setTimeout(() => {
+                retryTimer = 0;
+                if (!active || seq !== reqSeqRef.current) return;
+                settled = true;
+                load(0, true);
+              }, 1200);
+            } else {
+              clearRetry();
+              settled = true;
+            }
             return;
           }
-          retry(attempt);
+          retry(attempt, isRefresh);
         },
         () => {
+          inFlight = false;
           if (!active || seq !== reqSeqRef.current) return;
-          retry(attempt);
+          retry(attempt, isRefresh);
         },
       );
     };
 
     const onFocus = (): void => {
-      if (active && !settled && retryTimer === 0) {
-        load(0);
-      }
+      if (!active || settled || inFlight || retryTimer !== 0) return;
+      load(0);
     };
 
     window.addEventListener('focus', onFocus);
@@ -172,7 +244,7 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
     return () => {
       active = false;
       window.removeEventListener('focus', onFocus);
-      if (retryTimer !== 0) window.clearTimeout(retryTimer);
+      clearRetry();
     };
   }, [bridge, rangeDays]);
 
@@ -211,11 +283,13 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
       rollup.messages > 0 ||
       rollup.daily.some((d) => d.messages > 0 || d.tokens > 0 || d.sessions > 0));
 
-  if (rollup === null || (!hasActivity && rangeDays === 0)) {
+  if (!loading && (rollup === null || (!hasActivity && rangeDays === 0))) {
     return null;
   }
 
-  const daily = rollup.daily;
+  const isPlaceholder = rollup === null;
+  const viewRollup = rollup ?? EMPTY_ROLLUP;
+  const daily = viewRollup.daily;
   const heatCells = buildHeatmapCells(daily);
   const useTokensForHeat = heatCells.some((d) => d.tokens > 0);
   let heatMax = 0;
@@ -236,7 +310,7 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
   const chartMid = chartCells[Math.floor(chartCells.length / 2)]?.date ?? '';
   const chartLast = chartCells[chartCells.length - 1]?.date ?? '';
 
-  const models = rollup.models;
+  const models = viewRollup.models;
   const visibleModels = showAllModels ? models : models.slice(0, DEFAULT_VISIBLE_MODELS);
   const hiddenModelCount = Math.max(0, models.length - DEFAULT_VISIBLE_MODELS);
 
@@ -256,22 +330,26 @@ export function HomeStudioView({ bridge, lang = 'en' }: HomeStudioViewProps) {
   };
 
   const kpis: ReadonlyArray<{ label: string; value: string; title?: string }> = [
-    { label: t(lang, 'home.sessions'), value: formatCount(rollup.sessions) },
-    { label: t(lang, 'home.messages'), value: formatCount(rollup.messages) },
-    { label: t(lang, 'home.tokens'), value: formatSafeTokens(rollup.totalTokens), title: formatCount(rollup.totalTokens) },
-    { label: t(lang, 'home.activeDays'), value: formatCount(rollup.activeDays) },
-    { label: t(lang, 'home.streak'), value: `${rollup.currentStreak}d` },
-    { label: t(lang, 'home.longestStreak'), value: `${rollup.longestStreak}d` },
-    { label: t(lang, 'home.peakHour'), value: formatPeakHour(rollup.peakHour) },
+    { label: t(lang, 'home.sessions'), value: formatCount(viewRollup.sessions) },
+    { label: t(lang, 'home.messages'), value: formatCount(viewRollup.messages) },
+    {
+      label: t(lang, 'home.tokens'),
+      value: formatSafeTokens(viewRollup.totalTokens),
+      title: isPlaceholder ? undefined : formatCount(viewRollup.totalTokens),
+    },
+    { label: t(lang, 'home.activeDays'), value: formatCount(viewRollup.activeDays) },
+    { label: t(lang, 'home.streak'), value: isPlaceholder ? '—' : `${viewRollup.currentStreak}d` },
+    { label: t(lang, 'home.longestStreak'), value: isPlaceholder ? '—' : `${viewRollup.longestStreak}d` },
+    { label: t(lang, 'home.peakHour'), value: formatPeakHour(viewRollup.peakHour) },
     {
       label: t(lang, 'home.favoriteModel'),
-      value: rollup.favoriteModel ?? '—',
-      title: rollup.favoriteModel ?? undefined,
+      value: viewRollup.favoriteModel ?? '—',
+      title: viewRollup.favoriteModel ?? undefined,
     },
   ];
 
   return (
-    <div ref={panelRef} class="sl-hs-panel">
+    <div ref={panelRef} class="sl-hs-panel" aria-busy={isPlaceholder || undefined}>
       <div class="sl-hs-head">
         <div class="sl-hs-pills" role="tablist" aria-label={t(lang, 'home.overview')}>
           <button

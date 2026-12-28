@@ -446,4 +446,232 @@ describe('usage-rollup accuracy & scale', () => {
       assert.equal(refreshed.totalTokens, 650);
     }),
   );
+
+  it(
+    'persists perDirCache and rollups to cachePath for instant cold start and skips re-parsing unchanged transcripts',
+    withTempBrain(async (brainRoot) => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slate-v2-rollup-cache-'));
+      try {
+        const cachePath = path.join(cacheDir, 'usage-cache.json');
+        const today = isoDaysAgo(0, 12);
+        const twentyDaysAgo = isoDaysAgo(20, 12);
+
+        writeTranscript(brainRoot, 'chat-old', [
+          { source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: twentyDaysAgo, content: 'Old question' },
+          {
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            created_at: twentyDaysAgo,
+            model: 'gemini-4-neon-xhigh',
+            input_tokens: 1000,
+            output_tokens: 500,
+            content: 'Old answer',
+          },
+        ]);
+
+        const recentPath = writeTranscript(brainRoot, 'chat-recent', [
+          { source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: today, content: 'Hello' },
+          {
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            created_at: today,
+            model: 'gemini-4-carbon-high',
+            input_tokens: 300,
+            output_tokens: 100,
+            content: 'Hi there!',
+          },
+        ]);
+
+        const reader1 = createUsageRollupReader(brainRoot, { cachePath });
+        const initial = await reader1.read({ rangeDays: 0 });
+        assert.equal(initial.sessions, 2);
+        assert.equal(initial.messages, 4);
+        assert.equal(initial.totalTokens, 1900);
+
+        const deadline = Date.now() + 500;
+        while (!fs.existsSync(cachePath) && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(fs.existsSync(cachePath), true);
+
+        const persisted = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+        assert.equal(persisted.v, 1);
+        assert.equal(Object.hasOwn(persisted.dirs, 'chat-old'), true);
+        assert.equal(Object.hasOwn(persisted.dirs, 'chat-recent'), true);
+        assert.equal(persisted.rollups['0']?.messages, 4);
+
+        const extraLines = [
+          JSON.stringify({ source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: today, content: 'Follow-up' }),
+          JSON.stringify({
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            created_at: today,
+            model: 'gemini-4-carbon-high',
+            input_tokens: 200,
+            output_tokens: 50,
+            content: 'Follow-up reply',
+          }),
+        ].join('\n');
+        fs.appendFileSync(recentPath, `${extraLines}\n`, 'utf8');
+
+        const reader2 = createUsageRollupReader(brainRoot, { cachePath });
+        const cold = await reader2.read({ rangeDays: 0 });
+        assert.equal(cold.sessions, 2);
+        assert.equal(cold.messages, 4);
+        assert.equal(cold.totalTokens, 1900);
+
+        const refreshed = await reader2.read({ rangeDays: 0 });
+        assert.equal(refreshed.sessions, 2);
+        assert.equal(refreshed.messages, 6);
+        assert.equal(refreshed.totalTokens, 2150);
+
+        const refreshDeadline = Date.now() + 500;
+        let updated = null;
+        while (Date.now() < refreshDeadline) {
+          try {
+            updated = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+            if (updated.rollups['0']?.messages === 6) break;
+          } catch {
+            void 0;
+          }
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(updated?.rollups?.['0']?.messages, 6);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
+      }
+    }),
+  );
+
+  it(
+    'ignores corrupt cachePath JSON safely and falls back to live scan',
+    withTempBrain(async (brainRoot) => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slate-v2-rollup-cache-'));
+      try {
+        const cachePath = path.join(cacheDir, 'usage-cache.json');
+        fs.writeFileSync(cachePath, '{corrupt', 'utf8');
+
+        const today = isoDaysAgo(0, 12);
+        writeTranscript(brainRoot, 'chat-live', [
+          { source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: today, content: 'Hello' },
+          {
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            created_at: today,
+            model: 'gemini-4-carbon-high',
+            input_tokens: 300,
+            output_tokens: 100,
+            content: 'Hi there!',
+          },
+        ]);
+
+        const reader = createUsageRollupReader(brainRoot, { cachePath });
+        const rollup = await reader.read({ rangeDays: 0 });
+        assert.equal(rollup.sessions, 1);
+        assert.equal(rollup.messages, 2);
+        assert.equal(rollup.totalTokens, 400);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
+      }
+    }),
+  );
+
+  it(
+    'warmup() primes live scan without blocking UI cold-start snapshot and invalidates stale other-range diskRollups on dirty sync',
+    withTempBrain(async (brainRoot) => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slate-v2-rollup-cache-'));
+      try {
+        const cachePath = path.join(cacheDir, 'usage-cache.json');
+        const today = isoDaysAgo(0, 12);
+        const twentyDaysAgo = isoDaysAgo(20, 12);
+
+        writeTranscript(brainRoot, 'chat-old', [
+          { source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: twentyDaysAgo, content: 'Old question' },
+          {
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            created_at: twentyDaysAgo,
+            model: 'gemini-4-neon-xhigh',
+            input_tokens: 1000,
+            output_tokens: 500,
+            content: 'Old answer',
+          },
+        ]);
+
+        const recentPath = writeTranscript(brainRoot, 'chat-recent', [
+          { source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: today, content: 'Hello' },
+          {
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            created_at: today,
+            model: 'gemini-4-carbon-high',
+            input_tokens: 300,
+            output_tokens: 100,
+            content: 'Hi there!',
+          },
+        ]);
+
+        const reader1 = createUsageRollupReader(brainRoot, { cachePath });
+        const all1 = await reader1.read({ rangeDays: 0 });
+        const week1 = await reader1.read({ rangeDays: 7 });
+        assert.equal(all1.messages, 4);
+        assert.equal(week1.messages, 2);
+
+        const seedDeadline = Date.now() + 500;
+        let seeded = null;
+        while (Date.now() < seedDeadline) {
+          try {
+            seeded = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+            if (seeded.rollups?.['0']?.messages === 4 && seeded.rollups?.['7']?.messages === 2) break;
+          } catch {
+            void 0;
+          }
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(seeded?.rollups?.['0']?.messages, 4);
+        assert.equal(seeded?.rollups?.['7']?.messages, 2);
+
+        const extraLines = [
+          JSON.stringify({ source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: today, content: 'Follow-up' }),
+          JSON.stringify({
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            created_at: today,
+            model: 'gemini-4-carbon-high',
+            input_tokens: 200,
+            output_tokens: 50,
+            content: 'Follow-up reply',
+          }),
+        ].join('\n');
+        fs.appendFileSync(recentPath, `${extraLines}\n`, 'utf8');
+
+        const reader2 = createUsageRollupReader(brainRoot, { cachePath });
+        const warmP = reader2.warmup({ rangeDays: 0 });
+        const cold = await reader2.read({ rangeDays: 0 });
+        assert.equal(cold.messages, 4);
+
+        const warmed = await warmP;
+        assert.equal(warmed.messages, 6);
+
+        const week = await reader2.read({ rangeDays: 7 });
+        assert.equal(week.messages, 4);
+        assert.equal(week.totalTokens, 650);
+
+        const weekDeadline = Date.now() + 500;
+        let updated = null;
+        while (Date.now() < weekDeadline) {
+          try {
+            updated = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+            if (updated.rollups?.['7']?.messages === 4) break;
+          } catch {
+            void 0;
+          }
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(updated?.rollups?.['7']?.messages, 4);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
+      }
+    }),
+  );
 });

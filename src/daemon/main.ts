@@ -240,7 +240,7 @@ async function runWatch(): Promise<void> {
   const configStore = createConfigStore(CONFIG_PATH);
   const memoryClient = createMemoryClient();
   const swarmReader = createSwarmReader();
-  const usageRollup = createUsageRollupReader();
+  const usageRollup = createUsageRollupReader(undefined, { cachePath: path.join(DATA_DIR, 'telemetry', 'usage-cache.json') });
   const freezeLog = createFreezeLogWriter(DATA_DIR);
   const autoUpdater = createAutoUpdater({
     rootDir: PLUGIN_ROOT,
@@ -486,8 +486,8 @@ async function runWatch(): Promise<void> {
   });
   const pollTimer = setInterval(() => void syncTargets(), POLL_INTERVAL_MS);
   const warmupTimer = setTimeout(() => {
-    if (!shuttingDown) void usageRollup.read({ rangeDays: 0 }).catch(() => void 0);
-  }, 1000);
+    if (!shuttingDown) void usageRollup.warmup({ rangeDays: 0 }).catch(() => void 0);
+  }, 200);
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;

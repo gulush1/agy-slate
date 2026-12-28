@@ -12,6 +12,8 @@ const MAX_CONVERSATION_DIRS = 10_000;
 const MAX_READDIR_ENTRIES = 20_000;
 const MAX_TRANSCRIPT_CACHE = 10_000;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const MAX_DISK_CACHE_BYTES = 16 * 1024 * 1024;
+const DISK_CACHE_VERSION = 1;
 const READ_CHUNK_BYTES = 64 * 1024;
 const MAX_INLINE_LINE_BYTES = 64 * 1024;
 const HEAD_SLICE_BYTES = 96 * 1024;
@@ -48,9 +50,34 @@ const WORD_EFFORT_SUFFIX_RE =
   /(?:[-\s]+(?:tiered|thinking))?[-\s]+(?:extra[-\s]+high|xhigh|high|medium|med|low|minimal)\s*$/i;
 const DATE_STAMP_SUFFIX_RE = /[-_\s]+20\d{6}\b/g;
 
+export interface UsageRollupReaderOptions {
+  cachePath?: string;
+}
+
 export interface UsageRollupReader {
   read(payload?: UsageRollupPayload): Promise<HomeUsageRollup>;
+  warmup(payload?: UsageRollupPayload): Promise<HomeUsageRollup>;
 }
+
+const ALLOWED_MODEL_BRANDS: ReadonlySet<HomeModelUsage['brand']> = new Set<HomeModelUsage['brand']>([
+  'gemini',
+  'claude',
+  'openai',
+  'antigravity',
+]);
+
+const RENAME_RETRY_DELAY_MS = 15;
+
+type SerializedDayStats = [
+  string,
+  number,
+  number,
+  number,
+  Array<[number, number]>,
+  Array<[string, number]>,
+];
+
+type SerializedDirEntry = [number, number, 0 | 1, 0 | 1, SerializedDayStats[]];
 
 interface DayConversationStats {
   messages: number;
@@ -93,6 +120,172 @@ interface WorkerBuffers {
 
 function defaultBrainRoot(): string {
   return path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+}
+
+function getErrorCode(err: unknown): string | undefined {
+  if (typeof err !== 'object' || err === null || !('code' in err)) return undefined;
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+function isRetryableRenameCode(code: string | undefined): boolean {
+  return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+}
+
+function isNonNegFinite(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0;
+}
+
+function normalizeRangeDays(payload?: UsageRollupPayload): number {
+  const rawRange = typeof payload === 'object' && payload !== null ? payload.rangeDays : undefined;
+  return typeof rawRange === 'number' && Number.isFinite(rawRange) && rawRange > 0
+    ? Math.min(3650, Math.floor(rawRange))
+    : 0;
+}
+
+function stripWinExtendedPrefix(p: string): string {
+  return /^\\\\\?\\[a-zA-Z]:\\/.test(p) ? p.slice(4) : p;
+}
+
+function isSubpathRelative(rel: string): boolean {
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function collectTrustedRoots(): string[] {
+  const roots: string[] = [];
+  const addRoot = (candidate: string | undefined, allowSelfSymlink: boolean): void => {
+    if (typeof candidate !== 'string' || candidate.trim().length === 0) return;
+    const resolved = path.resolve(candidate);
+    try {
+      const lst = fs.lstatSync(resolved);
+      if (lst.isSymbolicLink()) {
+        if (!allowSelfSymlink) return;
+        const st = fs.statSync(resolved);
+        if (!st.isDirectory()) return;
+      } else if (!lst.isDirectory()) {
+        return;
+      }
+      if (!roots.includes(resolved)) roots.push(resolved);
+    } catch {
+      return;
+    }
+    try {
+      const real = path.resolve(stripWinExtendedPrefix(fs.realpathSync(resolved)));
+      if (!roots.includes(real)) roots.push(real);
+    } catch {
+      void 0;
+    }
+  };
+
+  addRoot(os.tmpdir(), true);
+  addRoot(os.homedir(), true);
+  addRoot(process.env.LOCALAPPDATA, false);
+  addRoot(process.env.XDG_STATE_HOME, false);
+  return roots;
+}
+
+function assertSafeDirAncestors(targetDir: string, createMissing: boolean): boolean {
+  try {
+    const resolvedTarget = path.resolve(targetDir);
+    const parsedTarget = path.parse(resolvedTarget);
+    if (!parsedTarget.root) return false;
+
+    const trustedRoots = collectTrustedRoots();
+    let baseDir = parsedTarget.root;
+    let bestRel = path.relative(parsedTarget.root, resolvedTarget);
+    if (!isSubpathRelative(bestRel)) return false;
+
+    for (const root of trustedRoots) {
+      const rel = path.relative(root, resolvedTarget);
+      if (isSubpathRelative(rel) && rel.length < bestRel.length) {
+        baseDir = root;
+        bestRel = rel;
+      }
+    }
+
+    const segments = bestRel.length > 0 ? bestRel.split(path.sep).filter((s) => s.length > 0) : [];
+    if (segments.length === 0) {
+      return fs.statSync(resolvedTarget).isDirectory();
+    }
+
+    let cur = baseDir;
+    for (const seg of segments) {
+      if (seg === '.' || seg === '..') return false;
+      cur = path.join(cur, seg);
+      try {
+        const st = fs.lstatSync(cur);
+        if (st.isSymbolicLink() || !st.isDirectory()) return false;
+      } catch (err) {
+        if (getErrorCode(err) !== 'ENOENT' || !createMissing) return false;
+        try {
+          fs.mkdirSync(cur, { mode: 0o700 });
+        } catch (mkErr) {
+          if (getErrorCode(mkErr) !== 'EEXIST') return false;
+        }
+        const createdStat = fs.lstatSync(cur);
+        if (createdStat.isSymbolicLink() || !createdStat.isDirectory()) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseCachedDailyBuckets(raw: unknown): HomeDailyBucket[] | null {
+  if (!Array.isArray(raw) || raw.length > 3650) return null;
+  const out: HomeDailyBucket[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return null;
+    const d = item as Record<string, unknown>;
+    if (
+      typeof d.date !== 'string' ||
+      d.date.length === 0 ||
+      !isNonNegFinite(d.messages) ||
+      !isNonNegFinite(d.tokens) ||
+      !isNonNegFinite(d.sessions)
+    ) {
+      return null;
+    }
+    out.push({
+      date: d.date,
+      messages: d.messages,
+      tokens: d.tokens,
+      sessions: d.sessions,
+    });
+  }
+  return out;
+}
+
+function parseCachedModelUsages(raw: unknown): HomeModelUsage[] | null {
+  if (!Array.isArray(raw) || raw.length > 1000) return null;
+  const out: HomeModelUsage[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return null;
+    const m = item as Record<string, unknown>;
+    if (
+      typeof m.name !== 'string' ||
+      m.name.length === 0 ||
+      typeof m.brand !== 'string' ||
+      !ALLOWED_MODEL_BRANDS.has(m.brand as HomeModelUsage['brand']) ||
+      !isNonNegFinite(m.tokens) ||
+      !isNonNegFinite(m.sessions) ||
+      typeof m.share !== 'number' ||
+      !Number.isFinite(m.share) ||
+      m.share < 0 ||
+      m.share > 1
+    ) {
+      return null;
+    }
+    out.push({
+      name: m.name,
+      brand: m.brand as HomeModelUsage['brand'],
+      tokens: m.tokens,
+      sessions: m.sessions,
+      share: m.share,
+    });
+  }
+  return out;
 }
 
 function pad2(n: number): string {
@@ -436,8 +629,15 @@ function computeStreaks(sortedEpochDays: number[], todayEpoch: number): { curren
   return { currentStreak: current, longestStreak: longest };
 }
 
-export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
+export function createUsageRollupReader(
+  brainRoot?: string,
+  options?: UsageRollupReaderOptions,
+): UsageRollupReader {
   const resolvedRoot = path.resolve(brainRoot ?? defaultBrainRoot());
+  const resolvedCachePath =
+    typeof options?.cachePath === 'string' && options.cachePath.trim().length > 0
+      ? path.resolve(options.cachePath)
+      : null;
   const workerBufs: WorkerBuffers[] = Array.from({ length: MAX_IO_CONCURRENCY }, () => ({
     readBuf: Buffer.allocUnsafe(READ_CHUNK_BYTES),
     headBuf: Buffer.allocUnsafe(HEAD_SLICE_BYTES),
@@ -445,13 +645,287 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
   }));
   const perDirCache = new Map<string, CachedTranscript>();
   const rollupCache = new Map<number, CachedRollupEntry>();
+  const diskRollups = new Map<number, HomeUsageRollup>();
+  const coldServedRanges = new Set<number>();
   const inFlight = new Map<number, Promise<HomeUsageRollup>>();
-  let syncInFlight: Promise<{ available: boolean; sig: string }> | null = null;
+  let diskCacheLoaded = false;
+  let diskCacheExisted = false;
+  let initialSyncDone = false;
+  let writeSeq = 0;
+  let persistChain: Promise<void> = Promise.resolve();
+  let syncInFlight: Promise<{ available: boolean; sig: string; dirty: boolean }> | null = null;
   let trackedDirs: TrackedTranscriptDir[] = [];
   let lastBrainMtimeMs = -1;
   let lastFullScanAt = 0;
 
-  const scanConversationDirs = async (brainMtimeMs: number, now: number): Promise<void> => {
+  const loadDiskCacheOnce = (): void => {
+    if (diskCacheLoaded) return;
+    diskCacheLoaded = true;
+    if (!resolvedCachePath) return;
+    try {
+      if (!assertSafeDirAncestors(path.dirname(resolvedCachePath), false)) return;
+      const preStat = fs.lstatSync(resolvedCachePath);
+      if (preStat.isSymbolicLink() || !preStat.isFile()) return;
+      let rawText = '';
+      let fd = -1;
+      try {
+        fd = fs.openSync(
+          resolvedCachePath,
+          fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0),
+        );
+        const fileStat = fs.fstatSync(fd);
+        if (
+          fileStat.isSymbolicLink() ||
+          !fileStat.isFile() ||
+          fileStat.size <= 0 ||
+          fileStat.size > MAX_DISK_CACHE_BYTES
+        ) {
+          return;
+        }
+        rawText = fs.readFileSync(fd, 'utf8');
+      } finally {
+        if (fd >= 0) {
+          try { fs.closeSync(fd); } catch { void 0; }
+        }
+      }
+      if (!rawText || Buffer.byteLength(rawText, 'utf8') > MAX_DISK_CACHE_BYTES) return;
+      const raw = JSON.parse(rawText) as unknown;
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return;
+      const parsed = raw as Record<string, unknown>;
+      if (parsed.v !== DISK_CACHE_VERSION) return;
+      if (typeof parsed.dirs !== 'object' || parsed.dirs === null || Array.isArray(parsed.dirs)) return;
+      if (typeof parsed.rollups !== 'object' || parsed.rollups === null || Array.isArray(parsed.rollups)) return;
+
+      const rawDirs = parsed.dirs as Record<string, unknown>;
+      for (const [dirId, entry] of Object.entries(rawDirs)) {
+        if (perDirCache.size >= MAX_TRANSCRIPT_CACHE) break;
+        if (!dirId || dirId === '__proto__' || dirId === 'constructor' || dirId === 'prototype') continue;
+        if (!Array.isArray(entry) || entry.length < 5) continue;
+        const tuple = entry as unknown[];
+        const mtimeMs = tuple[0];
+        const size = tuple[1];
+        const hasAct = tuple[2];
+        const hasUsr = tuple[3];
+        const rawDays = tuple[4];
+        if (
+          typeof mtimeMs !== 'number' ||
+          !Number.isFinite(mtimeMs) ||
+          typeof size !== 'number' ||
+          !Number.isFinite(size) ||
+          size < 0 ||
+          typeof hasAct !== 'number' ||
+          !Number.isFinite(hasAct) ||
+          typeof hasUsr !== 'number' ||
+          !Number.isFinite(hasUsr) ||
+          !Array.isArray(rawDays)
+        ) {
+          continue;
+        }
+        const days = new Map<string, DayConversationStats>();
+        for (const dayTuple of rawDays) {
+          if (!Array.isArray(dayTuple) || dayTuple.length < 6) continue;
+          const dt = dayTuple as unknown[];
+          const dayStr = dt[0];
+          const messages = dt[1];
+          const tokens = dt[2];
+          const turns = dt[3];
+          const rawHours = dt[4];
+          const rawModels = dt[5];
+          if (
+            typeof dayStr !== 'string' ||
+            dayStringToEpochDay(dayStr) === null ||
+            typeof messages !== 'number' ||
+            !Number.isFinite(messages) ||
+            messages < 0 ||
+            typeof tokens !== 'number' ||
+            !Number.isFinite(tokens) ||
+            tokens < 0 ||
+            typeof turns !== 'number' ||
+            !Number.isFinite(turns) ||
+            turns < 0 ||
+            !Array.isArray(rawHours) ||
+            !Array.isArray(rawModels)
+          ) {
+            continue;
+          }
+          const hours = new Map<number, number>();
+          for (const hp of rawHours) {
+            if (!Array.isArray(hp) || hp.length < 2) continue;
+            const hTuple = hp as unknown[];
+            const hr = hTuple[0];
+            const cnt = hTuple[1];
+            if (typeof hr === 'number' && Number.isFinite(hr) && typeof cnt === 'number' && Number.isFinite(cnt)) {
+              hours.set(hr, cnt);
+            }
+          }
+          const models = new Map<string, number>();
+          for (const mp of rawModels) {
+            if (!Array.isArray(mp) || mp.length < 2) continue;
+            const mTuple = mp as unknown[];
+            const mName = mTuple[0];
+            const mTok = mTuple[1];
+            if (typeof mName === 'string' && mName.length > 0 && typeof mTok === 'number' && Number.isFinite(mTok)) {
+              models.set(mName, mTok);
+            }
+          }
+          days.set(dayStr, { messages, tokens, turns, hours, models });
+        }
+        perDirCache.set(dirId, {
+          mtimeMs: Math.trunc(mtimeMs),
+          size,
+          summary: {
+            days,
+            hasActivity: hasAct !== 0,
+            hasUserInput: hasUsr !== 0,
+          },
+        });
+      }
+
+      const rawRollups = parsed.rollups as Record<string, unknown>;
+      for (const [key, val] of Object.entries(rawRollups)) {
+        if (!/^\d+$/.test(key)) continue;
+        const rangeKey = Number.parseInt(key, 10);
+        if (!Number.isFinite(rangeKey) || rangeKey < 0 || rangeKey > 3650) continue;
+        if (typeof val !== 'object' || val === null || Array.isArray(val)) continue;
+        const r = val as Record<string, unknown>;
+        if (
+          !isNonNegFinite(r.sessions) ||
+          !isNonNegFinite(r.messages) ||
+          !isNonNegFinite(r.totalTokens) ||
+          !isNonNegFinite(r.activeDays) ||
+          !isNonNegFinite(r.currentStreak) ||
+          !isNonNegFinite(r.longestStreak) ||
+          !isNonNegFinite(r.updatedAt)
+        ) {
+          continue;
+        }
+        let peakHour: number | null = null;
+        if (r.peakHour !== null && r.peakHour !== undefined) {
+          if (typeof r.peakHour !== 'number' || !Number.isFinite(r.peakHour) || r.peakHour < 0 || r.peakHour >= 24) {
+            continue;
+          }
+          peakHour = r.peakHour;
+        }
+        let favoriteModel: string | null = null;
+        if (r.favoriteModel !== null && r.favoriteModel !== undefined) {
+          if (typeof r.favoriteModel !== 'string') continue;
+          favoriteModel = r.favoriteModel;
+        }
+        const daily = parseCachedDailyBuckets(r.daily);
+        const models = parseCachedModelUsages(r.models);
+        if (daily === null || models === null) continue;
+        diskRollups.set(rangeKey, {
+          sessions: r.sessions,
+          messages: r.messages,
+          totalTokens: r.totalTokens,
+          activeDays: r.activeDays,
+          currentStreak: r.currentStreak,
+          longestStreak: r.longestStreak,
+          peakHour,
+          favoriteModel,
+          daily,
+          models,
+          updatedAt: r.updatedAt,
+        });
+      }
+
+      diskCacheExisted = true;
+    } catch {
+      return;
+    }
+  };
+
+  const saveDiskCache = (): void => {
+    if (!resolvedCachePath) return;
+    const cacheFilePath = resolvedCachePath;
+    persistChain = persistChain
+      .then(async () => {
+        const dirPath = path.dirname(cacheFilePath);
+        if (!assertSafeDirAncestors(dirPath, true)) return;
+        try {
+          const existingStat = fs.lstatSync(cacheFilePath);
+          if (existingStat.isSymbolicLink() || !existingStat.isFile()) return;
+        } catch (err) {
+          if (getErrorCode(err) !== 'ENOENT') return;
+        }
+
+        const dirs = Object.create(null) as Record<string, SerializedDirEntry>;
+        for (const [dirId, cached] of perDirCache) {
+          const daysArr: SerializedDayStats[] = [];
+          for (const [dayStr, stats] of cached.summary.days) {
+            const hoursArr: Array<[number, number]> = [];
+            for (const [hr, cnt] of stats.hours) {
+              hoursArr.push([hr, cnt]);
+            }
+            const modelsArr: Array<[string, number]> = [];
+            for (const [mName, mTokens] of stats.models) {
+              modelsArr.push([mName, mTokens]);
+            }
+            daysArr.push([dayStr, stats.messages, stats.tokens, stats.turns, hoursArr, modelsArr]);
+          }
+          dirs[dirId] = [
+            cached.mtimeMs,
+            cached.size,
+            cached.summary.hasActivity ? 1 : 0,
+            cached.summary.hasUserInput ? 1 : 0,
+            daysArr,
+          ];
+        }
+
+        const rollups = Object.create(null) as Record<string, HomeUsageRollup>;
+        for (const [rangeKey, r] of diskRollups) {
+          rollups[String(rangeKey)] = r;
+        }
+
+        const payloadJson = JSON.stringify({ v: DISK_CACHE_VERSION, dirs, rollups });
+        if (Buffer.byteLength(payloadJson, 'utf8') > MAX_DISK_CACHE_BYTES) return;
+        const tmpPath = `${cacheFilePath}.${process.pid}.${Date.now()}.${++writeSeq}.tmp`;
+        let cleanupTmp = false;
+        try {
+          try {
+            await fs.promises.writeFile(tmpPath, payloadJson, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+            cleanupTmp = true;
+          } catch (writeErr) {
+            if (getErrorCode(writeErr) !== 'EEXIST') cleanupTmp = true;
+            throw writeErr;
+          }
+          try {
+            await fs.promises.rename(tmpPath, cacheFilePath);
+            cleanupTmp = false;
+          } catch (renameErr) {
+            if (isRetryableRenameCode(getErrorCode(renameErr))) {
+              await new Promise<void>((r) => setTimeout(r, RENAME_RETRY_DELAY_MS));
+              try {
+                await fs.promises.rename(tmpPath, cacheFilePath);
+                cleanupTmp = false;
+              } catch (retryErr) {
+                if (!isRetryableRenameCode(getErrorCode(retryErr))) throw retryErr;
+                if (!assertSafeDirAncestors(dirPath, false)) throw retryErr;
+                try {
+                  const targetStat = fs.lstatSync(cacheFilePath);
+                  if (targetStat.isSymbolicLink() || !targetStat.isFile()) throw retryErr;
+                  await fs.promises.unlink(cacheFilePath);
+                } catch (unlinkErr) {
+                  if (getErrorCode(unlinkErr) !== 'ENOENT') throw unlinkErr;
+                }
+                await fs.promises.rename(tmpPath, cacheFilePath);
+                cleanupTmp = false;
+              }
+            } else {
+              throw renameErr;
+            }
+          }
+          diskCacheExisted = true;
+        } finally {
+          if (cleanupTmp) {
+            try { await fs.promises.unlink(tmpPath); } catch { void 0; }
+          }
+        }
+      })
+      .catch(() => void 0);
+  };
+
+  const scanConversationDirs = async (brainMtimeMs: number, now: number): Promise<boolean> => {
     let entries: fs.Dirent[];
     try {
       entries = await fs.promises.readdir(resolvedRoot, { withFileTypes: true });
@@ -459,7 +933,7 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
       trackedDirs = [];
       lastBrainMtimeMs = brainMtimeMs;
       lastFullScanAt = now;
-      return;
+      return false;
     }
     const dirNames: string[] = [];
     const limit = Math.min(entries.length, MAX_READDIR_ENTRIES);
@@ -501,16 +975,21 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
     candidates.sort((a, b) => b.transcriptMtimeMs - a.transcriptMtimeMs);
     trackedDirs = candidates.length > MAX_CONVERSATION_DIRS ? candidates.slice(0, MAX_CONVERSATION_DIRS) : candidates;
 
-    if (perDirCache.size > trackedDirs.length) {
+    let pruned = false;
+    if (perDirCache.size > 0) {
       const keepIds = new Set<string>();
       for (const item of trackedDirs) keepIds.add(item.id);
       for (const key of perDirCache.keys()) {
-        if (!keepIds.has(key)) perDirCache.delete(key);
+        if (!keepIds.has(key)) {
+          perDirCache.delete(key);
+          pruned = true;
+        }
       }
     }
 
     lastBrainMtimeMs = brainMtimeMs;
     lastFullScanAt = now;
+    return pruned;
   };
 
   const computeWatchSignature = async (brainMtimeMs: number): Promise<{ changed: boolean; missing: boolean; sig: string }> => {
@@ -547,16 +1026,17 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
     return { changed, missing, sig: parts.join('|') };
   };
 
-  const syncTranscriptState = (): Promise<{ available: boolean; sig: string }> => {
+  const syncTranscriptState = (): Promise<{ available: boolean; sig: string; dirty: boolean }> => {
     if (syncInFlight) return syncInFlight;
-    const task = (async (): Promise<{ available: boolean; sig: string }> => {
+    const task = (async (): Promise<{ available: boolean; sig: string; dirty: boolean }> => {
       const scanNow = Date.now();
       let brainStat: fs.Stats;
       try {
         brainStat = await fs.promises.stat(resolvedRoot);
         if (!brainStat.isDirectory()) throw new Error('Not a directory');
       } catch {
-        return { available: false, sig: '' };
+        initialSyncDone = true;
+        return { available: false, sig: '', dirty: false };
       }
 
       const brainMtimeMs = Math.trunc(brainStat.mtimeMs);
@@ -566,17 +1046,22 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
         brainMtimeMs !== lastBrainMtimeMs ||
         scanNow - lastFullScanAt >= ROLLUP_CACHE_TTL_MS;
 
+      let pruned = false;
       if (needFullScan) {
-        await scanConversationDirs(brainMtimeMs, scanNow);
+        pruned = (await scanConversationDirs(brainMtimeMs, scanNow)) || pruned;
       }
 
       let watch = await computeWatchSignature(brainMtimeMs);
       if (!needFullScan && (watch.missing || (watch.changed && brainMtimeMs !== lastBrainMtimeMs))) {
-        await scanConversationDirs(brainMtimeMs, scanNow);
+        pruned = (await scanConversationDirs(brainMtimeMs, scanNow)) || pruned;
         watch = await computeWatchSignature(brainMtimeMs);
         watch.changed = true;
       }
-      if (watch.changed || (needFullScan && prevBrainMtimeMs !== -1 && brainMtimeMs !== prevBrainMtimeMs)) {
+      if (
+        pruned ||
+        watch.changed ||
+        (needFullScan && prevBrainMtimeMs !== -1 && brainMtimeMs !== prevBrainMtimeMs)
+      ) {
         rollupCache.clear();
       }
 
@@ -627,7 +1112,12 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
         }
       }
 
-      return { available: true, sig: watch.sig };
+      const dirty = staleDirs.length > 0 || pruned;
+      if (dirty) {
+        diskRollups.clear();
+      }
+      initialSyncDone = true;
+      return { available: true, sig: watch.sig, dirty };
     })().finally(() => {
       if (syncInFlight === task) syncInFlight = null;
     });
@@ -773,15 +1263,20 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
     };
 
     rollupCache.set(rangeDays, { cachedAt: now, signature: sync.sig, rollup });
+    if (resolvedCachePath) {
+      const prevRollup = diskRollups.get(rangeDays);
+      const dayChanged =
+        prevRollup?.daily[prevRollup.daily.length - 1]?.date !==
+        rollup.daily[rollup.daily.length - 1]?.date;
+      diskRollups.set(rangeDays, rollup);
+      if (sync.dirty || !diskCacheExisted || !prevRollup || dayChanged) {
+        saveDiskCache();
+      }
+    }
     return rollup;
   };
 
-  const read = (payload?: UsageRollupPayload): Promise<HomeUsageRollup> => {
-    const rawRange = typeof payload === 'object' && payload !== null ? payload.rangeDays : undefined;
-    const rangeDays =
-      typeof rawRange === 'number' && Number.isFinite(rawRange) && rawRange > 0
-        ? Math.min(3650, Math.floor(rawRange))
-        : 0;
+  const startOrJoinInFlight = (rangeDays: number): Promise<HomeUsageRollup> => {
     const existing = inFlight.get(rangeDays);
     if (existing) return existing;
     const task = computeRangeRollup(rangeDays).finally(() => {
@@ -791,5 +1286,23 @@ export function createUsageRollupReader(brainRoot?: string): UsageRollupReader {
     return task;
   };
 
-  return { read };
+  const warmup = (payload?: UsageRollupPayload): Promise<HomeUsageRollup> => {
+    loadDiskCacheOnce();
+    const rangeDays = normalizeRangeDays(payload);
+    return startOrJoinInFlight(rangeDays);
+  };
+
+  const read = (payload?: UsageRollupPayload): Promise<HomeUsageRollup> => {
+    loadDiskCacheOnce();
+    const rangeDays = normalizeRangeDays(payload);
+    if (!initialSyncDone && !coldServedRanges.has(rangeDays) && diskRollups.has(rangeDays)) {
+      const snapshot = diskRollups.get(rangeDays)!;
+      coldServedRanges.add(rangeDays);
+      startOrJoinInFlight(rangeDays).catch(() => void 0);
+      return Promise.resolve(snapshot);
+    }
+    return startOrJoinInFlight(rangeDays);
+  };
+
+  return { read, warmup };
 }
