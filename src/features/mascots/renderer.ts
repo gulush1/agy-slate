@@ -172,7 +172,25 @@ interface DuelState {
   t0: number;
   st: number;
   spAt: number;
+  wTick: number;
+  finSp: boolean;
 }
+
+const DUEL_BEATS: readonly (readonly [number, number, number, string])[] = [
+  [210, 0, 0, 'stance'],
+  [350, 3, 0, 'windL'],
+  [530, 1, 2, 'hitL'],
+  [660, 0, 3, 'windR'],
+  [850, 2, 5, 'hitR'],
+  [1000, 5, 2, 'hitL'],
+  [1140, 2, 1, 'hitR'],
+  [1280, 1, 2, 'hitL'],
+  [1420, 2, 5, 'hitR'],
+  [1900, 6, 6, 'lock'],
+  [2140, 0, 0, 'back'],
+  [2370, 3, 3, 'charge'],
+  [2760, 5, 5, 'final'],
+];
 
 const TICK_AWAKE_MS = 160;
 const TICK_SLEEP_MS = 650;
@@ -408,6 +426,8 @@ export function createMascotStage(
     duel = null;
     for (const f of [l, r]) {
       f.nx = 0;
+      f.y = 0;
+      f.rot = 0;
       if (resetClips && (f.cp === P_DUEL || f.cp === P_WALK)) clearClip(f);
     }
   };
@@ -766,7 +786,7 @@ export function createMascotStage(
       }
     }
 
-    const direct = pet.drag || pet.fly || sActive || pet.nAt > 0 || !smoothWalk;
+    const direct = pet.drag || pet.fly || isDuelist(pet) || sActive || pet.nAt > 0 || !smoothWalk;
     const nextSmooth = !direct;
     if (pet.ds !== nextSmooth) {
       pet.ds = nextSmooth;
@@ -782,7 +802,7 @@ export function createMascotStage(
       pet.el.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
     }
     const rawRot =
-      pet.drag || pet.fly
+      pet.drag || pet.fly || isDuelist(pet)
         ? pet.rot
         : now < pet.ce && pet.cr !== 0
           ? pet.cr
@@ -802,11 +822,15 @@ export function createMascotStage(
   };
 
   const syncAllStackedFollowers = (now: number, smoothWalk = false): void => {
+    let anyStacked = false;
     for (const pet of vals()) {
-      if (pet.on === null && pet.el.dataset.stacked !== undefined) {
+      if (pet.on !== null) {
+        anyStacked = true;
+      } else if (pet.el.dataset.stacked !== undefined) {
         delete pet.el.dataset.stacked;
       }
     }
+    if (!anyStacked) return;
     for (const rootPet of vals()) {
       if (rootPet.on !== null || rootPet.drag || rootPet.fly) continue;
       const chain = getTowerMembers(rootPet.sp);
@@ -936,22 +960,25 @@ export function createMascotStage(
   };
 
   const spawnSparks = (pet: PetActor, count = 7, gentle = false, atCx?: number): void => {
+    const isClash = atCx !== undefined;
     const baseCx = atCx ?? getActorCx(pet);
-    const baseY = FX_CANVAS_H - (atCx !== undefined ? 36 : 46) + pet.y;
+    const baseY = FX_CANVAS_H - (isClash ? 42 : 46) + pet.y;
     for (let i = 0; i < count; i += 1) {
-      const angle = gentle
-        ? -M.PI * randBetween(0.22, 0.78)
-        : (i / M_max(1, count)) * M.PI * 2 + randBetween(-0.2, 0.2);
-      const speed = gentle ? randBetween(24, 52) : randBetween(55, 115);
+      const angle = isClash
+        ? -M.PI * randBetween(0.12, 0.88)
+        : gentle
+          ? -M.PI * randBetween(0.22, 0.78)
+          : (i / M_max(1, count)) * M.PI * 2 + randBetween(-0.2, 0.2);
+      const speed = isClash ? randBetween(68, 145) : gentle ? randBetween(24, 52) : randBetween(55, 115);
       emitParticle(
         i % 3 === 0 ? 'sparkPlus' : 'sparkDot',
-        baseCx + randBetween(-8, 8),
-        baseY + randBetween(-8, 4),
+        baseCx + randBetween(-5, 5),
+        baseY + randBetween(-6, 3),
         M.cos(angle) * speed,
-        M.sin(angle) * speed - (gentle ? 24 : 42),
-        165,
-        gentle ? randBetween(0.55, 0.85) : randBetween(0.7, 1.15),
-        i,
+        M.sin(angle) * speed - (isClash ? 36 : gentle ? 24 : 42),
+        isClash ? 260 : 165,
+        isClash ? randBetween(0.24, 0.48) : gentle ? randBetween(0.55, 0.85) : randBetween(0.7, 1.15),
+        isClash ? i % 3 : i,
       );
     }
   };
@@ -1031,6 +1058,10 @@ export function createMascotStage(
       p.vy += p.g * dtS;
       p.x += p.vx * dtS;
       p.y += p.vy * dtS;
+      if ((p.k === 'sparkPlus' || p.k === 'sparkDot') && p.y >= FX_CANVAS_H - 12) {
+        particles.splice(i, 1);
+        continue;
+      }
       const swayX = p.sa !== 0 ? M.sin(p.age * p.sf + p.ph) * p.sa : 0;
       const swayY = p.fl ? M.cos(p.age * 9 + p.ph) * 5 : 0;
       const drawKind: FxParticleKind = p.fl
@@ -1455,8 +1486,9 @@ export function createMascotStage(
       anySettle = stillSettling;
     }
 
+    const anyDuel = stepDuelRaf(nowMs(), dt);
     const anyFx = stepAndPaintFx(dt);
-    if (anyFlight || anyFx || anyDrag || dragRenderDirty || anySettle) {
+    if (anyFlight || anyDuel || anyFx || anyDrag || dragRenderDirty || anySettle) {
       if (activeRafId === null) {
         activeRafId = window.requestAnimationFrame(stepActiveRaf);
       }
@@ -1578,8 +1610,8 @@ export function createMascotStage(
 
   const fitDuelTargets = (lx: number, rx: number): readonly [number, number] | null => {
     const [minX, maxX] = getBoundsX();
-    if (maxX - minX < 72) return null;
-    const sep = M_min(74, maxX - minX);
+    if (maxX - minX < 78) return null;
+    const sep = M_min(82, maxX - minX);
     const tl = M_rd(clamp((lx + rx - sep) / 2, minX, maxX - sep));
     return [tl, tl + sep];
   };
@@ -1605,66 +1637,80 @@ export function createMascotStage(
       resetActorPhysics(f);
       resetMotionState(f);
       f.y = 0;
+      f.rot = 0;
       f.seq = null;
       f.wx = null;
     }
     pendingDuelAt = 0;
     lastSocialAt = now;
-    duel = { l, r, tl: tg[0], tr: tg[1], ph: 'approach', t0: now, st: -1, spAt: now };
-    stepDuel(now, true);
-    for (const f of [l, r]) {
-      paintPet(f, now, f.cp === P_WALK);
-    }
-    syncAllStackedFollowers(now, l.cp === P_WALK || r.cp === P_WALK);
+    duel = { l, r, tl: tg[0], tr: tg[1], ph: 'approach', t0: now, st: -1, spAt: now, wTick: now, finSp: false };
+    stepDuelRaf(now, 0);
+    ensureActiveRaf();
     return true;
   };
 
-  const stepDuel = (now: number, init = false): boolean => {
+  const stepFighter = (f: PetActor, tx: number, fd: 1 | -1, step: number, now: number, t0: number): boolean => {
+    const dx = tx - f.x;
+    if (M_abs(dx) <= 1.5) {
+      f.x = tx;
+      f.y = 0;
+      f.rot = 0;
+      if (f.cp !== P_DUEL) startClip(f, P_DUEL, now, 0, { arg: 0, dir: fd, mir: fd < 0 });
+      return true;
+    }
+    f.wx = tx;
+    const sd: 1 | -1 = dx >= 0 ? 1 : -1;
+    if (f.cp !== P_WALK) startClip(f, P_WALK, now, 0, { dir: sd });
+    else f.dir = sd;
+    if (step > 0) {
+      f.x = M_abs(dx) <= step ? tx : clampActorX(f.x + sd * step);
+    }
+    f.y = -M_abs(M.sin((now - t0) * 0.022)) * 4;
+    f.rot = sd * 5;
+    return false;
+  };
+
+  const stepDuelRaf = (now: number, dt: number): boolean => {
     const d = duel;
     if (!d) return false;
     const [minX, maxX] = getBoundsX();
-    if (mode === P_PEEK || mode === P_SLEEP || maxX - minX < 72 || !isGroundFree(d.l) || !isGroundFree(d.r)) {
+    if (mode === P_PEEK || mode === P_SLEEP || maxX - minX < 78 || !isGroundFree(d.l) || !isGroundFree(d.r)) {
       abortDuel();
       return false;
     }
-    let walked = false;
+    const { l, r } = d;
     if (d.ph === 'approach') {
-      const step = WALK_STEP_PX * 2;
-      for (const [f, tx, fd] of [
-        [d.l, d.tl, 1],
-        [d.r, d.tr, -1],
-      ] as const) {
-        const dx = tx - f.x;
-        if (M_abs(dx) <= 6) {
-          f.x = tx;
-          if (f.cp !== P_DUEL) startClip(f, P_DUEL, now, 0, { arg: 0, dir: fd, mir: fd < 0 });
-        } else {
-          f.wx = tx;
-          const sd: 1 | -1 = dx >= 0 ? 1 : -1;
-          if (f.cp !== P_WALK) startClip(f, P_WALK, now, 0, { dir: sd });
-          else f.dir = sd;
-          if (!init) {
-            f.x = M_abs(dx) <= step ? tx : clampActorX(f.x + sd * step);
-            walked = true;
-          }
-        }
+      if (now - d.wTick >= 95) {
+        d.wTick = now;
+        tickIdx += 1;
       }
-      if ((M_abs(d.l.x - d.tl) <= 6 && M_abs(d.r.x - d.tr) <= 6) || now - d.t0 > 4200) {
-        d.l.x = d.tl;
-        d.r.x = d.tr;
+      const step = 215 * dt;
+      const lOk = stepFighter(l, d.tl, 1, step, now, d.t0);
+      const rOk = stepFighter(r, d.tr, -1, step, now, d.t0);
+      if ((lOk && rOk) || now - d.t0 > 2400) {
+        l.x = d.tl;
+        r.x = d.tr;
+        l.y = r.y = 0;
+        l.rot = r.rot = 0;
         d.ph = 'fight';
         d.t0 = now;
         d.st = -1;
+        d.finSp = false;
       } else {
-        return walked;
+        paintPet(l, now, false);
+        paintPet(r, now, false);
+        syncAllStackedFollowers(now, false);
+        return true;
       }
     }
+
     const el = now - d.t0;
-    const midCx = (getActorCx(d.l) + getActorCx(d.r)) / 2;
-    if (el >= 3350) {
-      const { l, r } = d;
+    const midCx = (getActorCx(l) + getActorCx(r)) / 2;
+    if (el >= 2760) {
       duel = null;
       l.nx = r.nx = 0;
+      l.y = r.y = 0;
+      l.rot = r.rot = 0;
       const roll = M_rn();
       if (roll < 0.8) {
         const win = (l.sp === 'c') === (roll < 0.4) ? l : r;
@@ -1675,8 +1721,8 @@ export function createMascotStage(
         startClip(win, P_DUEL, now, 1700, { arg: 4, dir: wd, mir: wd < 0 });
         spawnSparks(win, 8, true);
         startClip(los, 'wow', now, 950, { sym: 'sweat', dir: ps < 0 ? 1 : -1 });
-        los.vx = ps * 140;
-        los.vy = -230;
+        los.vx = ps * 155;
+        los.vy = -245;
         los.bnc = 0;
         launchFlight(los, now);
       } else {
@@ -1686,28 +1732,118 @@ export function createMascotStage(
         spawnHearts(r, 3);
         spawnSparks(l, 6, true, midCx);
       }
+      paintPet(l, now, false);
+      paintPet(r, now, false);
       scheduleNextAuto(l, now, 6000, 12000);
       scheduleNextAuto(r, now, 6000, 12000);
-      return walked;
+      return false;
     }
-    const st = el < 650 ? 0 : el < 1300 ? 1 : el < 1950 ? 2 : el < 2500 ? 3 : 4;
-    if (d.st !== st) {
-      d.st = st;
-      const [la, ra, lx, rx] =
-        st === 0 ? [0, 0, 0, 0] : st & 1 ? [1, 2, 5, -3] : st === 2 ? [2, 1, 3, -5] : [3, 3, 3, -3];
-      d.l.nx = lx;
-      d.r.nx = rx;
-      startClip(d.l, P_DUEL, now, 0, { arg: la, dir: 1, mir: false });
-      startClip(d.r, P_DUEL, now, 0, { arg: ra, dir: -1, mir: true });
-      if (st > 0) {
-        spawnSparks(d.l, 7, false, midCx);
+
+    let bi = DUEL_BEATS.length - 1;
+    let prevEnd = 0;
+    for (let i = 0; i < DUEL_BEATS.length; i += 1) {
+      if (el < DUEL_BEATS[i]![0]) {
+        bi = i;
+        break;
+      }
+      prevEnd = DUEL_BEATS[i]![0];
+    }
+    const [endMs, la, ra, kind] = DUEL_BEATS[bi]!;
+    const p = clamp((el - prevEnd) / M_max(1, endMs - prevEnd), 0, 1);
+    const eo = 1 - (1 - p) * (1 - p);
+    const arc = M.sin(M.PI * p);
+
+    if (d.st !== bi) {
+      d.st = bi;
+      startClip(l, P_DUEL, now, 0, { arg: la, dir: 1, mir: false });
+      startClip(r, P_DUEL, now, 0, { arg: ra, dir: -1, mir: true });
+      if (kind === 'hitL' || kind === 'hitR' || kind === 'lock') {
+        spawnSparks(l, kind === 'lock' ? 8 : 9, false, midCx);
         d.spAt = now;
       }
-    } else if (st === 4 && now - d.spAt >= 300) {
-      spawnSparks(d.l, 5, false, midCx);
-      d.spAt = now;
     }
-    return walked;
+
+    if (kind === 'stance') {
+      l.nx = -4 - 2 * (1 - eo);
+      r.nx = 4 + 2 * (1 - eo);
+      l.y = r.y = -arc * 3;
+      l.rot = 2 * eo;
+      r.rot = -2 * eo;
+    } else if (kind === 'windL') {
+      l.nx = -4 - 6 * eo;
+      l.y = -2 * eo;
+      l.rot = -11 * eo;
+      r.nx = 2 * (1 - eo);
+      r.y = 0;
+      r.rot = 2 * eo;
+    } else if (kind === 'windR') {
+      l.nx = 8 * (1 - eo) - 2;
+      l.y = 0;
+      l.rot = 3 * (1 - eo);
+      r.nx = 4 + 6 * eo;
+      r.y = -2 * eo;
+      r.rot = 11 * eo;
+    } else if (kind === 'hitL') {
+      const imp = p < 0.3 ? 1 - (1 - p / 0.3) ** 2 : 1 - ((p - 0.3) / 0.7) * 0.25;
+      const recP = p < 0.22 ? 0 : M.sin(M.PI * clamp((p - 0.22) / 0.78, 0, 1));
+      const isUp = la === 5;
+      l.nx = -4 + (isUp ? 19 : 16.5) * imp;
+      l.y = isUp ? -arc * 10 - 1 : -imp * 9 - 2;
+      l.rot = (isUp ? 11 : 3) * (1 - p * 0.35);
+      r.nx = recP * 7;
+      r.y = -recP * 4;
+      r.rot = 10 * recP;
+    } else if (kind === 'hitR') {
+      const imp = p < 0.3 ? 1 - (1 - p / 0.3) ** 2 : 1 - ((p - 0.3) / 0.7) * 0.25;
+      const recP = p < 0.22 ? 0 : M.sin(M.PI * clamp((p - 0.22) / 0.78, 0, 1));
+      const isUp = ra === 5;
+      r.nx = 4 - (isUp ? 19 : 16.5) * imp;
+      r.y = isUp ? -arc * 11 - 1 : -imp * 9 - 2;
+      r.rot = -(isUp ? 11 : 3) * (1 - p * 0.35);
+      l.nx = -recP * 7;
+      l.y = -recP * 4;
+      l.rot = -10 * recP;
+    } else if (kind === 'lock') {
+      const vib = M.sin(el * 0.095) * 2.0;
+      l.nx = 9 + vib;
+      r.nx = -9 - vib;
+      l.y = r.y = -1 - M_abs(M.sin(el * 0.045)) * 2;
+      l.rot = 9 + M.sin(el * 0.11) * 2;
+      r.rot = -9 - M.sin(el * 0.11) * 2;
+      if (now - d.spAt >= 110) {
+        tickIdx += 1;
+        spawnSparks(l, 5, false, midCx);
+        d.spAt = now;
+      }
+    } else if (kind === 'back') {
+      l.nx = 9 - 21 * eo;
+      r.nx = -9 + 21 * eo;
+      l.y = r.y = -arc * 15 - 1;
+      l.rot = -9 * arc;
+      r.rot = 9 * arc;
+    } else if (kind === 'charge') {
+      const sh = M.sin(el * 0.13) * 1.0;
+      l.nx = -12 - 2 * eo + sh;
+      r.nx = 12 + 2 * eo - sh;
+      l.y = r.y = -2;
+      l.rot = -11;
+      r.rot = 11;
+    } else {
+      l.nx = -14 + 24 * eo;
+      r.nx = 14 - 24 * eo;
+      l.y = r.y = -arc * 14 - 2;
+      l.rot = 8 * eo;
+      r.rot = -8 * eo;
+      if (!d.finSp && p >= 0.25) {
+        d.finSp = true;
+        spawnSparks(l, 12, false, midCx);
+      }
+    }
+
+    paintPet(l, now, false);
+    paintPet(r, now, false);
+    syncAllStackedFollowers(now, false);
+    return true;
   };
 
   const triggerSiblingDuet = (pet: PetActor, sibling: PetActor, now: number): void => {
@@ -1865,7 +2001,8 @@ export function createMascotStage(
 
     const now = nowMs();
     tickIdx += 1;
-    let anyWalkStep = stepDuel(now);
+    let anyWalkStep = false;
+    if (duel) ensureActiveRaf();
     if (!duel && pendingDuelAt > 0) {
       if (mode !== P_IDLE || now > pendingDuelAt + 3500) pendingDuelAt = 0;
       else if (now >= pendingDuelAt) {
@@ -1887,8 +2024,6 @@ export function createMascotStage(
 
     const stepSingleActor = (pet: PetActor): void => {
       if (isDuelist(pet)) {
-        paintPet(pet, now, pet.cp === P_WALK);
-        syncAllStackedFollowers(now, pet.cp === P_WALK);
         return;
       }
       if (pet.drag || pet.fly) {

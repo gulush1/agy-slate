@@ -44,7 +44,7 @@ const OBSERVED_ATTRS = [
 const ROOT_OBSERVED_ATTRS = ['class', 'style', 'data-agy-theme', 'data-theme'];
 
 const IGNORED_ROOT_SEL = '#slate-v2-portal, .sv2-mascot-stage';
-const IGNORED_EDITOR_SEL = `${HOST_SEL.lexicalEditor}, .monaco-editor, [data-testid="side-question-panel"], [data-side-panel-focus-scope="true"]`;
+const IGNORED_EDITOR_SEL = `${HOST_SEL.lexicalEditor}, .monaco-editor, [data-testid="side-question-panel"], [data-side-panel-focus-scope="true"], .code-line, [data-diff-type]`;
 const PULSE_ANCHOR_SEL = `${HOST_SEL.pulseChip}, ${HOST_SEL.composerFooter}, ${HOST_SEL.inputBottomToolbar}, ${HOST_SEL.modelSelectorTrigger}`;
 const PORTAL_HOST_SEL = `${HOST_SEL.baseUiPortal}, body > [role="presentation"]`;
 const INTERACTIVE_PORTAL_SEL = `[role="menu"], [role="dialog"], [role="listbox"], ${HOST_SEL.modelSelectorPanel}, ${HOST_SEL.popupOpen}`;
