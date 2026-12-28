@@ -2,7 +2,7 @@
   "name": "agy-slate",
   "displayName": "Slate",
   "description": "Clean native-theme UI polish, 300Hz perf guard, Pulse context/quota, Memory modal, Markdown reader, mascots, and zero-restart GitHub auto-updates for Google Antigravity.",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "repository": "https://github.com/gulush1/agy-slate",
   "logo": "assets/logo.svg"
 }
