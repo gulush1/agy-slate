@@ -113,6 +113,20 @@ export function mountHomeDither(
   let lastTrail = -99;
   let lastStep = 0;
   let lastRip = -99;
+  let rectLeft = 0;
+  let rectTop = 0;
+  let rectW = 0;
+  let rectH = 0;
+  let rectDirty = true;
+
+  const syncRect = (): void => {
+    const r = home.getBoundingClientRect();
+    rectLeft = r.left;
+    rectTop = r.top;
+    rectW = r.width;
+    rectH = r.height;
+    rectDirty = false;
+  };
 
   const mql = window.matchMedia?.('(prefers-reduced-motion:reduce)');
   let reduced = Boolean(mql?.matches);
@@ -217,9 +231,10 @@ export function mountHomeDither(
     step(ts);
     const fast = sim < 1.2 || sim - lastTrail < 0.45 || sim - lastRip < 1.65;
     if (!force && !fast && lastDraw && ts - lastDraw < 32) return;
+    if (rectDirty || rectW <= 0 || rectH <= 0) syncRect();
     const dpr = min(devicePixelRatio || 1, 1.5);
-    const nw = round(home.clientWidth * dpr);
-    const nh = round(home.clientHeight * dpr);
+    const nw = round(rectW * dpr);
+    const nh = round(rectH * dpr);
     if (nw <= 0 || nh <= 0) return;
     if (canvas.width !== nw || canvas.height !== nh) {
       canvas.width = nw;
@@ -256,6 +271,10 @@ export function mountHomeDither(
   };
 
   const wakeNow = (): void => wake(true);
+  const markDirty = (): void => {
+    rectDirty = true;
+    wake(true);
+  };
 
   const on = <E extends Event>(
     t: EventTarget | null | undefined,
@@ -272,16 +291,15 @@ export function mountHomeDither(
         (down && (ev.button > 0 || (ev.target as Element | null)?.closest?.(SKIP_SEL)))
       )
         return;
-      const r = home.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return;
+      if (rectW <= 0 || rectH <= 0) return;
       const ts = performance.now();
       if (!down && ts - lastStep >= 20) {
         tHead = (tHead + 1) % 10;
         lastStep = ts;
       }
       const i = down ? 56 + rHead * 4 : 16 + tHead * 4;
-      U[i] = min(max((ev.clientX - r.left) / r.width, 0), 1);
-      U[i + 1] = min(max((ev.clientY - r.top) / r.height, 0), 1);
+      U[i] = min(max((ev.clientX - rectLeft) / rectW, 0), 1);
+      U[i + 1] = min(max((ev.clientY - rectTop) / rectH, 0), 1);
       U[i + 2] = sim;
       if (down) {
         U[i + 3] = 1;
@@ -296,11 +314,12 @@ export function mountHomeDither(
   home.querySelector(`.${CLS}`)?.remove();
   home.prepend(canvas);
 
-  const ro = window.ResizeObserver ? new ResizeObserver(wakeNow) : null;
+  const ro = window.ResizeObserver ? new ResizeObserver(markDirty) : null;
   ro?.observe(home);
 
   on(home, 'pointermove', onPtr(false));
   on(home, 'pointerdown', onPtr(true));
+  on(window, 'resize', markDirty);
   on(doc, 'visibilitychange', wakeNow);
   on(canvas, 'webglcontextlost', (ev) => {
     ev.preventDefault();
@@ -324,6 +343,7 @@ export function mountHomeDither(
     setActive(next: boolean): void {
       const ch = active !== next;
       active = next;
+      if (next) rectDirty = true;
       wake(ch);
     },
     syncTheme(light: boolean): void {
