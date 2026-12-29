@@ -97,90 +97,70 @@ const RECENT_ACT_WINDOW_MS = 2000;
 const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
 const HOST_VER_RE = /(?:^|\/)main\.js\?v=([A-Za-z0-9][A-Za-z0-9._-]{0,23})(?:[&#]|$)/i;
 
-const TRACKED_INPUT_EVENTS = new Set([
-  'keydown',
-  'keyup',
-  'pointerdown',
-  'pointerup',
-  'pointercancel',
-  'mousedown',
-  'mouseup',
-  'click',
-  'dblclick',
-  'contextmenu',
-  'wheel',
-  'input',
-  'paste',
-]);
+const TRACKED_INPUT_EVENTS = new Set(
+  'keydown keyup pointerdown pointerup pointercancel mousedown mouseup click dblclick contextmenu wheel input paste'.split(' '),
+);
+const isStr = (v: unknown): v is string => typeof v === 'string';
+const isNum = (v: unknown): v is number => typeof v === 'number';
+const isFn = (v: unknown): v is (...args: never[]) => unknown => typeof v === 'function';
+const round0 = (v: unknown): number => Math.max(0, Math.round(Number(v) || 0));
 
 function readPerfNow(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now();
+  return typeof performance !== 'undefined' && isFn(performance.now) ? performance.now() : Date.now();
 }
 
 function asElementLike(raw: unknown): ElementLike | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as ElementLike;
-  if (typeof candidate.tagName === 'string') return candidate;
-  if (candidate.parentElement && typeof candidate.parentElement.tagName === 'string') {
-    return candidate.parentElement;
-  }
-  return null;
+  if (isStr(candidate.tagName)) return candidate;
+  return candidate.parentElement && isStr(candidate.parentElement.tagName) ? candidate.parentElement : null;
 }
 
 function readTestId(el: ElementLike | null | undefined): string {
-  if (!el || typeof el.getAttribute !== 'function') return '';
-  return (el.getAttribute('data-testid') ?? '').trim().slice(0, 36);
+  return el && isFn(el.getAttribute) ? (el.getAttribute('data-testid') ?? '').trim().slice(0, 36) : '';
 }
 
 function describeTarget(raw: unknown): string {
   const el = asElementLike(raw);
-  if (!el || typeof el.tagName !== 'string') return '';
+  if (!el || !isStr(el.tagName)) return '';
   const tag = el.tagName.toLowerCase().slice(0, 20);
-  const rawId = typeof el.id === 'string' ? el.id.trim().replace(/\s+/g, '') : '';
+  const rawId = isStr(el.id) ? el.id.trim().replace(/\s+/g, '') : '';
   const idPart = rawId ? `#${rawId.slice(0, 28)}` : '';
   const tid = readTestId(el) || readTestId(el.parentElement);
   if (!idPart && !tid) {
-    const clsAttr = typeof el.getAttribute === 'function' ? (el.getAttribute('class') ?? '') : '';
+    const clsAttr = isFn(el.getAttribute) ? (el.getAttribute('class') ?? '') : '';
     const firstClass = clsAttr.trim().split(/\s+/)[0] ?? '';
-    const ancTid = typeof el.closest === 'function' ? readTestId(el.closest('[data-testid]')) : '';
+    const ancTid = isFn(el.closest) ? readTestId(el.closest('[data-testid]')) : '';
     return `${tag}${firstClass ? `.${firstClass.slice(0, 24)}` : ''}${ancTid ? `[@${ancTid}]` : ''}`.slice(0, 64);
   }
   return `${tag}${idPart}${tid ? `[${tid}]` : ''}`.slice(0, 64);
 }
 
 function extractSourceBasename(rawUrl: unknown): string {
-  if (typeof rawUrl !== 'string' || !rawUrl) return '';
-  const clean = rawUrl.split(/[?#]/)[0] ?? '';
-  const base = clean.split(/[\\/]/).pop() ?? '';
-  return base.slice(0, 48);
+  if (!isStr(rawUrl) || !rawUrl) return '';
+  return ((rawUrl.split(/[?#]/)[0] ?? '').split(/[\\/]/).pop() ?? '').slice(0, 48);
 }
 
 function sanitizeInvoker(rawInv: unknown): string {
-  if (typeof rawInv !== 'string' || !rawInv) return '';
-  return rawInv.replace(/[?#][^\s]*/g, '').slice(0, 56);
+  return isStr(rawInv) && rawInv ? rawInv.replace(/[?#][^\s]*/g, '').slice(0, 56) : '';
 }
 
 function extractTopScripts(rawScripts: readonly LoafScriptTiming[] | undefined): FreezeScriptFrame[] {
   if (!Array.isArray(rawScripts) || rawScripts.length === 0) return [];
-  const copy = rawScripts.slice();
-  copy.sort((a, b) => (Number(b?.duration) || 0) - (Number(a?.duration) || 0));
+  const copy = rawScripts.slice().sort((a, b) => (Number(b?.duration) || 0) - (Number(a?.duration) || 0));
   const out: FreezeScriptFrame[] = [];
-  const limit = Math.min(3, copy.length);
-  for (let i = 0; i < limit; i += 1) {
+  for (let i = 0; i < Math.min(3, copy.length); i += 1) {
     const s = copy[i];
     if (!s) continue;
     const rawPos = s.sourceCharPosition;
-    const pos = typeof rawPos === 'number' && Number.isFinite(rawPos) && rawPos >= 0 ? Math.round(rawPos) : -1;
     out.push({
       fn: String(s.sourceFunctionName ?? '').slice(0, 48),
       inv: sanitizeInvoker(s.invoker),
       invType: String(s.invokerType ?? '').slice(0, 24),
       src: extractSourceBasename(s.sourceURL),
-      pos,
-      ms: Math.max(0, Math.round(Number(s.duration) || 0)),
-      fsl: Math.max(0, Math.round(Number(s.forcedStyleAndLayoutDuration) || 0)),
+      pos: isNum(rawPos) && Number.isFinite(rawPos) && rawPos >= 0 ? Math.round(rawPos) : -1,
+      ms: round0(s.duration),
+      fsl: round0(s.forcedStyleAndLayoutDuration),
     });
   }
   return out;
@@ -194,9 +174,12 @@ function safeStreamingFlag(): boolean {
   }
 }
 
+const hasDoc = (): boolean => typeof document !== 'undefined';
+const hasWin = (): boolean => typeof window !== 'undefined';
+const hasRaf = (): boolean => isFn(typeof requestAnimationFrame === 'undefined' ? null : requestAnimationFrame);
+
 function currentUrlPath(): string {
-  if (typeof location === 'undefined') return '';
-  return String(location.pathname ?? '').slice(0, 120);
+  return typeof location === 'undefined' ? '' : String(location.pathname ?? '').slice(0, 120);
 }
 
 function currentViewKind(): FreezeViewKind {
@@ -206,13 +189,9 @@ function currentViewKind(): FreezeViewKind {
 }
 
 function detectHostVersion(): string {
-  if (typeof document === 'undefined' || !document.scripts) return '';
-  const scripts = document.scripts;
-  for (let i = 0; i < scripts.length; i += 1) {
-    const src = scripts[i]?.src;
-    if (!src) continue;
-    const m = HOST_VER_RE.exec(src);
-    const v = m?.[1];
+  if (!hasDoc() || !document.scripts) return '';
+  for (let i = 0; i < document.scripts.length; i += 1) {
+    const v = HOST_VER_RE.exec(document.scripts[i]?.src ?? '')?.[1];
     if (v && !v.includes('..')) return v;
   }
   return '';
@@ -248,11 +227,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
   let slowFrames = 0;
   let hostVer = '';
 
-  const isPaused = (): boolean => {
-    if (destroyed) return true;
-    if (typeof document !== 'undefined' && Boolean(document.hidden)) return true;
-    return !deps.isWindowActive();
-  };
+  const isPaused = (): boolean => destroyed || (hasDoc() && Boolean(document.hidden)) || !deps.isWindowActive();
 
   const buildSlateAttribution = (winStartMs: number, winEndMs: number): string | undefined => {
     const tasks = deps.scheduler.getRecentTasks(winStartMs);
@@ -333,7 +308,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
     const w = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
     };
-    if (typeof w.requestIdleCallback === 'function') {
+    if (isFn(w.requestIdleCallback)) {
       idleHandle = w.requestIdleCallback(
         () => {
           idleHandle = null;
@@ -441,7 +416,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
       }
     }
     probePrev = t;
-    if (t < probeUntil && typeof requestAnimationFrame === 'function') {
+    if (t < probeUntil && hasRaf()) {
       probeRaf = requestAnimationFrame(stepProbe);
     } else {
       probePrev = 0;
@@ -449,7 +424,7 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
   };
 
   const armProbe = (act: string, ev: Event, now = readPerfNow()): boolean => {
-    if (ev.isTrusted === false || isPaused() || typeof requestAnimationFrame !== 'function') return false;
+    if (ev.isTrusted === false || isPaused() || !hasRaf()) return false;
     probeUntil = now + PROBE_BURST_MS;
     lastAct = act;
     lastActTs = now;
@@ -464,43 +439,26 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
 
   const onScroll = (ev: Event): void => {
     const now = readPerfNow();
-    if (now - lastScrollArmTs >= ARM_THROTTLE_MS && armProbe('scroll', ev, now)) {
-      lastScrollArmTs = now;
-    }
+    if (now - lastScrollArmTs >= ARM_THROTTLE_MS && armProbe('scroll', ev, now)) lastScrollArmTs = now;
   };
 
   const onPointerMove = (ev: Event): void => {
     if (!(ev as PointerEvent).buttons) return;
     const now = readPerfNow();
-    if (now - lastDragArmTs >= ARM_THROTTLE_MS && armProbe('pointermove', ev, now)) {
-      lastDragArmTs = now;
-    }
+    if (now - lastDragArmTs >= ARM_THROTTLE_MS && armProbe('pointermove', ev, now)) lastDragArmTs = now;
   };
 
   const probeListeners: ReadonlyArray<readonly [string, EventListener]> = [
-    ['wheel', (ev) => { armProbe('wheel', ev); }],
-    ['pointerdown', (ev) => { armProbe('pointerdown', ev); }],
-    ['pointerup', (ev) => { armProbe('pointerup', ev); }],
-    ['click', (ev) => { armProbe('click', ev); }],
-    ['keydown', (ev) => { armProbe('keydown', ev); }],
+    ...(['wheel', 'pointerdown', 'pointerup', 'click', 'keydown'] as const).map(
+      (k) => [k, (ev: Event) => { armProbe(k, ev); }] as const,
+    ),
     ['scroll', onScroll],
     ['pointermove', onPointerMove],
   ];
 
-  const onWindowBlur = (): void => {
-    cancelProbe();
-  };
-
-  const onVisibilityChange = (): void => {
-    if (typeof document !== 'undefined' && document.hidden) {
-      cancelProbe();
-    }
-  };
-
-  const onPageHide = (): void => {
-    cancelProbe();
-    flush();
-  };
+  const onWindowBlur = (): void => cancelProbe();
+  const onVisibilityChange = (): void => { if (hasDoc() && document.hidden) cancelProbe(); };
+  const onPageHide = (): void => { cancelProbe(); flush(); };
 
   const tryObserve = (init: ExtendedObserverInit, handler: (entries: PerformanceEntryList) => void): boolean => {
     if (typeof PerformanceObserver !== 'function') return false;
@@ -571,16 +529,16 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
           const e = entries[i] as LoafEntry | undefined;
           if (!e || !(e.duration >= LOAF_MIN_MS)) continue;
           const scripts = extractTopScripts(e.scripts);
-          const styleStart = typeof e.styleAndLayoutStart === 'number' ? e.styleAndLayoutStart : 0;
-          const uiTs = typeof e.firstUIEventTimestamp === 'number' ? e.firstUIEventTimestamp : 0;
+          const styleStart = isNum(e.styleAndLayoutStart) ? e.styleAndLayoutStart : 0;
+          const uiTs = isNum(e.firstUIEventTimestamp) ? e.firstUIEventTimestamp : 0;
           const slate = buildSlateAttribution(e.startTime - 4, e.startTime + e.duration + 16);
           const ev: FreezeEvent = {
             k: 'loaf',
             ts: Date.now(),
             dur: Math.round(e.duration),
-            block: Math.max(0, Math.round(Number(e.blockingDuration) || 0)),
-            styleMs: styleStart > 0 ? Math.max(0, Math.round(e.startTime + e.duration - styleStart)) : 0,
-            uiWaitMs: uiTs > 0 ? Math.max(0, Math.round(e.startTime - uiTs)) : 0,
+            block: round0(e.blockingDuration),
+            styleMs: styleStart > 0 ? round0(e.startTime + e.duration - styleStart) : 0,
+            uiWaitMs: uiTs > 0 ? round0(e.startTime - uiTs) : 0,
             view: currentViewKind(),
             streaming: safeStreamingFlag(),
             scripts,
@@ -619,17 +577,11 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
           const e = entries[i] as EventTimingEntry | undefined;
           if (!e || !TRACKED_INPUT_EVENTS.has(e.name)) continue;
           const startTime = e.startTime;
-          const procStart =
-            typeof e.processingStart === 'number' && e.processingStart > startTime
-              ? e.processingStart
-              : startTime;
-          const procEnd =
-            typeof e.processingEnd === 'number' && e.processingEnd > procStart
-              ? e.processingEnd
-              : procStart;
-          const delayMs = Math.max(0, Math.round(procStart - startTime));
-          const procMs = Math.max(0, Math.round(procEnd - procStart));
-          const dur = Math.max(0, Math.round(e.duration || 0));
+          const procStart = isNum(e.processingStart) && e.processingStart > startTime ? e.processingStart : startTime;
+          const procEnd = isNum(e.processingEnd) && e.processingEnd > procStart ? e.processingEnd : procStart;
+          const delayMs = round0(procStart - startTime);
+          const procMs = round0(procEnd - procStart);
+          const dur = round0(e.duration);
           if (dur < (minFrameDt < 10 ? 24 : 34) && delayMs < 8 && procMs < 8) continue;
           const paintMs = Math.max(0, dur - delayMs - procMs);
           if (paintMs > 10_000) continue;
@@ -691,18 +643,14 @@ export function createFreezeRecorder(deps: FreezeRecorderDeps): FreezeRecorder {
       unsubActive();
       unsubActive = null;
     }
-    if (typeof window !== 'undefined') {
-      for (const [type, fn] of probeListeners) {
-        window.removeEventListener(type, fn, true);
-      }
+    if (hasWin()) {
+      for (const [type, fn] of probeListeners) window.removeEventListener(type, fn, true);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('pagehide', onPageHide);
       const win = window as unknown as Record<string, unknown>;
-      if (win[FREEZES_GLOBAL_KEY] === debugApi) {
-        delete win[FREEZES_GLOBAL_KEY];
-      }
+      if (win[FREEZES_GLOBAL_KEY] === debugApi) delete win[FREEZES_GLOBAL_KEY];
     }
-    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    if (hasDoc() && isFn(document.removeEventListener)) {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     }
     ring.fill(undefined);

@@ -7,30 +7,46 @@ const sv2 = (s: string): string => 'data-' + SLATE_STYLE_PREFIX + s;
 const pgId = (s: string): string => 'perf-guard:' + s;
 const HAS_TOKEN = ':has(';
 const REL_DIV_SEL = 'div.relative';
+const TID_ATTR = 'data-testid';
+const tidSel = (s: string): string => `[${TID_ATTR}="${s}"]`;
+const OV_SB_TID = 'overlay-scrollbar';
+const CV_TID = 'conversation-view';
+const {
+  workedFor: S_WF,
+  autoscrollViewport: S_VP,
+  sidebarRow: S_ROW,
+  sidebar: S_SB,
+  popupOpen: S_PO,
+  stepPlan: S_SP,
+  conversationView: S_CV,
+  plannerResponse: S_PR,
+  agentResponse: S_AR,
+} = HOST_SEL;
 const PO_ATTR = sv2('po');
 const PO_CLASS_MARKER = 'has-data-[popup-open]';
-const PO_EXTRA_HOST_SEL = `${HOST_SEL.sidebarRow}, [data-testid="project-header-container"]`;
+const PO_EXTRA_HOST_SEL = `${S_ROW}, ${tidSel('project-header-container')}`;
 const NATIVE_SCROLLBAR_ATTR = 'data-native-scrollbar';
 const OV_HOST_ATTR = 'data-autoscroll-overlay-host';
-const TID_ATTR = 'data-testid';
 const ARIA_EXP = 'aria-expanded';
+const AE = 'addEventListener';
+const RE = 'removeEventListener';
+const DR = 'deleteRule';
+const IR = 'insertRule';
 const SB_PTR_EVENTS = ['pointerenter', 'pointerleave', 'pointerover'] as const;
 const PREARM_EVENTS = ['pointerdown', 'click'] as const;
-const OVERLAY_SCROLLBAR_SEL = '[data-testid="overlay-scrollbar"], [data-overlay-scrollbar-track]';
-const STEP_PLAN_CHIP_SEL = '[data-testid="step-plan-chip"]';
-const UNFOLD_TRIGGER_SEL = `${HOST_SEL.workedFor}, ${STEP_PLAN_CHIP_SEL}`;
-const WF_SEL = `${HOST_SEL.workedFor}:not(.hidden), ${STEP_PLAN_CHIP_SEL}:not(.hidden)`;
+const OVERLAY_SCROLLBAR_SEL = `${tidSel(OV_SB_TID)}, [data-overlay-scrollbar-track]`;
+const STEP_PLAN_CHIP_SEL = tidSel('step-plan-chip');
+const UNFOLD_TRIGGER_SEL = `${S_WF}, ${STEP_PLAN_CHIP_SEL}`;
+const WF_SEL = `${S_WF}:not(.hidden), ${STEP_PLAN_CHIP_SEL}:not(.hidden)`;
 const WF_DONE_ATTR = sv2('wf-done');
 const WF_BODY_ATTR = sv2('wf-body');
 const WF_WRAP_ATTR = sv2('wf-wrap');
 const PLAN_CHIP_WRAP_ATTR = sv2('plan-chip-wrap');
 const VEIL_ATTR = sv2('chat-veil');
 const FIND_ATTR = sv2('find');
-const FIND_BAR_SEL = '[data-testid="find-bar-match-count"]';
-const CHAT_STEP_SEL = `[data-testid="user-input-step"], ${HOST_SEL.agentResponse}, ${HOST_SEL.plannerResponse}, ${HOST_SEL.workedFor}, ${STEP_PLAN_CHIP_SEL}`;
-const STREAM_PROSE_SEL = HOST_SEL.plannerResponse;
-const SIDEBAR_PREARM_EXCLUDE_SEL =
-  '[data-testid="conversation-kebab"], .agy-row-actions, input, textarea, [contenteditable="true"]';
+const FIND_BAR_SEL = tidSel('find-bar-match-count');
+const CHAT_STEP_SEL = `${tidSel('user-input-step')}, ${S_AR}, ${S_PR}, ${S_WF}, ${STEP_PLAN_CHIP_SEL}`;
+const SIDEBAR_PREARM_EXCLUDE_SEL = `${tidSel('conversation-kebab')}, .agy-row-actions, input, textarea, [contenteditable="true"]`;
 
 const WF_PRIORITY_TAIL = 4;
 const WF_BATCH_LIMIT_VEIL = 2;
@@ -43,6 +59,7 @@ const VEIL_SETTLE_MS = 16;
 const VEIL_POLL_MS = 16;
 const VEIL_MAX_MS = 380;
 const WHEEL_GUARD_MS = 135;
+const SCROLL_QUIET_MS = 140;
 const WHEEL_GUARD_MOVE_PX = 2;
 const SIDEBAR_OVERSCAN_FULL_MAX = 160;
 const SIDEBAR_OVERSCAN_LARGE = 45;
@@ -67,17 +84,17 @@ interface CssRuleContainer {
 }
 
 interface RulePatch {
-  parent: CssRuleContainer;
-  index: number;
-  origCss: string;
-  replaced: boolean;
+  p: CssRuleContainer;
+  i: number;
+  c: string;
+  r: boolean;
 }
 
 interface UnfoldMeasure {
-  candidates: HTMLElement[];
-  toStamp: HTMLElement[];
-  toObserve: Array<[Element, HTMLElement]>;
-  nextRetryMs: number;
+  c: HTMLElement[];
+  s: HTMLElement[];
+  o: Array<[Element, HTMLElement]>;
+  r: number;
 }
 
 interface SidebarVirtualizerOptions extends Record<string, unknown> {
@@ -95,8 +112,8 @@ interface SidebarVirtualizer {
 interface PatchedSidebar {
   el: Element;
   inst: SidebarVirtualizer;
-  origSetOptions: (opts: Record<string, unknown>) => unknown;
-  lastRawOverscan: number;
+  orig: (opts: Record<string, unknown>) => unknown;
+  raw: number;
 }
 
 interface SidebarFiberNode {
@@ -104,15 +121,49 @@ interface SidebarFiberNode {
   memoizedState?: unknown;
 }
 
+const isFn = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function';
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const isNum = (v: unknown): v is number => typeof v === 'number';
+const isListener = (v: unknown): v is EventListenerOrEventListenerObject =>
+  v !== null && (isFn(v) || isObj(v));
+const hasWin = (): boolean => typeof window !== 'undefined';
+const hasIo = (): boolean => typeof IntersectionObserver !== 'undefined';
+const pNow = (): number => performance.now();
+const dNow = (): number => Date.now();
+const doc = (): Document => document;
+const docEl = (): HTMLElement => doc().documentElement;
+const isEl = (v: unknown): v is Element => v instanceof Element;
+const isConn = (el: Element | null | undefined): boolean => Boolean(el?.isConnected);
+const hasAttr = (el: Element, name: string): boolean => el.hasAttribute(name);
+const attr = (el: Element, name: string): string | null => el.getAttribute(name);
+const hasFlag = (el: Element | null | undefined, name: string): boolean =>
+  Boolean(el && attr(el, name) === '1');
+const rmAttr = (el: Element | null | undefined, name: string): void => {
+  el?.removeAttribute(name);
+};
+const setFlag = (el: Element | null, name: string): void => {
+  if (el && !hasFlag(el, name)) el.setAttribute(name, '1');
+};
+const mt = (el: Element, s: string): boolean => el.matches(s);
+const cl = <T extends Element = Element>(el: Element, s: string): T | null => el.closest<T>(s);
+const pe = (el: Node): HTMLElement | null => el.parentElement;
+const inc = (s: string, t: string): boolean => s.includes(t);
+const qs = <T extends Element = Element>(sel: string, root: ParentNode = doc()): T | null =>
+  root.querySelector<T>(sel);
+const qsa = <T extends Element = Element>(sel: string, root: ParentNode = doc()): NodeListOf<T> =>
+  root.querySelectorAll<T>(sel);
+const clearAttrAll = (name: string): void => {
+  for (const el of qsa(`[${name}]`)) rmAttr(el, name);
+};
+const setT = (fn: () => void, ms: number): number => window.setTimeout(fn, ms);
+const clearT = (id: number): void => window.clearTimeout(id);
+const stopTimer = (id: number): number => {
+  if (id !== 0) clearT(id);
+  return 0;
+};
+
 function isSidebarVirtualizer(v: unknown): v is SidebarVirtualizer {
-  if (typeof v !== 'object' || v === null) return false;
-  const cand = v as Record<string, unknown>;
-  return (
-    typeof cand.getVirtualItems === 'function' &&
-    typeof cand.setOptions === 'function' &&
-    Boolean(cand.options) &&
-    typeof cand.options === 'object'
-  );
+  return isObj(v) && isFn(v.getVirtualItems) && isFn(v.setOptions) && isObj(v.options);
 }
 
 function findSidebarVirtualizer(sb: Element): SidebarVirtualizer | null {
@@ -121,88 +172,44 @@ function findSidebarVirtualizer(sb: Element): SidebarVirtualizer | null {
   for (const key of Object.keys(rec)) {
     if (key.startsWith('__reactFiber$')) {
       const val = rec[key];
-      if (typeof val === 'object' && val !== null) {
-        fiber = val as SidebarFiberNode;
-      }
+      if (isObj(val)) fiber = val as SidebarFiberNode;
       break;
     }
   }
   for (let depth = 0; fiber && depth <= SIDEBAR_FIBER_MAX_DEPTH; depth += 1) {
     let hook = fiber.memoizedState;
-    for (let step = 0; step < 64 && typeof hook === 'object' && hook !== null; step += 1) {
-      const hookRec = hook as Record<string, unknown>;
-      const state = hookRec.memoizedState;
+    for (let step = 0; step < 64 && isObj(hook); step += 1) {
+      const state = hook.memoizedState;
       if (isSidebarVirtualizer(state)) return state;
-      if (typeof state === 'object' && state !== null) {
-        const inner = Array.isArray(state)
-          ? state[0]
-          : (state as Record<string, unknown>).current;
+      if (isObj(state)) {
+        const inner = Array.isArray(state) ? state[0] : state.current;
         if (isSidebarVirtualizer(inner)) return inner;
       }
-      hook = hookRec.next;
+      hook = hook.next;
     }
     fiber = fiber.return ?? null;
   }
   return null;
 }
 
-const docEl = (): HTMLElement => document.documentElement;
-const isEl = (v: unknown): v is Element => v instanceof Element;
-const hasIo = (): boolean => typeof IntersectionObserver !== 'undefined';
-const stopTimer = (id: number): number => {
-  if (id !== 0) window.clearTimeout(id);
-  return 0;
-};
-
-function attr(el: Element, name: string): string | null {
-  return el.getAttribute(name);
-}
-
-function hasFlag(el: Element | null | undefined, name: string): boolean {
-  return Boolean(el && attr(el, name) === '1');
-}
-
-function rmAttr(el: Element | null | undefined, name: string): void {
-  el?.removeAttribute(name);
-}
-
-function qs<T extends Element = Element>(sel: string, root: ParentNode = document): T | null {
-  return root.querySelector<T>(sel);
-}
-
-function qsa<T extends Element = Element>(sel: string, root: ParentNode = document): NodeListOf<T> {
-  return root.querySelectorAll<T>(sel);
-}
-
-function isOverlayPointerEvent(type: string): boolean {
-  return (SB_PTR_EVENTS as readonly string[]).includes(type);
-}
+const isOverlayPointerEvent = (type: string): boolean =>
+  (SB_PTR_EVENTS as readonly string[]).includes(type);
 
 function isOverlayScrollbarHost(el: Element): boolean {
-  if (el.hasAttribute(OV_HOST_ATTR)) return true;
+  if (hasAttr(el, OV_HOST_ATTR)) return true;
   const tid = attr(el, TID_ATTR);
-  if (
-    tid === 'autoscroll-viewport' ||
-    tid === 'conversation-list-sidebar' ||
-    tid === 'conversation-view'
-  ) {
+  if (tid === 'autoscroll-viewport' || tid === 'conversation-list-sidebar' || tid === CV_TID) {
     return true;
   }
-  if (tid === 'overlay-scrollbar') return false;
-  const p = el.parentElement;
-  if (!p || p.hasAttribute(OV_HOST_ATTR) || attr(p, TID_ATTR) === 'conversation-view') return false;
+  if (tid === OV_SB_TID) return false;
+  const p = pe(el);
+  if (!p || hasAttr(p, OV_HOST_ATTR) || attr(p, TID_ATTR) === CV_TID) return false;
   const next = el.nextElementSibling;
-  return next !== null && attr(next, TID_ATTR) === 'overlay-scrollbar';
-}
-
-function setFlag(el: Element | null, name: string): void {
-  if (el && !hasFlag(el, name)) {
-    el.setAttribute(name, '1');
-  }
+  return next !== null && attr(next, TID_ATTR) === OV_SB_TID;
 }
 
 export function rewriteHostHasSelector(css: string): string {
-  if (!css || !css.includes(HAS_TOKEN)) {
+  if (!css || !inc(css, HAS_TOKEN)) {
     return css;
   }
   return css
@@ -221,34 +228,27 @@ export function rewriteHostHasSelector(css: string): string {
     );
 }
 
-function isRuleContainer(rule: CSSRule): rule is CSSRule & CssRuleContainer {
-  const candidate = rule as Partial<CssRuleContainer>;
-  return (
-    candidate.cssRules !== undefined &&
-    typeof candidate.deleteRule === 'function' &&
-    typeof candidate.insertRule === 'function'
-  );
-}
+const isRuleContainer = (rule: CSSRule): rule is CSSRule & CssRuleContainer => {
+  const cand = rule as Partial<CssRuleContainer>;
+  return cand.cssRules !== undefined && isFn(cand[DR]) && isFn(cand[IR]);
+};
 
 function findPopupOpenHosts(el: Element | null): HTMLElement[] {
   const hosts: HTMLElement[] = [];
-  let cur: HTMLElement | null = el instanceof HTMLElement ? el : el ? el.parentElement : null;
+  let cur: HTMLElement | null = el instanceof HTMLElement ? el : el ? pe(el) : null;
   while (cur) {
-    if (
-      (typeof cur.className === 'string' && cur.className.includes(PO_CLASS_MARKER)) ||
-      cur.matches(PO_EXTRA_HOST_SEL)
-    ) {
+    if ((typeof cur.className === 'string' && inc(cur.className, PO_CLASS_MARKER)) || mt(cur, PO_EXTRA_HOST_SEL)) {
       hosts.push(cur);
     }
-    cur = cur.parentElement;
+    cur = pe(cur);
   }
   return hosts;
 }
 
-function isSlateOwnedSheet(sheet: CSSStyleSheet): boolean {
+const isSlateOwnedSheet = (sheet: CSSStyleSheet): boolean => {
   const owner = sheet.ownerNode;
   return isEl(owner) && owner.id.startsWith(SLATE_STYLE_PREFIX);
-}
+};
 
 export function createPerfGuardModule(): SlateModule {
   let ctx: RuntimeContext | null = null;
@@ -293,6 +293,7 @@ export function createPerfGuardModule(): SlateModule {
   let findActive = false;
   let wheelGuardListening = false;
   let wheelGuardUntil = 0;
+  let scrollQuietUntil = 0;
   let wheelGuardX = -9999;
   let wheelGuardY = -9999;
   let patchedSidebar: PatchedSidebar | null = null;
@@ -300,17 +301,14 @@ export function createPerfGuardModule(): SlateModule {
   let sbHydrateIdle = false;
 
   const isGateActive = (): boolean => mounted && Boolean(config?.perfGuard);
+  const isOpen = (): boolean => mounted && Boolean(config?.alwaysOpenChat);
+  const getSched = () => ctx?.scheduler;
 
   const cancelSidebarHydrate = (): void => {
     if (sbHydrateId === null) return;
-    if (
-      sbHydrateIdle &&
-      typeof window !== 'undefined' &&
-      typeof window.cancelIdleCallback === 'function'
-    ) {
-      window.cancelIdleCallback(sbHydrateId);
-    } else if (typeof window !== 'undefined') {
-      window.clearTimeout(sbHydrateId);
+    if (hasWin()) {
+      if (sbHydrateIdle && isFn(window.cancelIdleCallback)) window.cancelIdleCallback(sbHydrateId);
+      else clearT(sbHydrateId);
     }
     sbHydrateId = null;
     sbHydrateIdle = false;
@@ -321,13 +319,11 @@ export function createPerfGuardModule(): SlateModule {
     const entry = patchedSidebar;
     if (!entry) return;
     patchedSidebar = null;
-    const { el, inst, origSetOptions, lastRawOverscan } = entry;
-    inst.setOptions = origSetOptions;
+    const { el, inst, orig, raw } = entry;
+    inst.setOptions = orig;
     try {
-      origSetOptions.call(inst, { ...inst.options, overscan: lastRawOverscan });
-      if (el.isConnected && typeof inst.options.onChange === 'function') {
-        inst.options.onChange(inst, false);
-      }
+      orig.call(inst, { ...inst.options, overscan: raw });
+      if (isConn(el) && isFn(inst.options.onChange)) inst.options.onChange(inst, false);
     } catch {
       return;
     }
@@ -335,85 +331,62 @@ export function createPerfGuardModule(): SlateModule {
 
   const syncSidebarVirtualizer = (): void => {
     if (!isGateActive()) return;
-    if (patchedSidebar && !patchedSidebar.el.isConnected) {
-      restoreSidebarVirtualizer();
-    }
-    const sb = qs(HOST_SEL.sidebar);
+    if (patchedSidebar && !isConn(patchedSidebar.el)) restoreSidebarVirtualizer();
+    const sb = qs(S_SB);
     if (!sb || sb === patchedSidebar?.el) return;
     if (patchedSidebar) restoreSidebarVirtualizer();
     const inst = findSidebarVirtualizer(sb);
     if (!inst) return;
-    const origSetOptions = inst.setOptions;
+    const orig = inst.setOptions;
     const entry: PatchedSidebar = {
       el: sb,
       inst,
-      origSetOptions,
-      lastRawOverscan: typeof inst.options.overscan === 'number' ? inst.options.overscan : 10,
+      orig,
+      raw: isNum(inst.options.overscan) ? inst.options.overscan : 10,
     };
     inst.setOptions = (opts: Record<string, unknown>): unknown => {
-      if (!opts || typeof opts !== 'object') {
-        return origSetOptions.call(inst, opts);
-      }
-      const raw =
-        opts === inst.options
-          ? entry.lastRawOverscan
-          : typeof opts.overscan === 'number'
-            ? opts.overscan
-            : 10;
-      entry.lastRawOverscan = raw;
-      const count = typeof opts.count === 'number' ? opts.count : 0;
-      const target =
-        count > 0 && count <= SIDEBAR_OVERSCAN_FULL_MAX
-          ? count
-          : SIDEBAR_OVERSCAN_LARGE;
-      const nextOverscan = raw >= target ? raw : target;
-      return origSetOptions.call(
-        inst,
-        nextOverscan !== opts.overscan ? { ...opts, overscan: nextOverscan } : opts,
-      );
+      if (!isObj(opts)) return orig.call(inst, opts);
+      const raw = opts === inst.options ? entry.raw : isNum(opts.overscan) ? opts.overscan : 10;
+      entry.raw = raw;
+      const count = isNum(opts.count) ? opts.count : 0;
+      const target = count > 0 && count <= SIDEBAR_OVERSCAN_FULL_MAX ? count : SIDEBAR_OVERSCAN_LARGE;
+      const next = raw >= target ? raw : target;
+      return orig.call(inst, next !== opts.overscan ? { ...opts, overscan: next } : opts);
     };
     patchedSidebar = entry;
     inst.setOptions(inst.options);
     const hydrate = (): void => {
       sbHydrateId = null;
       sbHydrateIdle = false;
-      if (!isGateActive() || patchedSidebar !== entry || !entry.el.isConnected) return;
-      if (typeof entry.inst.options.onChange === 'function') {
-        entry.inst.options.onChange(entry.inst, false);
+      if (isGateActive() && patchedSidebar === entry && isConn(entry.el) && isFn(inst.options.onChange)) {
+        inst.options.onChange(inst, false);
       }
     };
-    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-      sbHydrateIdle = true;
-      sbHydrateId = window.requestIdleCallback(hydrate, { timeout: 300 });
-    } else if (typeof window !== 'undefined') {
-      sbHydrateIdle = false;
-      sbHydrateId = window.setTimeout(hydrate, SIDEBAR_HYDRATE_DELAY_MS);
+    if (hasWin()) {
+      if (isFn(window.requestIdleCallback)) {
+        sbHydrateIdle = true;
+        sbHydrateId = window.requestIdleCallback(hydrate, { timeout: 300 });
+      } else {
+        sbHydrateIdle = false;
+        sbHydrateId = setT(hydrate, SIDEBAR_HYDRATE_DELAY_MS);
+      }
     }
   };
 
-  const stampBodyScrollbar = (body: HTMLElement | null): void => {
-    if (body && !body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
+  const syncNativeScrollbarsNow = (): void => {
+    const body = doc().body;
+    if (isGateActive() && body && !hasAttr(body, NATIVE_SCROLLBAR_ATTR)) {
       body.setAttribute(NATIVE_SCROLLBAR_ATTR, '1');
       stampedNativeScrollbars.add(body);
     }
   };
 
-  const syncNativeScrollbarsNow = (): void => {
-    if (isGateActive()) stampBodyScrollbar(document.body);
-  };
-
   const scheduleNativeScrollbarSync = (): void => {
-    if (!ctx || !isGateActive()) return;
-    ctx.scheduler.schedule({
-      id: JOB_NATIVE_SB,
-      write: syncNativeScrollbarsNow,
-    });
+    if (isGateActive()) getSched()?.schedule({ id: JOB_NATIVE_SB, write: syncNativeScrollbarsNow });
   };
 
   const restoreNativeScrollbars = (): void => {
-    for (const el of stampedNativeScrollbars) {
-      rmAttr(el, NATIVE_SCROLLBAR_ATTR);
-    }
+    for (const el of stampedNativeScrollbars) rmAttr(el, NATIVE_SCROLLBAR_ATTR);
     stampedNativeScrollbars.clear();
   };
 
@@ -433,23 +406,15 @@ export function createPerfGuardModule(): SlateModule {
     for (let i = sbTracked.length - 1; i >= 0; i -= 1) {
       const item = sbTracked[i];
       const el = item?.[0].deref();
-      if (!el || (el === target && item?.[1] === type && item[2] === fn)) {
-        sbTracked.splice(i, 1);
-      }
+      if (!el || (el === target && item?.[1] === type && item[2] === fn)) sbTracked.splice(i, 1);
     }
   };
 
   const installScrollbarGate = (): void => {
-    if (
-      origElAdd ||
-      typeof Element === 'undefined' ||
-      typeof Element.prototype?.addEventListener !== 'function' ||
-      typeof Element.prototype?.removeEventListener !== 'function'
-    ) {
-      return;
-    }
-    const rawAdd = Element.prototype.addEventListener;
-    const rawRemove = Element.prototype.removeEventListener;
+    const ep = typeof Element !== 'undefined' ? Element.prototype : null;
+    if (origElAdd || !ep || !isFn(ep[AE]) || !isFn(ep[RE])) return;
+    const rawAdd = ep[AE];
+    const rawRemove = ep[RE];
     origElAdd = rawAdd;
     origElRemove = rawRemove;
     patchedElAdd = function (
@@ -461,14 +426,12 @@ export function createPerfGuardModule(): SlateModule {
       if (
         isGateActive() &&
         isOverlayPointerEvent(type) &&
-        typeof options === 'object' &&
-        options !== null &&
+        isObj(options) &&
         options.passive === true &&
         !options.capture &&
         !options.once &&
         !options.signal &&
-        listener !== null &&
-        (typeof listener === 'function' || typeof listener === 'object') &&
+        isListener(listener) &&
         isEl(this) &&
         this !== this.ownerDocument?.documentElement &&
         isOverlayScrollbarHost(this)
@@ -477,8 +440,10 @@ export function createPerfGuardModule(): SlateModule {
         if (!wrapped) {
           wrapped = function (this: unknown, ev: Event): void {
             if (isGateActive()) return;
-            if (typeof listener === 'function') listener.call(this, ev);
-            else if (typeof listener.handleEvent === 'function') listener.handleEvent(ev);
+            if (isFn(listener)) listener.call(this, ev);
+            else if (isFn((listener as EventListenerObject).handleEvent)) {
+              (listener as EventListenerObject).handleEvent(ev);
+            }
           };
           sbWrapMap.set(listener, wrapped);
         }
@@ -499,8 +464,7 @@ export function createPerfGuardModule(): SlateModule {
       if (
         !(typeof options === 'boolean' ? options : options?.capture) &&
         isOverlayPointerEvent(type) &&
-        listener !== null &&
-        (typeof listener === 'function' || typeof listener === 'object')
+        isListener(listener)
       ) {
         const wrapped = sbWrapMap.get(listener);
         if (wrapped) {
@@ -511,8 +475,8 @@ export function createPerfGuardModule(): SlateModule {
       rawRemove.call(this, type, listener as EventListenerOrEventListenerObject, options);
     } as typeof Element.prototype.removeEventListener;
 
-    Element.prototype.addEventListener = patchedElAdd;
-    Element.prototype.removeEventListener = patchedElRemove;
+    ep[AE] = patchedElAdd;
+    ep[RE] = patchedElRemove;
   };
 
   const uninstallScrollbarGate = (): void => {
@@ -527,13 +491,10 @@ export function createPerfGuardModule(): SlateModule {
       }
     }
     sbTracked.length = 0;
-    if (
-      typeof Element !== 'undefined' &&
-      Element.prototype?.addEventListener === patchedElAdd &&
-      Element.prototype.removeEventListener === patchedElRemove
-    ) {
-      Element.prototype.addEventListener = rawAdd;
-      Element.prototype.removeEventListener = rawRemove;
+    const ep = typeof Element !== 'undefined' ? Element.prototype : null;
+    if (ep && ep[AE] === patchedElAdd && ep[RE] === patchedElRemove) {
+      ep[AE] = rawAdd;
+      ep[RE] = rawRemove;
       origElAdd = null;
       origElRemove = null;
       patchedElAdd = null;
@@ -543,9 +504,17 @@ export function createPerfGuardModule(): SlateModule {
 
   const onWindowWheel = (ev: WheelEvent): void => {
     if (!isGateActive()) return;
-    wheelGuardUntil = performance.now() + WHEEL_GUARD_MS;
+    const now = pNow();
+    wheelGuardUntil = now + WHEEL_GUARD_MS;
+    scrollQuietUntil = now + SCROLL_QUIET_MS;
     wheelGuardX = ev.clientX;
     wheelGuardY = ev.clientY;
+  };
+
+  const onWindowScroll = (ev: Event): void => {
+    if (isGateActive() && isEl(ev.target) && mt(ev.target, S_VP)) {
+      scrollQuietUntil = pNow() + SCROLL_QUIET_MS;
+    }
   };
 
   const hasPointerMoved = (ev: PointerEvent): boolean =>
@@ -553,39 +522,38 @@ export function createPerfGuardModule(): SlateModule {
     Math.abs(ev.clientY - wheelGuardY) >= WHEEL_GUARD_MOVE_PX;
 
   const onWindowPointerMove = (ev: PointerEvent): void => {
-    if (wheelGuardUntil > 0 && hasPointerMoved(ev)) {
-      wheelGuardUntil = 0;
-    }
+    if (wheelGuardUntil > 0 && hasPointerMoved(ev)) wheelGuardUntil = 0;
   };
 
   const onWindowPointerOver = (ev: PointerEvent): void => {
     if (!isGateActive() || wheelGuardUntil <= 0) return;
-    if (performance.now() >= wheelGuardUntil || (Number.isFinite(wheelGuardX) && hasPointerMoved(ev))) {
+    if (pNow() >= wheelGuardUntil || (Number.isFinite(wheelGuardX) && hasPointerMoved(ev))) {
       wheelGuardUntil = 0;
       return;
     }
-    if (isEl(ev.target) && ev.target.closest(OVERLAY_SCROLLBAR_SEL) !== null) return;
+    if (isEl(ev.target) && cl(ev.target, OVERLAY_SCROLLBAR_SEL) !== null) return;
     ev.stopImmediatePropagation();
     ev.stopPropagation();
   };
 
   const isSidebarRowHoverCardTarget = (target: EventTarget | null): boolean => {
     if (!isEl(target)) return false;
-    const item = target.closest('[data-index]');
-    if (!item || item.closest(HOST_SEL.sidebar) === null) return false;
-    return target.closest(HOST_SEL.sidebarRow) !== null || qs(HOST_SEL.sidebarRow, item) !== null;
+    const item = cl(target, '[data-index]');
+    if (!item || cl(item, S_SB) === null) return false;
+    return cl(target, S_ROW) !== null || qs(S_ROW, item) !== null;
   };
 
   const onWindowSidebarCardHover = (ev: MouseEvent): void => {
-    if (!isGateActive() || ev.buttons !== 0) return;
-    if (isSidebarRowHoverCardTarget(ev.target)) ev.stopImmediatePropagation();
+    if (isGateActive() && ev.buttons === 0 && isSidebarRowHoverCardTarget(ev.target)) {
+      ev.stopImmediatePropagation();
+    }
   };
 
   const onWindowScrollbarPointer = (ev: PointerEvent): void => {
-    if (!isGateActive()) return;
     if (
-      (isEl(ev.target) && isOverlayScrollbarHost(ev.target)) ||
-      (ev.buttons === 0 && isSidebarRowHoverCardTarget(ev.target))
+      isGateActive() &&
+      ((isEl(ev.target) && isOverlayScrollbarHost(ev.target)) ||
+        (ev.buttons === 0 && isSidebarRowHoverCardTarget(ev.target)))
     ) {
       ev.stopImmediatePropagation();
     }
@@ -593,6 +561,7 @@ export function createPerfGuardModule(): SlateModule {
 
   const wheelBindings = [
     ['wheel', onWindowWheel, CAP_PASSIVE],
+    ['scroll', onWindowScroll, CAP_PASSIVE],
     ['pointermove', onWindowPointerMove, CAP_PASSIVE],
     [SB_PTR_EVENTS[2], onWindowPointerOver, true],
     [SB_PTR_EVENTS[0], onWindowScrollbarPointer, true],
@@ -602,56 +571,52 @@ export function createPerfGuardModule(): SlateModule {
     ['mousemove', onWindowSidebarCardHover, true],
   ] as const;
 
-  const bindWheelGuard = (): void => {
-    if (wheelGuardListening || typeof window === 'undefined') return;
-    wheelGuardListening = true;
+  const toggleWheel = (on: boolean): void => {
     for (const [ev, fn, opt] of wheelBindings) {
-      window.addEventListener(ev, fn as EventListener, opt);
+      if (on) window[AE](ev, fn as EventListener, opt);
+      else window[RE](ev, fn as EventListener, true);
     }
+  };
+
+  const bindWheelGuard = (): void => {
+    if (wheelGuardListening || !hasWin()) return;
+    wheelGuardListening = true;
+    toggleWheel(true);
   };
 
   const unbindWheelGuard = (): void => {
     wheelGuardUntil = 0;
+    scrollQuietUntil = 0;
     wheelGuardX = -9999;
     wheelGuardY = -9999;
-    if (!wheelGuardListening || typeof window === 'undefined') return;
+    if (!wheelGuardListening || !hasWin()) return;
     wheelGuardListening = false;
-    for (const [ev, fn] of wheelBindings) {
-      window.removeEventListener(ev, fn as EventListener, true);
-    }
+    toggleWheel(false);
   };
 
   const findWorkedForBody = (btn: Element): HTMLElement | null => {
-    const host = btn.closest(REL_DIV_SEL);
+    const host = cl(btn, REL_DIV_SEL);
     return host ? qs<HTMLElement>(':scope > div.bleed-contain', host) : null;
   };
 
   const findUnfoldWrap = (btn: Element): HTMLElement | null => {
-    if (btn.matches(HOST_SEL.workedFor)) {
-      return btn.closest<HTMLElement>(REL_DIV_SEL);
-    }
-    const p = btn.parentElement;
+    if (mt(btn, S_WF)) return cl<HTMLElement>(btn, REL_DIV_SEL);
+    const p = pe(btn);
     if (!p) return null;
-    if (qs(HOST_SEL.workedFor, p) !== null) {
-      return p.closest<HTMLElement>(REL_DIV_SEL);
-    }
-    const gp = p.parentElement;
-    if (gp?.matches('[data-step-list]')) return gp;
-    const rel = p.closest<HTMLElement>(REL_DIV_SEL);
-    if (rel && qs(`:scope > ${HOST_SEL.workedFor}, :scope > div > ${HOST_SEL.workedFor}`, rel)) {
-      return rel;
-    }
-    return gp && qs(HOST_SEL.stepPlan, gp) ? gp : null;
+    if (qs(S_WF, p) !== null) return cl<HTMLElement>(p, REL_DIV_SEL);
+    const gp = pe(p);
+    if (gp && mt(gp, '[data-step-list]')) return gp;
+    const rel = cl<HTMLElement>(p, REL_DIV_SEL);
+    if (rel && qs(`:scope > ${S_WF}, :scope > div > ${S_WF}`, rel)) return rel;
+    return gp && qs(S_SP, gp) ? gp : null;
   };
 
   const findPlanChipWrap = (btn: Element): HTMLElement | null => {
-    const p = btn.parentElement;
+    const p = pe(btn);
     if (!p) return null;
-    if (btn.matches(STEP_PLAN_CHIP_SEL)) {
-      const siblingWf = qs(HOST_SEL.workedFor, p);
-      if (siblingWf) {
-        return attr(siblingWf, ARIA_EXP) === 'true' ? p : null;
-      }
+    if (mt(btn, STEP_PLAN_CHIP_SEL)) {
+      const siblingWf = qs(S_WF, p);
+      if (siblingWf) return attr(siblingWf, ARIA_EXP) === 'true' ? p : null;
       return p.children.length === 1 ? p : null;
     }
     const siblingChip = qs(STEP_PLAN_CHIP_SEL, p);
@@ -659,7 +624,7 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const hasUnstampedWorkedForBody = (btn: Element): boolean => {
-    if (btn.matches(HOST_SEL.workedFor)) {
+    if (mt(btn, S_WF)) {
       const body = findWorkedForBody(btn);
       if (body && !hasFlag(body, WF_BODY_ATTR)) return true;
     }
@@ -672,36 +637,29 @@ export function createPerfGuardModule(): SlateModule {
   const stampWorkedForDone = (btn: Element): void => {
     wfClickCount.delete(btn);
     setFlag(btn, WF_DONE_ATTR);
-    if (btn.matches(HOST_SEL.workedFor)) {
-      setFlag(findWorkedForBody(btn), WF_BODY_ATTR);
-    }
+    if (mt(btn, S_WF)) setFlag(findWorkedForBody(btn), WF_BODY_ATTR);
     setFlag(findUnfoldWrap(btn), WF_WRAP_ATTR);
     setFlag(findPlanChipWrap(btn), PLAN_CHIP_WRAP_ATTR);
   };
 
   const clearWorkedForBodyOnBtn = (btn: Element): void => {
     rmAttr(findWorkedForBody(btn), WF_BODY_ATTR);
-    rmAttr(btn.parentElement, PLAN_CHIP_WRAP_ATTR);
+    rmAttr(pe(btn), PLAN_CHIP_WRAP_ATTR);
   };
 
-  const swapRule = (
-    parent: CssRuleContainer,
-    index: number,
-    origCss: string,
-    nextCss: string,
-  ): boolean => {
-    if (!nextCss || nextCss === origCss) return false;
+  const swapRule = (p: CssRuleContainer, i: number, c: string, nextCss: string): boolean => {
+    if (!nextCss || nextCss === c) return false;
     let deleted = false;
     try {
-      parent.deleteRule(index);
+      p[DR](i);
       deleted = true;
-      parent.insertRule(nextCss, index);
-      rulePatches.push({ parent, index, origCss, replaced: true });
+      p[IR](nextCss, i);
+      rulePatches.push({ p, i, c, r: true });
       return true;
     } catch {
       if (deleted) {
         try {
-          parent.insertRule(origCss, index);
+          p[IR](c, i);
         } catch {
           return false;
         }
@@ -711,7 +669,7 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const walkRuleContainer = (parent: CssRuleContainer): boolean => {
-    let didPatchPopupOpen = false;
+    let didPatchPo = false;
     let rules: CSSRuleList;
     try {
       rules = parent.cssRules;
@@ -722,21 +680,20 @@ export function createPerfGuardModule(): SlateModule {
       const rule = rules[i];
       if (!rule) continue;
       const origCss = rule.cssText || '';
-      if (!origCss.includes(HAS_TOKEN)) continue;
-      const sel =
-        'selectorText' in rule ? String((rule as CSSStyleRule).selectorText ?? '') : '';
+      if (!inc(origCss, HAS_TOKEN)) continue;
+      const sel = 'selectorText' in rule ? String((rule as CSSStyleRule).selectorText ?? '') : '';
       if (rule.type === 1) {
         const nextCss = rewriteHostHasSelector(origCss);
-        if (nextCss !== origCss && !nextCss.includes(HAS_TOKEN)) {
+        if (nextCss !== origCss && !inc(nextCss, HAS_TOKEN)) {
           if (swapRule(parent, i, origCss, nextCss)) {
-            if (nextCss.includes(PO_ATTR)) didPatchPopupOpen = true;
+            if (inc(nextCss, PO_ATTR)) didPatchPo = true;
             continue;
           }
         }
-        if (sel.includes(HAS_TOKEN)) {
+        if (inc(sel, HAS_TOKEN)) {
           try {
-            parent.deleteRule(i);
-            rulePatches.push({ parent, index: i, origCss, replaced: false });
+            parent[DR](i);
+            rulePatches.push({ p: parent, i, c: origCss, r: false });
           } catch {
             continue;
           }
@@ -744,44 +701,41 @@ export function createPerfGuardModule(): SlateModule {
         }
       }
       if (isRuleContainer(rule) && rule.cssRules.length > 0 && walkRuleContainer(rule)) {
-        didPatchPopupOpen = true;
+        didPatchPo = true;
       }
     }
-    return didPatchPopupOpen;
+    return didPatchPo;
   };
 
   const flushPopupOpenHosts = (): void => {
-    if (!ctx || pendingPoHosts.size === 0) return;
-    ctx.scheduler.schedule({
+    const sched = getSched();
+    if (!sched || pendingPoHosts.size === 0) return;
+    sched.schedule({
       id: JOB_PO,
       read: () => {
-        const updates: Array<{ host: HTMLElement; open: boolean }> = [];
+        const updates: Array<[HTMLElement, boolean]> = [];
         for (const host of pendingPoHosts) {
-          if (!host.isConnected) {
+          if (!isConn(host)) {
             activePoHosts.delete(host);
             continue;
           }
-          const open = host.matches(HOST_SEL.popupOpen) || qs(HOST_SEL.popupOpen, host) !== null;
-          if (open !== hasFlag(host, PO_ATTR)) {
-            updates.push({ host, open });
-          } else if (!open) {
-            activePoHosts.delete(host);
-          }
+          const open = mt(host, S_PO) || qs(S_PO, host) !== null;
+          if (open !== hasFlag(host, PO_ATTR)) updates.push([host, open]);
+          else if (!open) activePoHosts.delete(host);
         }
         pendingPoHosts.clear();
         return updates;
       },
       write: (updates) => {
         if (!isGateActive()) return;
-        for (const item of updates) {
-          if (!item.host.isConnected) {
-            activePoHosts.delete(item.host);
-          } else if (item.open) {
-            setFlag(item.host, PO_ATTR);
-            activePoHosts.add(item.host);
+        for (const [host, open] of updates) {
+          if (!isConn(host)) activePoHosts.delete(host);
+          else if (open) {
+            setFlag(host, PO_ATTR);
+            activePoHosts.add(host);
           } else {
-            rmAttr(item.host, PO_ATTR);
-            activePoHosts.delete(item.host);
+            rmAttr(host, PO_ATTR);
+            activePoHosts.delete(host);
           }
         }
       },
@@ -789,10 +743,8 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const stampAllPopupOpenHosts = (): void => {
-    for (const node of qsa(HOST_SEL.popupOpen)) {
-      for (const host of findPopupOpenHosts(node)) {
-        pendingPoHosts.add(host);
-      }
+    for (const node of qsa(S_PO)) {
+      for (const host of findPopupOpenHosts(node)) pendingPoHosts.add(host);
     }
     flushPopupOpenHosts();
   };
@@ -801,10 +753,8 @@ export function createPerfGuardModule(): SlateModule {
     for (const styleEl of qsa<HTMLStyleElement>('style')) {
       if (styleEl.id.startsWith(SLATE_STYLE_PREFIX)) continue;
       const text = styleEl.textContent ?? '';
-      if (!text.includes(ALERT_CSS_MARKER) || !text.includes(HAS_TOKEN)) continue;
-      if (!inlineAlertPatches.has(styleEl)) {
-        inlineAlertPatches.set(styleEl, text);
-      }
+      if (!inc(text, ALERT_CSS_MARKER) || !inc(text, HAS_TOKEN)) continue;
+      if (!inlineAlertPatches.has(styleEl)) inlineAlertPatches.set(styleEl, text);
       const cleaned = rewriteHostHasSelector(text).replace(ALERT_FALLBACK_RE, '');
       if (cleaned !== text) styleEl.textContent = cleaned;
     }
@@ -813,9 +763,10 @@ export function createPerfGuardModule(): SlateModule {
   const syncHostStyles = (forceStampPo = false): void => {
     if (!isGateActive()) return;
     patchInlineAlertStyles();
-    let didPatchPopupOpen = false;
-    const styleSheets = document.styleSheets;
-    const adoptedSheets = document.adoptedStyleSheets ?? [];
+    let didPatchPo = false;
+    const d = doc();
+    const styleSheets = d.styleSheets;
+    const adoptedSheets = d.adoptedStyleSheets ?? [];
     lastSheetCount = styleSheets.length;
     lastAdoptedCount = adoptedSheets.length;
     for (let pass = 0; pass < 2; pass += 1) {
@@ -831,7 +782,7 @@ export function createPerfGuardModule(): SlateModule {
         }
         const firstRule = rules[0] ?? null;
         if (rules.length === 0 || patchedSheets.get(sheet) === firstRule) continue;
-        if (walkRuleContainer(sheet)) didPatchPopupOpen = true;
+        if (walkRuleContainer(sheet)) didPatchPo = true;
         let nextFirst: CSSRule | null = null;
         try {
           nextFirst = sheet.cssRules[0] ?? null;
@@ -841,7 +792,7 @@ export function createPerfGuardModule(): SlateModule {
         patchedSheets.set(sheet, nextFirst);
       }
     }
-    if (forceStampPo || didPatchPopupOpen) stampAllPopupOpenHosts();
+    if (forceStampPo || didPatchPo) stampAllPopupOpenHosts();
   };
 
   const restoreCssPatches = (): void => {
@@ -852,12 +803,8 @@ export function createPerfGuardModule(): SlateModule {
       const patch = rulePatches[k];
       if (!patch) continue;
       try {
-        if (patch.replaced && patch.index < patch.parent.cssRules.length) {
-          patch.parent.deleteRule(patch.index);
-        }
-        if (patch.index <= patch.parent.cssRules.length) {
-          patch.parent.insertRule(patch.origCss, patch.index);
-        }
+        if (patch.r && patch.i < patch.p.cssRules.length) patch.p[DR](patch.i);
+        if (patch.i <= patch.p.cssRules.length) patch.p[IR](patch.c, patch.i);
       } catch {
         continue;
       }
@@ -873,9 +820,7 @@ export function createPerfGuardModule(): SlateModule {
     inlineAlertPatches.clear();
     pendingPoHosts.clear();
     activePoHosts.clear();
-    for (const el of qsa(`[${PO_ATTR}]`)) {
-      rmAttr(el, PO_ATTR);
-    }
+    clearAttrAll(PO_ATTR);
   };
 
   const clearWfBatchTimer = (): void => {
@@ -889,7 +834,7 @@ export function createPerfGuardModule(): SlateModule {
 
   const pruneUnfoldObservers = (): void => {
     for (const [vp, io] of unfoldObservers) {
-      if (!vp.isConnected) {
+      if (!isConn(vp)) {
         io.disconnect();
         unfoldObservers.delete(vp);
       }
@@ -897,9 +842,7 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const clearUnfoldObservers = (): void => {
-    for (const io of unfoldObservers.values()) {
-      io.disconnect();
-    }
+    for (const io of unfoldObservers.values()) io.disconnect();
     unfoldObservers.clear();
     readyUnfoldTriggers = new WeakSet<Element>();
     observedUnfoldBtns = new WeakSet<Element>();
@@ -911,7 +854,7 @@ export function createPerfGuardModule(): SlateModule {
     if (!io) {
       const obs = new IntersectionObserver(
         (entries) => {
-          if (!mounted || !config?.alwaysOpenChat) return;
+          if (!isOpen()) return;
           let hit = false;
           for (const entry of entries) {
             if (entry.isIntersecting) {
@@ -937,36 +880,30 @@ export function createPerfGuardModule(): SlateModule {
     wfLastClick = new WeakMap<Element, number>();
     wfClickCount = new WeakMap<Element, number>();
     for (const name of [WF_DONE_ATTR, WF_BODY_ATTR, WF_WRAP_ATTR, PLAN_CHIP_WRAP_ATTR]) {
-      for (const el of qsa(`[${name}]`)) {
-        rmAttr(el, name);
-      }
+      clearAttrAll(name);
     }
   };
 
   const scheduleCssSync = (): void => {
-    if (!ctx || !isGateActive()) return;
-    ctx.scheduler.schedule({
-      id: JOB_CSS,
-      write: () => syncHostStyles(false),
-    });
+    if (isGateActive()) getSched()?.schedule({ id: JOB_CSS, write: () => syncHostStyles(false) });
   };
 
   const scheduleUnfoldCooldown = (): void => {
-    if (wfBatchTimer !== 0 || !mounted || !config?.alwaysOpenChat) return;
-    wfBatchTimer = window.setTimeout(() => {
+    if (wfBatchTimer !== 0 || !isOpen()) return;
+    wfBatchTimer = setT(() => {
       wfBatchTimer = 0;
       scheduleUnfold();
     }, WF_BATCH_COOLDOWN_MS);
   };
 
   const scheduleUnfoldRetry = (delayMs: number): void => {
-    if (!mounted || !config?.alwaysOpenChat) return;
+    if (!isOpen()) return;
     const waitMs = Math.max(16, delayMs);
-    const due = Date.now() + waitMs;
+    const due = dNow() + waitMs;
     if (wfRetryTimer !== 0 && wfRetryDue <= due) return;
     clearWfRetryTimer();
     wfRetryDue = due;
-    wfRetryTimer = window.setTimeout(() => {
+    wfRetryTimer = setT(() => {
       wfRetryTimer = 0;
       wfRetryDue = 0;
       scheduleUnfold();
@@ -978,35 +915,50 @@ export function createPerfGuardModule(): SlateModule {
     return last === undefined ? 0 : Math.max(0, WF_CLICK_COOLDOWN_MS - (now - last));
   };
 
+  const isChatVeilActive = (): boolean =>
+    Boolean(isConn(veilHost) && hasFlag(veilHost, VEIL_ATTR)) || hasFlag(docEl(), VEIL_ATTR);
+
+  const scrollQuietLeft = (): number => (isChatVeilActive() ? 0 : scrollQuietUntil - pNow());
+
   const scheduleUnfold = (): void => {
-    if (!ctx || !mounted || !config?.alwaysOpenChat) return;
-    ctx.scheduler.schedule<UnfoldMeasure>({
+    const sched = getSched();
+    if (!sched || !isOpen()) return;
+    const quietRem = scrollQuietLeft();
+    if (quietRem > 0) {
+      scheduleUnfoldRetry(quietRem + 8);
+      return;
+    }
+    sched.schedule<UnfoldMeasure>({
       id: JOB_UNFOLD,
       read: () => {
         const noIo = !hasIo();
-        const candidates: HTMLElement[] = [];
-        const toStamp: HTMLElement[] = [];
-        const toObserve: Array<[Element, HTMLElement]> = [];
-        let nextRetryMs = 0;
-        const now = Date.now();
+        const c: HTMLElement[] = [];
+        const s: HTMLElement[] = [];
+        const o: Array<[Element, HTMLElement]> = [];
+        let r = 0;
+        const now = dNow();
         const enqueue = (btn: HTMLElement): void => {
           const rem = getWfCooldown(btn, now);
           if (rem > 0) {
-            if (nextRetryMs === 0 || rem < nextRetryMs) nextRetryMs = rem;
+            if (r === 0 || rem < r) r = rem;
           } else {
-            candidates.push(btn);
+            c.push(btn);
           }
         };
-        for (const vp of qsa(HOST_SEL.autoscrollViewport)) {
+        const enqueueRev = (arr: HTMLElement[], start: number): void => {
+          for (let i = arr.length - 1; i >= start; i -= 1) {
+            const btn = arr[i];
+            if (btn) enqueue(btn);
+          }
+        };
+        for (const vp of qsa(S_VP)) {
           const collapsed: HTMLElement[] = [];
           const readyList: HTMLElement[] = [];
           for (const btn of qsa<HTMLElement>(WF_SEL, vp)) {
             const expanded = attr(btn, ARIA_EXP);
             if (expanded === 'true') {
               wfClickCount.delete(btn);
-              if (!hasFlag(btn, WF_DONE_ATTR) || hasUnstampedWorkedForBody(btn)) {
-                toStamp.push(btn);
-              }
+              if (!hasFlag(btn, WF_DONE_ATTR) || hasUnstampedWorkedForBody(btn)) s.push(btn);
             } else if (expanded === 'false' && (wfClickCount.get(btn) ?? 0) < WF_MAX_CLICKS) {
               if (!noIo && readyUnfoldTriggers.has(btn)) readyList.push(btn);
               else if (noIo || !observedUnfoldBtns.has(btn)) collapsed.push(btn);
@@ -1015,24 +967,18 @@ export function createPerfGuardModule(): SlateModule {
           const tailStart = noIo ? 0 : Math.max(0, collapsed.length - WF_PRIORITY_TAIL);
           for (let i = 0; i < tailStart; i += 1) {
             const btn = collapsed[i];
-            if (btn) toObserve.push([vp, btn]);
+            if (btn) o.push([vp, btn]);
           }
-          for (let i = collapsed.length - 1; i >= tailStart; i -= 1) {
-            const btn = collapsed[i];
-            if (btn) enqueue(btn);
-          }
-          for (let i = readyList.length - 1; i >= 0; i -= 1) {
-            const btn = readyList[i];
-            if (btn) enqueue(btn);
-          }
+          enqueueRev(collapsed, tailStart);
+          enqueueRev(readyList, 0);
         }
-        return { candidates, toStamp, toObserve, nextRetryMs };
+        return { c, s, o, r };
       },
-      write: ({ candidates, toStamp, toObserve, nextRetryMs }) => {
-        if (!mounted || !config?.alwaysOpenChat) return;
+      write: ({ c, s, o, r }) => {
+        if (!isOpen()) return;
         if (unfoldObservers.size > 0) pruneUnfoldObservers();
-        for (const [vp, btn] of toObserve) {
-          if (vp.isConnected && btn.isConnected && !observedUnfoldBtns.has(btn)) {
+        for (const [vp, btn] of o) {
+          if (isConn(vp) && isConn(btn) && !observedUnfoldBtns.has(btn)) {
             const io = getUnfoldObserver(vp);
             if (io) {
               observedUnfoldBtns.add(btn);
@@ -1040,50 +986,49 @@ export function createPerfGuardModule(): SlateModule {
             }
           }
         }
-        for (const btn of toStamp) {
-          if (btn.isConnected && attr(btn, ARIA_EXP) === 'true') {
-            stampWorkedForDone(btn);
-          }
+        for (const btn of s) {
+          if (isConn(btn) && attr(btn, ARIA_EXP) === 'true') stampWorkedForDone(btn);
         }
         let hasMore = false;
-        let retryMs = nextRetryMs;
-        if (candidates.length > 0) {
-          const batchLimit = isChatVeilActive() ? WF_BATCH_LIMIT_VEIL : WF_BATCH_LIMIT_LIVE;
-          const now = Date.now();
-          let clicked = 0;
-          const loopStart = performance.now();
-          for (const btn of candidates) {
-            if (!btn.isConnected) continue;
-            const expanded = attr(btn, ARIA_EXP);
-            if (expanded === 'true') {
-              stampWorkedForDone(btn);
-              continue;
-            }
-            if (expanded !== 'false') continue;
-            rmAttr(btn, WF_DONE_ATTR);
-            const attempts = wfClickCount.get(btn) ?? 0;
-            if (attempts >= WF_MAX_CLICKS) continue;
-            const rem = getWfCooldown(btn, now);
-            if (rem > 0) {
-              if (retryMs === 0 || rem < retryMs) retryMs = rem;
-              continue;
-            }
-            if (clicked > 0 && performance.now() - loopStart >= WF_SLICE_BUDGET_MS) {
-              hasMore = true;
-              break;
-            }
-            if (clicked >= batchLimit) {
-              hasMore = true;
-              break;
-            }
-            wfLastClick.set(btn, now);
-            wfClickCount.set(btn, attempts + 1);
-            clicked += 1;
-            if (typeof btn.click === 'function') btn.click();
-            if (attr(btn, ARIA_EXP) === 'true') {
-              stampWorkedForDone(btn);
-            } else if (attempts + 1 < WF_MAX_CLICKS && (retryMs === 0 || WF_CLICK_COOLDOWN_MS < retryMs)) {
-              retryMs = WF_CLICK_COOLDOWN_MS;
+        let retryMs = r;
+        if (c.length > 0) {
+          const wQuiet = scrollQuietLeft();
+          if (wQuiet > 0) {
+            retryMs = wQuiet + 4;
+          } else {
+            const batchLimit = isChatVeilActive() ? WF_BATCH_LIMIT_VEIL : WF_BATCH_LIMIT_LIVE;
+            const now = dNow();
+            let clicked = 0;
+            const loopStart = pNow();
+            for (const btn of c) {
+              if (!isConn(btn)) continue;
+              const expanded = attr(btn, ARIA_EXP);
+              if (expanded === 'true') {
+                stampWorkedForDone(btn);
+                continue;
+              }
+              if (expanded !== 'false') continue;
+              rmAttr(btn, WF_DONE_ATTR);
+              const attempts = wfClickCount.get(btn) ?? 0;
+              if (attempts >= WF_MAX_CLICKS) continue;
+              const rem = getWfCooldown(btn, now);
+              if (rem > 0) {
+                if (retryMs === 0 || rem < retryMs) retryMs = rem;
+                continue;
+              }
+              if ((clicked > 0 && pNow() - loopStart >= WF_SLICE_BUDGET_MS) || clicked >= batchLimit) {
+                hasMore = true;
+                break;
+              }
+              wfLastClick.set(btn, now);
+              wfClickCount.set(btn, attempts + 1);
+              clicked += 1;
+              if (isFn(btn.click)) btn.click();
+              if (attr(btn, ARIA_EXP) === 'true') {
+                stampWorkedForDone(btn);
+              } else if (attempts + 1 < WF_MAX_CLICKS && (retryMs === 0 || WF_CLICK_COOLDOWN_MS < retryMs)) {
+                retryMs = WF_CLICK_COOLDOWN_MS;
+              }
             }
           }
         }
@@ -1097,12 +1042,7 @@ export function createPerfGuardModule(): SlateModule {
           }
           return;
         }
-        if (
-          veilAwaitingContent &&
-          veilMaxTimer !== 0 &&
-          hasViewportContent() &&
-          !hasCollapsedWorkedFor()
-        ) {
+        if (veilAwaitingContent && veilMaxTimer !== 0 && hasViewportContent() && !hasCollapsedWorkedFor()) {
           veilAwaitingContent = false;
           scheduleVeilSettle(VEIL_SETTLE_MS);
         }
@@ -1111,9 +1051,9 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const hasCollapsedWorkedFor = (): boolean => {
-    if (!mounted || !config?.alwaysOpenChat) return false;
+    if (!isOpen()) return false;
     const noIo = !hasIo();
-    for (const vp of qsa(HOST_SEL.autoscrollViewport)) {
+    for (const vp of qsa(S_VP)) {
       for (const btn of qsa(WF_SEL, vp)) {
         if (
           attr(btn, ARIA_EXP) === 'false' &&
@@ -1127,11 +1067,8 @@ export function createPerfGuardModule(): SlateModule {
     return false;
   };
 
-  const isChatVeilActive = (): boolean =>
-    Boolean(veilHost?.isConnected && hasFlag(veilHost, VEIL_ATTR)) || hasFlag(docEl(), VEIL_ATTR);
-
   const syncVeilHost = (): void => {
-    const views = qsa(HOST_SEL.conversationView);
+    const views = qsa(S_CV);
     const next = (views.length === 1 ? views[0] : null) ?? docEl();
     if (veilHost && veilHost !== next) rmAttr(veilHost, VEIL_ATTR);
     veilHost = next;
@@ -1139,7 +1076,7 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const queryFirstViewportStep = (): Element | null => {
-    for (const vp of qsa(HOST_SEL.autoscrollViewport)) {
+    for (const vp of qsa(S_VP)) {
       const step = qs(CHAT_STEP_SEL, vp);
       if (step) return step;
     }
@@ -1148,7 +1085,7 @@ export function createPerfGuardModule(): SlateModule {
 
   const hasViewportContent = (): boolean => {
     if (veilPrevStep !== null) {
-      if (!veilPrevStep.isConnected) veilPrevStep = null;
+      if (!isConn(veilPrevStep)) veilPrevStep = null;
       else return false;
     }
     return queryFirstViewportStep() !== null;
@@ -1162,18 +1099,18 @@ export function createPerfGuardModule(): SlateModule {
     veilOriginChatId = null;
     rmAttr(veilHost, VEIL_ATTR);
     veilHost = null;
-    for (const el of qsa(`[${VEIL_ATTR}]`)) rmAttr(el, VEIL_ATTR);
+    clearAttrAll(VEIL_ATTR);
     rmAttr(docEl(), VEIL_ATTR);
   };
 
   const scheduleVeilSettle = (delayMs: number): void => {
     stopTimer(veilSettleTimer);
-    veilSettleTimer = window.setTimeout(trySettleChatVeil, delayMs);
+    veilSettleTimer = setT(trySettleChatVeil, delayMs);
   };
 
   const trySettleChatVeil = (): void => {
     veilSettleTimer = 0;
-    if (!isGateActive() || !config?.alwaysOpenChat || veilMaxTimer === 0) {
+    if (!isGateActive() || !isOpen() || veilMaxTimer === 0) {
       releaseChatVeil();
       return;
     }
@@ -1195,31 +1132,31 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const armChatVeil = (awaitContent = false): void => {
-    if (!isGateActive() || !config?.alwaysOpenChat) return;
+    if (!isGateActive() || !isOpen()) return;
     if (awaitContent) veilAwaitingContent = true;
     syncVeilHost();
     scheduleUnfold();
     scheduleVeilSettle(veilAwaitingContent ? VEIL_POLL_MS : VEIL_SETTLE_MS);
     stopTimer(veilMaxTimer);
-    veilMaxTimer = window.setTimeout(releaseChatVeil, VEIL_MAX_MS);
+    veilMaxTimer = setT(releaseChatVeil, VEIL_MAX_MS);
   };
 
   const onChatSwitched = (prevChatId: string | null): boolean => {
+    const ao = Boolean(config?.alwaysOpenChat);
     const skipVeil = !veilAwaitingContent && prevChatId === null && isHostStreaming();
-    if (!skipVeil && config?.perfGuard && config.alwaysOpenChat) {
+    if (!skipVeil && config?.perfGuard && ao) {
       armChatVeil(true);
       return false;
     }
-    return Boolean(config?.alwaysOpenChat);
+    return ao;
   };
 
   const handleSidebarPreArm = (event: MouseEvent): void => {
-    if (!isGateActive() || !config?.alwaysOpenChat) return;
-    if (event.button !== 0 || event.defaultPrevented) return;
+    if (!isGateActive() || !isOpen() || event.button !== 0 || event.defaultPrevented) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const target = isEl(event.target) ? event.target : null;
-    if (!target || target.closest(SIDEBAR_PREARM_EXCLUDE_SEL) !== null) return;
-    const row = target.closest(HOST_SEL.sidebarRow);
+    if (!target || cl(target, SIDEBAR_PREARM_EXCLUDE_SEL) !== null) return;
+    const row = cl(target, S_ROW);
     if (!row || attr(row, 'data-selected') === 'true') return;
     const rowCid = attr(row, 'data-cascade-id');
     if (rowCid && rowCid === lastChatId) return;
@@ -1233,6 +1170,8 @@ export function createPerfGuardModule(): SlateModule {
 
   const handleMutations = (records: readonly MutationRecord[]): void => {
     if (!mounted || !config) return;
+    const { perfGuard: pg, alwaysOpenChat: ao } = config;
+    const d = doc();
     let needCss = false;
     let needPo = false;
     let needUnfold = false;
@@ -1241,40 +1180,32 @@ export function createPerfGuardModule(): SlateModule {
     let needPruneUnfold = false;
     let needSidebarVirt = false;
 
-    if (config.perfGuard) {
-      const adoptedLen = document.adoptedStyleSheets?.length ?? 0;
-      if (document.styleSheets.length !== lastSheetCount || adoptedLen !== lastAdoptedCount) {
-        needCss = true;
-      }
-      if (document.body && !document.body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
-        needNativeSb = true;
-      }
-      if (veilMaxTimer !== 0 && veilHost !== null && !veilHost.isConnected) {
-        syncVeilHost();
-      }
+    if (pg) {
+      const adoptedLen = d.adoptedStyleSheets?.length ?? 0;
+      if (d.styleSheets.length !== lastSheetCount || adoptedLen !== lastAdoptedCount) needCss = true;
+      if (d.body && !hasAttr(d.body, NATIVE_SCROLLBAR_ATTR)) needNativeSb = true;
+      if (veilMaxTimer !== 0 && veilHost !== null && !isConn(veilHost)) syncVeilHost();
     }
 
     for (const record of records) {
-      const target = isEl(record.target) ? record.target : record.target.parentElement;
-      const inViewport = target !== null && target.closest(HOST_SEL.autoscrollViewport) !== null;
+      const target = isEl(record.target) ? record.target : pe(record.target);
+      const inVp = target !== null && cl(target, S_VP) !== null;
+      const { type, attributeName: an, addedNodes: added, removedNodes: removed } = record;
 
-      if (config.perfGuard && record.type === 'attributes' && record.attributeName === 'data-popup-open') {
-        if (inViewport && target?.closest(STREAM_PROSE_SEL)) continue;
+      if (pg && type === 'attributes' && an === 'data-popup-open') {
+        if (inVp && target?.closest(S_PR)) continue;
         for (const host of findPopupOpenHosts(target)) {
           pendingPoHosts.add(host);
           needPo = true;
         }
         continue;
       }
-      if (record.type === 'attributes') {
+      if (type === 'attributes') {
         if (
           target &&
-          !inViewport &&
-          ((record.attributeName === 'data-cascade-id' &&
-            (target.matches(HOST_SEL.sidebarRow) || target.matches(HOST_SEL.conversationView))) ||
-            (record.attributeName === 'data-selected' &&
-              target.matches(HOST_SEL.sidebarRow) &&
-              attr(target, 'data-selected') === 'true'))
+          !inVp &&
+          ((an === 'data-cascade-id' && (mt(target, S_ROW) || mt(target, S_CV))) ||
+            (an === 'data-selected' && mt(target, S_ROW) && attr(target, 'data-selected') === 'true'))
         ) {
           const prevChatId = lastChatId;
           const nextChatId = getActiveConversationId();
@@ -1283,11 +1214,8 @@ export function createPerfGuardModule(): SlateModule {
             if (onChatSwitched(prevChatId)) needUnfold = true;
           }
         }
-        if (
-          config.alwaysOpenChat &&
-          (record.attributeName === ARIA_EXP || record.attributeName === 'class')
-        ) {
-          if (target?.matches(UNFOLD_TRIGGER_SEL) && !target.classList.contains('hidden')) {
+        if (ao && (an === ARIA_EXP || an === 'class')) {
+          if (target && mt(target, UNFOLD_TRIGGER_SEL) && !target.classList.contains('hidden')) {
             const expanded = attr(target, ARIA_EXP);
             if (expanded === 'true') {
               stampWorkedForDone(target);
@@ -1301,38 +1229,21 @@ export function createPerfGuardModule(): SlateModule {
           continue;
         }
       }
-      if (record.type === 'childList') {
-        const inStreamProse = inViewport && target?.closest(STREAM_PROSE_SEL) != null;
-        if (unfoldObservers.size > 0 && record.removedNodes.length > 0) {
-          needPruneUnfold = true;
-        }
-        if (
-          config.perfGuard &&
-          (!inViewport || findActive) &&
-          (record.addedNodes.length > 0 || record.removedNodes.length > 0)
-        ) {
-          needFind = true;
-        }
-        if (
-          config.perfGuard &&
-          !needSidebarVirt &&
-          !inViewport &&
-          record.addedNodes.length > 0 &&
-          !patchedSidebar?.el.isConnected
-        ) {
+      if (type === 'childList') {
+        const inStreamProse = inVp && target?.closest(S_PR) != null;
+        if (unfoldObservers.size > 0 && removed.length > 0) needPruneUnfold = true;
+        if (pg && (!inVp || findActive) && (added.length > 0 || removed.length > 0)) needFind = true;
+        if (pg && !needSidebarVirt && !inVp && added.length > 0 && !isConn(patchedSidebar?.el)) {
           needSidebarVirt = true;
         }
-
-        if (config.perfGuard && !needCss) {
-          if (record.target === document.head || target?.tagName === 'STYLE') {
+        if (pg && !needCss) {
+          if (record.target === d.head || target?.tagName === 'STYLE') {
             needCss = true;
-          } else if (!inViewport) {
-            for (const node of record.addedNodes) {
+          } else if (!inVp) {
+            for (const node of added) {
               if (
                 isEl(node) &&
-                (node.tagName === 'STYLE' ||
-                  node.tagName === 'LINK' ||
-                  qs('style, link', node) !== null)
+                (node.tagName === 'STYLE' || node.tagName === 'LINK' || qs('style, link', node) !== null)
               ) {
                 needCss = true;
                 break;
@@ -1340,53 +1251,41 @@ export function createPerfGuardModule(): SlateModule {
             }
           }
         }
-
-        if (config.perfGuard && activePoHosts.size > 0 && record.removedNodes.length > 0) {
-          let hasRemovedElement = false;
-          for (const node of record.removedNodes) {
+        if (pg && activePoHosts.size > 0 && removed.length > 0) {
+          let hasRemovedEl = false;
+          for (const node of removed) {
             if (isEl(node)) {
-              hasRemovedElement = true;
+              hasRemovedEl = true;
               break;
             }
           }
-          if (hasRemovedElement) {
+          if (hasRemovedEl) {
             for (const host of activePoHosts) {
-              if (!host.isConnected || (target !== null && host.contains(target))) {
+              if (!isConn(host) || (target !== null && host.contains(target))) {
                 pendingPoHosts.add(host);
                 needPo = true;
               }
             }
           }
         }
-
         if (
           veilPrevStep !== null &&
-          inViewport &&
+          inVp &&
           (veilOriginChatId === null || getActiveConversationId() !== veilOriginChatId)
         ) {
           veilPrevStep = null;
           veilOriginChatId = null;
         }
-
-        if (
-          config.alwaysOpenChat &&
-          !needUnfold &&
-          record.addedNodes.length > 0 &&
-          (!inStreamProse || veilAwaitingContent)
-        ) {
-          const stepSel = veilAwaitingContent
-            ? CHAT_STEP_SEL
-            : `${UNFOLD_TRIGGER_SEL}, ${HOST_SEL.stepPlan}`;
-          const isWorkedForHost =
-            target !== null &&
-            target.classList.contains('relative') &&
-            qs(HOST_SEL.workedFor, target) !== null;
-          for (const node of record.addedNodes) {
+        if (ao && !needUnfold && added.length > 0 && (!inStreamProse || veilAwaitingContent)) {
+          const stepSel = veilAwaitingContent ? CHAT_STEP_SEL : `${UNFOLD_TRIGGER_SEL}, ${S_SP}`;
+          const isWfHost =
+            target !== null && target.classList.contains('relative') && qs(S_WF, target) !== null;
+          for (const node of added) {
             if (
               isEl(node) &&
-              (node.matches(stepSel) ||
+              (mt(node, stepSel) ||
                 qs(stepSel, node) !== null ||
-                (isWorkedForHost && node.classList.contains('bleed-contain')))
+                (isWfHost && node.classList.contains('bleed-contain')))
             ) {
               needUnfold = true;
               break;
@@ -1412,17 +1311,14 @@ export function createPerfGuardModule(): SlateModule {
     const nextChatId = getActiveConversationId();
     lastChatId = nextChatId;
     if (config.perfGuard) {
-      if (document.body && !document.body.hasAttribute(NATIVE_SCROLLBAR_ATTR)) {
-        scheduleNativeScrollbarSync();
-      }
+      const body = doc().body;
+      if (body && !hasAttr(body, NATIVE_SCROLLBAR_ATTR)) scheduleNativeScrollbarSync();
       syncFindBar();
       scheduleCssSync();
       syncSidebarVirtualizer();
     }
     if (CHAT_ROUTE_RE.test(window.location.pathname) || nextChatId !== null) {
-      if (prevChatId !== nextChatId && onChatSwitched(prevChatId)) {
-        scheduleUnfold();
-      }
+      if (prevChatId !== nextChatId && onChatSwitched(prevChatId)) scheduleUnfold();
     } else {
       clearUnfoldObservers();
       releaseChatVeil();
@@ -1439,9 +1335,8 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const stopPerf = (): void => {
-    for (const job of [JOB_CSS, JOB_PO, JOB_NATIVE_SB]) {
-      ctx?.scheduler.cancel(job);
-    }
+    const sched = getSched();
+    for (const job of [JOB_CSS, JOB_PO, JOB_NATIVE_SB]) sched?.cancel(job);
     findActive = false;
     rmAttr(docEl(), FIND_ATTR);
     unbindWheelGuard();
@@ -1453,7 +1348,7 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const stopUnfold = (): void => {
-    ctx?.scheduler.cancel(JOB_UNFOLD);
+    getSched()?.cancel(JOB_UNFOLD);
     releaseChatVeil();
     clearWfAttrs();
   };
@@ -1475,7 +1370,8 @@ export function createPerfGuardModule(): SlateModule {
       if (config.perfGuard) startPerf();
       if (config.alwaysOpenChat) scheduleUnfold();
 
-      for (const ev of PREARM_EVENTS) document.addEventListener(ev, handleSidebarPreArm, true);
+      const d = doc();
+      for (const ev of PREARM_EVENTS) d[AE](ev, handleSidebarPreArm, true);
       unsubMutation = nextCtx.scheduler.onMutation(pgId('mut'), handleMutations);
       unsubRoute = nextCtx.scheduler.onRouteChange(pgId('route'), handleRouteChange);
     },
@@ -1495,7 +1391,8 @@ export function createPerfGuardModule(): SlateModule {
     destroy(): void {
       if (!mounted) return;
       mounted = false;
-      for (const ev of PREARM_EVENTS) document.removeEventListener(ev, handleSidebarPreArm, true);
+      const d = doc();
+      for (const ev of PREARM_EVENTS) d[RE](ev, handleSidebarPreArm, true);
       unsubMutation?.();
       unsubMutation = null;
       unsubRoute?.();

@@ -16,9 +16,6 @@ export interface HostAccelHandle {
   destroy(): void;
 }
 
-export const HOST_ACCEL_GLOBAL = '__slateV2HostAccel';
-export const SLATE_FOCUS_EXEMPT = Symbol.for('slate.v2.focusExempt');
-
 type PlainObj = Record<string, unknown>;
 type AnyFn = (this: unknown, ...a: never[]) => unknown;
 type SubMap = Map<EventListenerOrEventListenerObject, boolean>;
@@ -29,99 +26,111 @@ type AnyListenerFn = (
   opts?: boolean | EventListenerOptions | AddEventListenerOptions,
 ) => void;
 
-const HG = HOST_ACCEL_GLOBAL,
-  WS_S = Symbol.for('slate.v2.ws'),
-  DICT = 'Update Status Metadata trajectory Summary executor EventListener pointer State lastStep'.split(' '),
+const HG = '__slateV2HostAccel',
+  ACCEL_VER = 2,
+  sym = (s: string): symbol => Symbol.for('slate.v2.' + s),
+  FE = sym('focusExempt'),
+  WS_S = sym('ws'),
+  DICT = 'Update Status Metadata trajectory wsFrames executor EventListener pointer State lastStep'.split(' '),
   sp = (s: string): string[] => s.replace(/\d/g, (i) => DICT[+i]!).split(' '),
-  [UPD, MTU, LST, SASU, ADD, REM] = sp('0 mainTrajectory0 9Type StreamAgent80s add6 remove6') as [
+  [UPD, MTU, LST, SASU, ADD, REM, MSG, OM, PAY, CL, SID, CID, TID, CI, TL, IX, PB, SI, EIE, FOC, BLR, PREF, BMI, WS, RS, SE] = sp(
+    '0 mainTrajectory0 9Type StreamAgent80s add6 remove6 message onmessage payload close streamId conversationId 3Id compactionInfo totalLength indices pageBounds startIndex endIndexExclusive focus blur parentReferences battleModeInfos0 WebSocket ready8 setEnabled',
+  ) as [
     string,
     string,
     string,
     string,
     'addEventListener',
     'removeEventListener',
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    'focus',
+    'blur',
+    string,
+    string,
+    'WebSocket',
+    'readyState',
+    'setEnabled',
   ],
-  MSG = 'message',
-  SID = 'streamId',
-  CID = 'conversationId',
-  CI = 'compactionInfo',
-  TL = 'totalLength',
-  IX = 'indices',
-  PB = 'pageBounds',
-  FOC = 'focus',
-  UNSPEC = 'CORTEX_STEP_TYPE_UNSPECIFIED',
   UNCOND = sp('status executable1 5Loop1 fullyIdle activeHook execution1 openElsewhere stepHooks'),
-  GUARDED = sp('creditUsage4 contextWindowUsage 52 cost4 accumulatedSections0'),
+  GUARDED = sp('creditUsageSummary contextWindowUsage 52 costSummary accumulatedSections0'),
   TOP_K = sp('turns artifactSnapshots 3FileDiffs backgroundTasks pendingAgentMessages'),
   TRAJ_K = sp('steps generator2s 52s'),
   TRAJ_G = sp('3Type metadata 9Error'),
-  uMap = (a: string[]): string[] => a.map((k) => k + UPD),
-  ALLOW_U = new Set([CID, 'trajectoryId', CI, MTU, ...UNCOND, ...GUARDED, ...uMap(TOP_K)]),
-  ALLOW_M = new Set([LST, ...sp('parentReferences battleModeInfos0'), ...TRAJ_G, ...uMap(TRAJ_K)]),
+  mkSet = (a: string[], u: string[]): Set<string> => new Set([...a, ...u.map((k) => k + UPD)]),
+  ALLOW_U = mkSet([CID, TID, CI, MTU, ...UNCOND, ...GUARDED], TOP_K),
+  ALLOW_M = mkSet([LST, PREF, BMI, ...TRAJ_G], TRAJ_K),
+  AGT_K = [MTU, UNCOND[1]!, UNCOND[2]!, TOP_K[0] + UPD],
+  mkRe = (k: string, v = '\\s*"([^"\\\\]+)"'): RegExp => new RegExp(`[,{]\\s*"(?:${k})"\\s*:${v}`),
+  [RE_SID, RE_TYP, RE_CID] = [SID, 'type', CID].map((k) => mkRe(k)) as [RegExp, RegExp, RegExp],
+  RE_UPD = /^"payload"\s*:\s*\{\s*"update"\s*:\s*\{/,
+  RE_AGT = mkRe(AGT_K.join('|'), ''),
+  rx1 = (r: RegExp, s: string): string => r.exec(s)?.[1] ?? '',
+  jParse = JSON.parse,
   isArr = Array.isArray,
   isDef = <T>(v: T | undefined): v is T => v !== undefined,
+  def = <T>(v: unknown, d: T): unknown => (isDef(v) ? v : d),
   isStr = (v: unknown): v is string => typeof v === 'string',
   isFn = (v: unknown): v is AnyFn => typeof v === 'function',
   isObj = (v: unknown): v is PlainObj => !!v && typeof v === 'object' && !isArr(v),
   isUint = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0,
+  updOf = (o: unknown): unknown => isObj(o) && o.update,
   keysOk = (o: PlainObj, s: Set<string>): boolean => Object.keys(o).every((k) => s.has(k)),
-  copyKeys = (dst: PlainObj, src: PlainObj, ks: string[], del?: boolean): void => {
-    for (const k of ks) {
-      if (isDef(src[k])) dst[k] = src[k];
-      else if (del) delete dst[k];
-    }
-  },
+  copyKeys = (dst: PlainObj, src: PlainObj, ks: string[], del?: boolean): void =>
+    ks.forEach((k) => (isDef(src[k]) ? (dst[k] = src[k]) : del && delete dst[k])),
   stepIdx = (dst: PlainObj, p: PlainObj | undefined, n: PlainObj, ks: string[]): boolean =>
     ks.every((ik) => {
       const uk = ik + UPD,
         ps = p?.[uk],
         ns = n[uk];
       if (!isDef(ns)) return true;
-      if (!isDef(ps)) return isObj(ns) && ((dst[uk] = ns), true);
-      if (!isObj(ps) || !isObj(ns)) return false;
+      if (!isObj(ns)) return false;
+      if (!isDef(ps) || !isObj(ps)) return !isDef(ps) && ((dst[uk] = ns), true);
       const m = new Map<number, unknown>(),
-        turns = ik === 'turns',
-        nTl = isDef(ns[TL]) ? ns[TL] : 0;
+        turns = ik === TOP_K[0],
+        nTl = def(ns[TL], 0) as number;
       if (
-        !isUint(nTl) ||
         ![ps, ns].every((s) => {
-          const arr = isDef(s[ik]) ? s[ik] : [],
-            ix = isDef(s[IX]) ? s[IX] : [],
-            tl = isDef(s[TL]) ? s[TL] : 0;
+          const arr = def(s[ik], []),
+            ix = def(s[IX], []);
           return (
             isArr(arr) &&
-            isUint(tl) &&
+            isUint(def(s[TL], 0)) &&
             (turns || (isArr(ix) && ix.length === arr.length)) &&
             arr.every((it, i) => {
-              const idx = turns ? isObj(it) && (it.index ?? 0) : (ix as unknown[])[i];
-              return isUint(idx) && (idx < (nTl as number) && m.set(idx, it), true);
+              const idx = turns ? isObj(it) && def(it.index, 0) : (ix as unknown[])[i];
+              return isUint(idx) && (idx < nTl && m.set(idx, it), true);
             })
           );
         })
       )
         return false;
-      const a = ps[PB],
-        b = ns[PB];
-      if (a !== b) {
-        if ((isDef(a) && !isObj(a)) || (isDef(b) && !isObj(b))) return false;
-        const sa = (a || {}) as PlainObj,
-          sb = (b || {}) as PlainObj;
-        if ((sa.startIndex ?? 0) !== (sb.startIndex ?? 0) || sa.endIndexExclusive !== sb.endIndexExclusive) return false;
+      const pa = ps[PB],
+        pb = ns[PB];
+      if (pa !== pb) {
+        const a = def(pa, {}),
+          b = def(pb, {});
+        if (!isObj(a) || !isObj(b) || def(a[SI], 0) !== def(b[SI], 0) || a[EIE] !== b[EIE]) return false;
       }
       const indices = [...m.keys()].sort((x, y) => x - y);
       return (dst[uk] = { ...ns, [TL]: nTl, ...(turns ? null : { [IX]: indices }), [ik]: indices.map((k) => m.get(k)) }), true;
     }),
   coalesce = (prevPayload: Record<string, unknown>, nextPayload: Record<string, unknown>): boolean => {
-    const pU = isObj(prevPayload) && prevPayload.update,
-      nU = isObj(nextPayload) && nextPayload.update;
-    if (
-      !isObj(pU) ||
-      !isObj(nU) ||
-      !keysOk(nU, ALLOW_U) ||
-      !isStr(pU[CID]) ||
-      pU[CID] !== nU[CID] ||
-      pU.trajectoryId !== nU.trajectoryId
-    )
+    const pU = updOf(prevPayload),
+      nU = updOf(nextPayload),
+      realLst = (v: unknown): unknown => v && v !== 'CORTEX_STEP_TYPE_UNSPECIFIED';
+    if (!isObj(pU) || !isObj(nU) || !keysOk(nU, ALLOW_U) || !isStr(pU[CID]) || pU[CID] !== nU[CID] || pU[TID] !== nU[TID])
       return false;
 
     const patch: PlainObj = {},
@@ -130,15 +139,14 @@ const HG = HOST_ACCEL_GLOBAL,
     if ((isDef(pM) && !isObj(pM)) || !stepIdx(patch, pU, nU, TOP_K)) return false;
     if (isDef(nM)) {
       if (!isObj(nM)) return false;
-      const pr = nM.parentReferences ?? [],
+      const pr = def(nM[PREF], []),
         m: PlainObj = { ...((pM || nM) as PlainObj) };
-      if (!isArr(pr) || pr.length || !keysOk(nM, ALLOW_M) || isDef(nM.battleModeInfosUpdate) || !stepIdx(m, pM, nM, TRAJ_K))
-        return false;
+      if (!isArr(pr) || pr.length || !keysOk(nM, ALLOW_M) || isDef(nM[BMI]) || !stepIdx(m, pM, nM, TRAJ_K)) return false;
       if (pM) {
         copyKeys(m, nM, TRAJ_G);
         const lst = nM[LST];
-        if (lst && lst !== UNSPEC) m[LST] = lst;
-        else if (isDef(nM.stepsUpdate) && m[LST] && m[LST] !== UNSPEC) return false;
+        if (realLst(lst)) m[LST] = lst;
+        else if (isDef(nM[TRAJ_K[0] + UPD]) && realLst(m[LST])) return false;
       }
       patch[MTU] = pM ? m : nM;
     }
@@ -151,63 +159,102 @@ const HG = HOST_ACCEL_GLOBAL,
     if (isArr(cIdx) && cIdx.length) pU[CI] = ci;
     return true;
   },
-  parseMsg = (d: unknown): (PlainObj & { streamId: string }) | null => {
+  hasSid = (d: unknown): d is string => isStr(d) && d[0] === '{' && d.includes(`"${SID}"`),
+  parseMsg = (d: unknown): PlainObj | null => {
     try {
-      const m = isStr(d) && d[0] === '{' && d.includes(`"${SID}"`) && (JSON.parse(d) as PlainObj);
-      return m && isStr(m[SID]) ? (m as PlainObj & { streamId: string }) : null;
+      const m = hasSid(d) && (jParse(d) as PlainObj);
+      return m && isStr(m[SID]) ? m : null;
     } catch {
       return null;
     }
-  };
+  },
+  peekFb = (d: string): Peek | null => {
+    const m = parseMsg(d),
+      u = m && updOf(m[PAY]),
+      cid = isObj(u) && isStr(u[CID]) ? u[CID] : '';
+    return m ? [m[SID] as string, isStr(m.type) ? m.type : '', cid, !!cid && AGT_K.some((k) => isDef((u as PlainObj)[k])), m] : null;
+  },
+  peekMsg = (d: unknown): Peek | null => {
+    if (!hasSid(d)) return null;
+    const h = d.slice(0, 1024),
+      pi = h.indexOf(`"${PAY}"`),
+      hdr = pi < 0 ? h : h.slice(0, pi),
+      sid = rx1(RE_SID, hdr),
+      tp = rx1(RE_TYP, hdr);
+    if (!sid || !tp || hdr.includes('{', 1) || (pi < 0 && h !== d)) return peekFb(d);
+    const pay = pi < 0 ? '' : h.slice(pi),
+      um = RE_UPD.exec(pay);
+    if (!um) return [sid, tp, '', false, null];
+    const cid = rx1(RE_CID, '{' + pay.slice(um[0].length).split('{')[0]);
+    return cid ? [sid, tp, cid, RE_AGT.test(pay) || (h !== d && RE_AGT.test(d)), null] : peekFb(d);
+  },
+  setG = (g: Map<string, GVal>, id: string, v: GVal): GVal => (
+    !g.delete(id) && g.size > 511 && g.delete(g.keys().next().value!),
+    g.set(id, v),
+    v
+  );
 
-export { coalesce as tryCoalesceAgentStatePayload };
+export { HG as HOST_ACCEL_GLOBAL, FE as SLATE_FOCUS_EXEMPT, coalesce as tryCoalesceAgentStatePayload };
 
+type GVal = 0 | 1 | 2;
+type Peek = [string, string, string, boolean, PlainObj | null];
 interface AccelSocket extends WebSocket {
-  _e(ev: MessageEvent): void;
-  _g: Map<string, 1 | 2>;
+  [WS_S]?: SubMap;
+  _a?: boolean;
+  _m: EventListener | null;
+  _g: Map<string, GVal>;
 }
 interface InternalHandle extends HostAccelHandle {
+  _v: number;
   _msg(sock: AccelSocket, ev: MessageEvent): void;
   _drop(sock: AccelSocket, sid?: string): void;
-  _flushSock(sock: AccelSocket, sid: string): void;
 }
-type QEntry = [AccelSocket, string, string, MessageEvent, PlainObj, boolean, number];
+type QEntry = [AccelSocket, string, string, MessageEvent, PlainObj | null, boolean, number];
 
 export function installHostAccel(enabled = true): HostAccelHandle {
   const win = window as unknown as Window & typeof globalThis & PlainObj,
     doc = document,
-    hist = history,
-    prev = win[HG] as Partial<HostAccelHandle> | undefined;
-  if (prev?.setEnabled) return (prev.setEnabled(enabled), prev as HostAccelHandle);
+    prev = win[HG] as Partial<InternalHandle> | undefined;
+  if (prev?.[SE] && prev._v === ACCEL_VER) return (prev[SE](enabled), prev as HostAccelHandle);
   try {
     prev?.destroy?.();
   } catch {}
 
   const now = (): number => performance.now(),
-    rAF = (cb: FrameRequestCallback): number => requestAnimationFrame(cb),
-    clrRaf = (id: number): number => (id && cancelAnimationFrame(id), 0),
-    docFoc = (): boolean => !doc.hidden && (doc.hasFocus?.() ?? true);
+    path = (): string => location.pathname,
+    rAF = requestAnimationFrame,
+    sTm = setTimeout as typeof win.setTimeout,
+    clrRaf = (id: number): number => (cancelAnimationFrame(id), 0),
+    clrTm = (id: number): number => (clearTimeout(id), 0),
+    docFoc = (): boolean => !doc.hidden && (doc.hasFocus?.() ?? true),
+    rs = doc[RS],
+    lateAttach = isStr(rs) && rs !== 'loading',
+    synth = (t: string): void => {
+      inSynth = true;
+      try {
+        win.dispatchEvent(new (win.FocusEvent || Event)(t));
+      } finally {
+        inSynth = false;
+      }
+    };
 
   let active = !!enabled,
     dead = false,
-    curPath = location.pathname,
+    inSynth = false,
+    curPath = path(),
     lastIn = -1e9,
     ptrDown = false,
     focused = docFoc(),
     frameSpent = 0,
     bRaf = 0,
-    fRaf = 0,
     sRaf = 0,
     bgTm = 0,
-    nSock = 0,
-    nSeen = 0,
-    nDef = 0,
-    nCoal = 0,
-    nByp = 0,
-    nFoc = 0,
-    nFocC = 0;
+    lateFocRaf = 0,
+    lateBlurTm = 0;
 
-  const restores: Array<() => void> = [],
+  const st: [number, number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0, 0],
+    ONCE: AddEventListenerOptions = { once: true },
+    restores: Array<() => void> = [],
     patch = <T extends object, K extends keyof T>(o: T, k: K, v: T[K]): T[K] => {
       const orig = o[k];
       o[k] = v;
@@ -217,10 +264,26 @@ export function installHostAccel(enabled = true): HostAccelHandle {
       return orig;
     },
     q: QEntry[] = [],
-    focusQ = new Map<EventListener, Event>(),
-    focusLive = new Map<EventListener, EventListener>(),
-    chatId = (): string => /^\/c\/([^/?#]+)/.exec(location.pathname)?.[1] ?? '',
-    isAct = (c: string, a = chatId()): boolean => !c || (a ? c === a : location.pathname !== '/'),
+    hQ = [new Map<EventListener, Event>(), new Map<EventListener, Event>()] as const,
+    hLive = [new Map<EventListener, EventListener>(), new Map<EventListener, EventListener>()] as const,
+    hId: [number, number] = [0, 0],
+    clrH = (f: 0 | 1): number => (hQ[f].clear(), (hId[f] = (f ? clrRaf : clrTm)(hId[f]))),
+    armH = (f: 0 | 1, ms = 24): void => {
+      hId[f] ||= f ? rAF(() => drainH(1)) : sTm(() => drainH(0), ms);
+    },
+    fire = (ctx: unknown, fn: EventListenerOrEventListenerObject, ev: Event): void => {
+      try {
+        if (isFn(fn)) fn.call(ctx, ev);
+        else fn.handleEvent(ev);
+      } catch {}
+    },
+    disp = (s: AccelSocket, ev: MessageEvent): void => {
+      if (s._m) fire(s, s._m, ev);
+      const sm = s[WS_S]!;
+      for (const [f, o] of [...sm]) if (sm.has(f)) (o && sm.delete(f), fire(s, f, ev));
+    },
+    chatId = (): string => rx1(/^\/c\/([^/?#]+)/, path()),
+    isAct = (c: string, a = chatId()): boolean => !c || (a ? c === a : path() !== '/'),
     qAct = (r: QEntry): boolean => isAct(r[2]),
     bgMode = (): boolean => doc.hidden || !focused,
     busy = (t = now()): boolean => t - lastIn < 48 || (ptrDown && t - lastIn < 1500),
@@ -242,8 +305,8 @@ export function installHostAccel(enabled = true): HostAccelHandle {
           else drain(qAct, 6, true);
         });
       if (!dead && q.length && (bg || !q.every(qAct)))
-        bgTm ||= win.setTimeout(() => ((bgTm = 0), drain(() => true, 8, !bgMode())), 180);
-      else if (bgTm) bgTm = (clearTimeout(bgTm), 0);
+        bgTm ||= sTm(() => ((bgTm = 0), drain(() => true, 8, !bgMode())), 180);
+      else bgTm = clrTm(bgTm);
     },
     drain = (ok: (it: QEntry) => boolean, ms: number, trk?: boolean, drop?: boolean): void => {
       let spent = 0;
@@ -256,12 +319,11 @@ export function installHostAccel(enabled = true): HostAccelHandle {
             const t0 = now();
             let ev = it[3];
             if (it[5]) {
-              const data = JSON.stringify(it[4]);
-              ev = isFn(win.MessageEvent)
-                ? new win.MessageEvent(MSG, { data, origin: ev.origin, lastEventId: ev.lastEventId })
-                : ({ ...ev, data } as MessageEvent);
+              const data = JSON.stringify(it[4]),
+                ME = win.MessageEvent;
+              ev = isFn(ME) ? new ME(MSG, { data, origin: ev.origin, lastEventId: ev.lastEventId }) : ({ ...ev, data } as MessageEvent);
             }
-            it[0]._e(ev);
+            disp(it[0], ev);
             const dt = now() - t0;
             spent += dt;
             if (trk) addB(dt);
@@ -271,87 +333,103 @@ export function installHostAccel(enabled = true): HostAccelHandle {
       }
       arm();
     },
-    flushNow = (cid?: string): void => drain((it) => !isDef(cid) || it[2] === cid, 1e9),
-    drainFocus = (): void => {
-      fRaf = 0;
-      const t0 = now();
-      for (const [fn, ev] of focusQ) {
-        focusQ.delete(fn);
-        try {
-          fn.call(win, ev);
-        } catch {}
+    flushNow = (cid?: string, ms = 1e9, trk?: boolean): void => drain((it) => !isDef(cid) || it[2] === cid, ms, trk),
+    drainH = (f: 0 | 1): void => {
+      hId[f] = 0;
+      const lq = hQ[f],
+        t0 = now();
+      for (const [fn, ev] of lq) {
+        lq.delete(fn);
+        fire(win, fn, ev);
         if (now() - t0 >= 6) break;
       }
-      if (focusQ.size) fRaf = rAF(drainFocus);
+      if (lq.size) armH(f, 16);
     },
-    etP = EventTarget.prototype,
     [origAdd, origRem] = ([ADD, REM] as const).map((k, rem) => {
-      const base = patch(etP, k, function (this: EventTarget, type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) {
-        const ao = opts as AddEventListenerOptions | undefined,
-          sm = type === MSG && (this as unknown as Record<symbol, SubMap | undefined>)[WS_S];
-        if (sm) {
-          if (!fn) return;
-          if (rem) return void sm.delete(fn);
-          const sig = ao?.signal;
-          if (!sig?.aborted && !sm.has(fn)) {
-            sm.set(fn, !!ao?.once);
-            if (sig) base.call(sig, 'abort', () => sm.delete(fn), { once: true } as AddEventListenerOptions);
+      const base = patch(
+        EventTarget.prototype,
+        k,
+        function (
+          this: EventTarget,
+          type: string,
+          fn: (EventListener & EventListenerObject) | null,
+          opts?: boolean & AddEventListenerOptions,
+        ) {
+          const sm = type === MSG && (this as unknown as Record<symbol, SubMap | undefined>)[WS_S];
+          if (sm) {
+            if (fn) {
+              if (rem) (sm.delete(fn), base.call(this, type, fn, opts));
+              else {
+                const sig = opts?.signal;
+                if (!sig?.aborted && !sm.has(fn)) (sm.set(fn, !!opts?.once), sig && base.call(sig, 'abort', () => sm.delete(fn), ONCE));
+              }
+            }
+            return;
           }
-          return;
-        }
-        let w: EventListener | undefined;
-        if (this === (win as unknown) && type === FOC && isFn(fn) && opts !== true && !ao?.capture) {
-          const l = fn as EventListener;
-          if (rem) {
-            w = focusLive.get(l);
-            focusLive.delete(l);
-            focusQ.delete(l);
-            if (!focusQ.size) fRaf = clrRaf(fRaf);
-          } else if (!(l as unknown as Record<symbol, unknown>)[SLATE_FOCUS_EXEMPT] && !ao?.once && !ao?.signal) {
-            w = focusLive.get(l);
-            if (!w) {
-              focusLive.set(
-                l,
-                (w = (ev) => {
-                  if (!active) l.call(win, ev);
-                  else {
-                    focusQ.set(l, ev);
-                    nFoc++;
-                    fRaf ||= rAF(drainFocus);
-                  }
-                }),
-              );
+          let w: EventListener | undefined;
+          if (this === (win as unknown) && (type === FOC || type === BLR) && isFn(fn) && opts !== true && !opts?.capture) {
+            const f: 0 | 1 = type === FOC ? 1 : 0,
+              live = hLive[f],
+              lq = hQ[f];
+            if (rem) {
+              w = live.get(fn);
+              live.delete(fn);
+              lq.delete(fn);
+              if (!lq.size) clrH(f);
+            } else if (!(fn as unknown as Record<symbol, unknown>)[FE] && !opts?.once && !opts?.signal) {
+              w = live.get(fn);
+              if (!w)
+                live.set(
+                  fn,
+                  (w = (ev) => {
+                    if (!active || inSynth) (lq.delete(fn), fn.call(win, ev));
+                    else (lq.set(fn, ev), f && st[5]++, armH(f));
+                  }),
+                );
             }
           }
-        }
-        base.call(this, type, w ?? fn, opts);
-      }) as unknown as AnyListenerFn;
+          base.call(this, type, w ?? fn, opts);
+        } as EventTarget['addEventListener'],
+      ) as unknown as AnyListenerFn;
       return base;
     }) as [AnyListenerFn, AnyListenerFn],
-    OrigWS = win.WebSocket,
+    OrigWS = win[WS],
     checkRoute = (): void => {
-      if (location.pathname !== curPath) {
-        curPath = location.pathname;
+      const p = path();
+      if (p !== curPath) {
+        curPath = p;
         const id = chatId();
-        if (id) drain((it) => it[2] === id, 8, true);
+        if (id) flushNow(id, 8, true);
         else arm();
       }
     },
+    lateGate = (ev: Event): boolean => {
+      const sip = ev.stopImmediatePropagation;
+      return lateAttach && active && ev.target === (win as unknown) && ev.isTrusted && isFn(sip) && (sip.call(ev), true);
+    },
     onEv = (ev: Event): void => {
-      const t = ev.type;
+      const t = ev.type,
+        c = t[0];
       if (t[2] === 'p') checkRoute();
-      else if (t[0] === 'p') {
+      else if (c === 'p') {
         ptrDown = t[7] === 'd';
         if (ptrDown) lastIn = now();
-      } else if (t[0] === 'f' || t[0] === 'v') {
-        focused = t[0] === 'f' || docFoc();
+      } else if (c === 'v') {
+        focused = docFoc();
         if (focused) arm();
         else ptrDown = false;
-      } else if (t[0] === 'b') {
-        focused = ptrDown = false;
-        nFocC += focusQ.size;
-        focusQ.clear();
-        fRaf = clrRaf(fRaf);
+      } else if (c === 'f' || c === 'b') {
+        if (ev.target && ev.target !== (win as unknown)) return;
+        const f = c === 'f';
+        if ((focused = f)) (clrH(0), arm());
+        else ((ptrDown = false), (st[6] += hQ[1].size), clrH(1));
+        if (lateGate(ev)) {
+          if (f) {
+            if (lateBlurTm) lateBlurTm = clrTm(lateBlurTm);
+            else (st[5]++, (lateFocRaf ||= rAF(() => ((lateFocRaf = 0), !dead && docFoc() && synth(FOC)))));
+          } else if (lateFocRaf) (lateFocRaf = clrRaf(lateFocRaf), st[6]++);
+          else lateBlurTm ||= sTm(() => ((lateBlurTm = 0), !dead && synth(BLR)), 24);
+        }
       } else lastIn = now();
     },
     bind = (fn: AnyListenerFn): void => {
@@ -360,97 +438,76 @@ export function installHostAccel(enabled = true): HostAccelHandle {
       fn.call(doc, 'visibilitychange', onEv, opt);
     },
     handle: InternalHandle = {
-      setEnabled: (next) => {
+      _v: ACCEL_VER,
+      [SE]: (next) => {
         if (!dead) {
           if (active && !next) flushNow();
           active = !!next;
         }
       },
       flushNow,
-      _drop(sock, sid) {
-        drain((it) => it[0] === sock && (!isDef(sid) || it[1] === sid), 1e9, false, true);
-      },
-      _flushSock(sock, sid) {
-        drain((it) => it[0] === sock && it[1] === sid, 1e9);
-      },
-      _msg(sock, ev) {
-        nSeen++;
+      _drop: (sock, sid) => drain((it) => it[0] === sock && (!isDef(sid) || it[1] === sid), 1e9, false, true),
+      _msg: (sock, ev) => {
+        st[1]++;
         const g = sock._g,
-          m = active ? parseMsg(ev.data) : null,
-          sid = m?.[SID] ?? '',
-          kind = sid && g.get(sid),
-          ts = now();
-        if (!m || !kind || m.type !== 'data') {
-          if (kind) {
-            handle._flushSock(sock, sid);
-            if (m?.type === 'end') g.delete(sid);
-          } else if (
-            active &&
-            m &&
-            (m.type === 'data' || m.type === 'end') &&
-            !bgMode() &&
-            (frameSpent >= 6 || q.some((it) => it[0] === sock && it[1] === sid))
-          ) {
-            nDef++;
-            q.push([sock, sid, '', ev, m, false, ts]);
-            return arm();
-          }
-          nByp++;
-          sock._e(ev);
-          if (active) addB(now() - ts);
-          return;
+          m = active ? peekMsg(ev.data) : null,
+          sid = m?.[0] ?? '',
+          tp = m?.[1] ?? '',
+          ts = now(),
+          same = (it: QEntry): boolean => it[0] === sock && it[1] === sid,
+          enq = (c: string): void => (q.push([sock, sid, c, ev, m![4], false, ts]), arm()),
+          pass = (byp?: boolean): void => {
+            if (byp) st[4]++;
+            disp(sock, ev);
+            if (active) addB(now() - ts);
+          };
+        let kind = sid ? g.get(sid) : undefined;
+        if (sock._a && !isDef(kind) && tp === 'data' && m?.[3]) kind = setG(g, sid, 2);
+        if (!m || !kind || tp !== 'data') {
+          if (tp === 'end') g.delete(sid);
+          if (kind) drain(same, 1e9);
+          else if (active && m && (tp === 'data' || tp === 'end') && !bgMode() && (busy(ts) || frameSpent >= 6 || q.some(same)))
+            return (st[2]++, enq(''));
+          return pass(true);
         }
-        const pay = m.payload as PlainObj,
-          cidRaw = (pay as { update?: PlainObj })?.update?.[CID],
-          cid = isStr(cidRaw) ? cidRaw : '';
-        if (isAct(cid) && !bgMode() && !busy(ts) && !q.length && frameSpent < 6) {
-          sock._e(ev);
-          return addB(now() - ts);
-        }
-        nDef++;
+        const cid = m[2];
+        if (isAct(cid) && !bgMode() && !busy(ts) && !q.length && frameSpent < 6) return pass();
+        st[2]++;
         if (kind > 1) {
           for (let i = q.length; i--; ) {
             const last = q[i]!;
-            if (last[0] === sock && last[1] === sid) {
-              if (coalesce(last[4].payload as PlainObj, pay)) {
-                last[5] = true;
-                last[2] ||= cid;
-                nCoal++;
-                return arm();
-              }
+            if (same(last)) {
+              try {
+                const lo = (last[4] ??= jParse(last[3].data as string) as PlainObj),
+                  no = (m[4] ??= jParse(ev.data as string) as PlainObj);
+                if (isObj(lo[PAY]) && isObj(no[PAY]) && coalesce(lo[PAY], no[PAY])) {
+                  last[5] = true;
+                  last[2] ||= cid;
+                  st[3]++;
+                  return arm();
+                }
+              } catch {}
               break;
             }
           }
         }
-        q.push([sock, sid, cid, ev, m, false, ts]);
-        arm();
+        enq(cid);
       },
-      getStats: () => ({
-        enabled: active,
-        socketsWrapped: nSock,
-        wsFramesSeen: nSeen,
-        wsFramesDeferred: nDef,
-        wsFramesCoalesced: nCoal,
-        wsFramesBypassed: nByp,
-        focusDeferred: nFoc,
-        focusCancelledOnBlur: nFocC,
-      }),
+      getStats: () => {
+        const r: PlainObj = { enabled: active };
+        sp('socketsWrapped 4Seen 4Deferred 4Coalesced 4Bypassed focusDeferred focusCancelledOnBlur').forEach((k, i) => (r[k] = st[i]));
+        return r as unknown as HostAccelStats;
+      },
       destroy() {
         if (dead) return;
         dead = true;
         active = false;
-        drain((it) => it[0].readyState === 1, 1e9);
+        drain((it) => it[0][RS] === 1, 1e9);
         q.length = 0;
-        arm();
-        focusQ.clear();
-        fRaf = clrRaf(fRaf);
-        bRaf = clrRaf(bRaf);
-        frameSpent = 0;
-        for (const [l, w] of focusLive) {
-          origRem.call(win, FOC, w);
-          origAdd.call(win, FOC, l);
-        }
-        focusLive.clear();
+        clrRaf(bRaf);
+        clrRaf(lateFocRaf);
+        clrTm(lateBlurTm);
+        ([BLR, FOC] as const).forEach((t, f) => (clrH(f as 0 | 1), hLive[f]!.forEach((w, l) => (origRem.call(win, t, w), origAdd.call(win, t, l))), hLive[f]!.clear()));
         bind(origRem);
         restores.forEach((fn) => fn());
         if (win[HG] === handle) delete win[HG];
@@ -458,74 +515,89 @@ export function installHostAccel(enabled = true): HostAccelHandle {
     };
 
   if (isFn(OrigWS)) {
-    const fire = (sock: WebSocket, fn: EventListenerOrEventListenerObject, ev: MessageEvent): void => {
-        try {
-          if (isFn(fn)) fn.call(sock, ev);
-          else fn.handleEvent(ev);
-        } catch {}
+    const wsP = OrigWS.prototype,
+      defP = Object.defineProperty,
+      omD = Object.getOwnPropertyDescriptor(wsP, OM),
+      omGet = omD?.get,
+      omSet = omD?.set,
+      initSock = (s: AccelSocket, adopt?: boolean): AccelSocket => {
+        if (WS_S in s) return s;
+        const ex = adopt ? omGet?.call(s) : null,
+          sm: SubMap = new Map(),
+          g = new Map<string, GVal>(),
+          onMsg = ((ev: MessageEvent): void => ((win[HG] as InternalHandle | undefined)?._msg ?? disp)(s, ev)) as EventListener,
+          unadopt = (): void => {
+            if (s._a) {
+              s._a = false;
+              subEnd(origRem);
+              omSet?.call(s, s._m as WebSocket['onmessage']);
+              sm.forEach((o, f) => origAdd.call(s, MSG, f, o ? ONCE : undefined));
+              delete s[WS_S];
+            }
+          },
+          onEnd = (ev: Event): void => {
+            g.clear();
+            (win[HG] as InternalHandle | undefined)?._drop?.(s);
+            if (ev.type === CL) unadopt();
+          },
+          subEnd = (fn: AnyListenerFn): void => (fn.call(s, CL, onEnd), fn.call(s, 'error', onEnd));
+        s[WS_S] = sm;
+        s._a = !!adopt;
+        s._g = g;
+        s._m = isFn(ex) ? (ex as unknown as EventListener) : null;
+        st[0]++;
+        if (s._a) {
+          restores.push(unadopt);
+          omSet?.call(s, onMsg as unknown as WebSocket['onmessage']);
+        } else origAdd.call(s, MSG, onMsg);
+        subEnd(origAdd);
+        return s;
       },
-      rt = (): InternalHandle | undefined => win[HG] as InternalHandle | undefined;
-    class StreamWS extends OrigWS implements AccelSocket {
-      [WS_S]: SubMap = new Map();
-      _m: EventListener | null = null;
-      _g = new Map<string, 1 | 2>();
-
-      override get onmessage(): WebSocket['onmessage'] {
-        return this._m as WebSocket['onmessage'];
-      }
-      override set onmessage(v: WebSocket['onmessage']) {
-        this._m = isFn(v) ? (v as unknown as EventListener) : null;
-      }
-
-      _e(ev: MessageEvent): void {
-        if (this._m) fire(this, this._m, ev);
-        const sm = this[WS_S];
-        for (const [f, o] of [...sm]) {
-          if (!sm.has(f)) continue;
-          if (o) sm.delete(f);
-          fire(this, f, ev);
-        }
-      }
-
-      override send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
-        const m = parseMsg(data),
-          g = this._g;
+      origSend = patch(wsP, 'send', function (this: WebSocket, data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+        const s = WS_S in this ? (this as AccelSocket) : initSock(this as AccelSocket, true),
+          m = parseMsg(data),
+          g = s._g;
         if (m) {
-          const sid = m[SID];
-          if (m.type === 'start' && m.stream === true && isStr(m.procedure)) {
-            if (!g.delete(sid) && g.size > 511) g.delete(g.keys().next().value!);
-            g.set(sid, m.procedure.includes(SASU) ? 2 : 1);
-          } else if (m.type === 'cancel') {
+          const sid = m[SID] as string,
+            pr = m.procedure;
+          if (m.type === 'start') setG(g, sid, m.stream === true && isStr(pr) ? (pr.includes(SASU) ? 2 : 1) : 0);
+          else if (m.type === 'cancel') {
             g.delete(sid);
-            rt()?._drop?.(this, sid);
+            (win[HG] as InternalHandle | undefined)?._drop?.(s, sid);
           }
         }
-        super.send(data);
-      }
+        origSend.call(this, data);
+      }),
+      omP: PropertyDescriptor = {
+        ...omD,
+        configurable: true,
+        get(this: WebSocket): WebSocket['onmessage'] {
+          return WS_S in this ? ((this as AccelSocket)._m as WebSocket['onmessage']) : (omGet?.call(this) ?? null);
+        },
+        set(this: WebSocket, v: WebSocket['onmessage']) {
+          if (WS_S in this) (this as AccelSocket)._m = isFn(v) ? (v as unknown as EventListener) : null;
+          else omSet?.call(this, v);
+        },
+      };
 
+    if (omD?.configurable) {
+      defP(wsP, OM, omP);
+      restores.push(() => defP(wsP, OM, omD));
+    }
+
+    class StreamWS extends OrigWS {
       constructor(...args: ConstructorParameters<typeof WebSocket>) {
         super(...args);
-        nSock++;
-        const g = this._g,
-          onClose = (): void => {
-            g.clear();
-            rt()?._drop?.(this);
-          };
-        origAdd.call(this, MSG, ((ev: MessageEvent): void => {
-          const h = rt();
-          if (h?._msg) h._msg(this, ev);
-          else this._e(ev);
-        }) as EventListener);
-        origAdd.call(this, 'close', onClose);
-        origAdd.call(this, 'error', onClose);
+        initSock(this as unknown as AccelSocket);
       }
     }
-    patch(win, 'WebSocket', StreamWS);
+    defP(StreamWS.prototype, OM, omP);
+    patch(win, WS, StreamWS);
   }
 
   bind(origAdd);
   for (const k of sp('push8 replace8') as Array<'pushState' | 'replaceState'>) {
-    const base = patch(hist, k, function (this: History, ...args) {
+    const base = patch(history, k, function (this: History, ...args) {
       base.apply(this, args);
       checkRoute();
     });

@@ -25,6 +25,7 @@ import { createSwarmReader } from './swarm-reader';
 import { createUsageRollupReader } from './usage-rollup';
 
 const POLL_INTERVAL_MS = 4000;
+const FAST_POLL_INTERVAL_MS = 500;
 const RELOAD_DEBOUNCE_MS = 180;
 const MAX_BINDING_PAYLOAD_BYTES = 512 * 1024;
 const ENTRY_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -255,6 +256,23 @@ async function runWatch(): Promise<void> {
   let configSeq = 0;
   let configTimer: ReturnType<typeof setTimeout> | null = null;
   let runtimeTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearPollTimer = (): void => {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const schedulePoll = (): void => {
+    clearPollTimer();
+    if (shuttingDown) return;
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      void syncTargets();
+    }, attached.size === 0 ? FAST_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
+  };
 
   const detachTarget = (targetId: string): void => {
     const entry = attached.get(targetId);
@@ -264,6 +282,7 @@ async function runWatch(): Promise<void> {
     entry.mainExecutionContextId = null;
     for (const unsub of entry.unsubs) unsub();
     entry.session.close();
+    if (attached.size === 0 && !shuttingDown && !syncInFlight) schedulePoll();
   };
 
   const broadcastConfig = async (config: SlateConfig, excludeTargetId?: string): Promise<void> => {
@@ -442,6 +461,7 @@ async function runWatch(): Promise<void> {
       void 0;
     } finally {
       syncInFlight = false;
+      schedulePoll();
     }
   };
 
@@ -484,7 +504,6 @@ async function runWatch(): Promise<void> {
       void reloadRuntime();
     }, RELOAD_DEBOUNCE_MS);
   });
-  const pollTimer = setInterval(() => void syncTargets(), POLL_INTERVAL_MS);
   const warmupTimer = setTimeout(() => {
     if (!shuttingDown) void usageRollup.warmup({ rangeDays: 0 }).catch(() => void 0);
   }, 200);
@@ -492,7 +511,7 @@ async function runWatch(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     autoUpdater.stop();
-    clearInterval(pollTimer);
+    clearPollTimer();
     clearTimeout(warmupTimer);
     if (configTimer) clearTimeout(configTimer);
     if (runtimeTimer) clearTimeout(runtimeTimer);

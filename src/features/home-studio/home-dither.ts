@@ -18,45 +18,7 @@ const VERT_SRC = `#version 300 es
 void main(){gl_Position=vec4(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1,0,1);}`;
 
 const FRAG_SRC = `#version 300 es
-precision highp float;
-uniform sampler2D A;
-uniform vec4 U[18];
-out vec4 O;
-float H(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-vec2 G(vec2 p){float a=H(p)*6.283185;return vec2(cos(a),sin(a));}
-float N(vec2 p){
-vec2 i=floor(p+(p.x+p.y)*.3660254),a=p-i+(i.x+i.y)*.2113249,o=a.x>a.y?vec2(1,0):vec2(0,1),b=a-o+.2113249,c=a-1.+.4226497;
-vec3 h=max(.5-vec3(dot(a,a),dot(b,b),dot(c,c)),0.),n=h*h*h*h*vec3(dot(a,G(i)),dot(b,G(i+o)),dot(c,G(i+1.)));
-return dot(n,vec3(70.));
-}
-float F(vec2 p,int m){
-float v=0.,a=.55;
-for(int i=0;i<3;i++){if(i>=m)break;v+=a*N(p);p=mat2(1.6,-1.2,1.2,1.6)*p+vec2(7.3,4.1);a*=.48;}
-return v;
-}
-void main(){
-vec2 R=U[0].xy,D=vec2(R.x/R.y,1),px=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y);
-float s=floor(7.*U[0].z+.5),T=U[0].w,I=U[1].x,t=0.,r=0.,g,l;
-vec2 c=floor(px/s),v=clamp(fract(px/s),.04,.96),u=(c+.5)*s/R;
-vec2 p=mat2(.8,-.6,.6,.8)*((u-.5)*D*2.0);
-vec2 w=vec2(F(p+T*.035,2),F(p+vec2(5.2,1.3)-T*.028,2));
-l=clamp(smoothstep(-.16,.56,F(p+w*1.35+vec2(1.7,9.2)+T*.018,3)),0.,1.);
-float bn=fract(52.9829189*fract(dot(c,vec2(.06711056,.00583715))));
-int k=int(clamp(l*16.+(bn-.5)*2.2-1.1,0.,15.9));
-if(k<1){O=vec4(0);return;}
-for(int i=4;i<18;i++){
-g=T-U[i].z;vec2 d=(u-U[i].xy)*D;
-if(i<14){if(g>=0.&&g<.4){float a=1.-g/.4;a*=a*exp(-dot(d,d)/.0055);t+=a*.7;}}
-else if(U[i].w>0.&&g>=0.&&g<1.55){float a=1.-g/1.55,b=(length(d)-g*.72)/.085;a*=a*exp(-b*b);r+=a;}
-}
-t=min(t,1.);r=min(r,1.);
-if(k>6&&k<14)k=clamp(k+int(H(c)*4.)-1,7,13);
-float sw=.32+.68*(float(k)/15.);
-if(r>.08){g=floor(T*30.);if(H(c*1.37+g)<smoothstep(.08,.45,r))k=clamp(k+int(H(c+g)*5.)-2,1,15);}
-vec2 e=clamp(min(u,1.-u)*11.,0.,1.);
-l=mix(mix((U[1].y>.5?.18:.26)*(.55+.5*l),.54*sw,t),.92*sw,r)*texture(A,vec2((float(k)+v.x)/16.,v.y)).a*(1.-smoothstep(I*1.3-.35,I*1.3,length(u-.5)))*min(I*5.,1.)*sqrt(e.x*e.y);
-O=vec4(mix(U[2].xyz,U[3].xyz,min(t*.65+r*.95,1.))*l,l);
-}`;
+precision highp float;uniform sampler2D A;uniform vec4 U[18];out vec4 O;float H(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}vec2 G(vec2 p){float a=H(p)*6.283185;return vec2(cos(a),sin(a));}float N(vec2 p){vec2 i=floor(p+(p.x+p.y)*.3660254),a=p-i+(i.x+i.y)*.2113249,o=a.x>a.y?vec2(1,0):vec2(0,1),b=a-o+.2113249,c=a-1.+.4226497;vec3 h=max(.5-vec3(dot(a,a),dot(b,b),dot(c,c)),0.),n=h*h*h*h*vec3(dot(a,G(i)),dot(b,G(i+o)),dot(c,G(i+1.)));return dot(n,vec3(70.));}float F(vec2 p,int m){float v=0.,a=.55;for(int i=0;i<3;i++){if(i>=m)break;v+=a*N(p);p=mat2(1.6,-1.2,1.2,1.6)*p+vec2(7.3,4.1);a*=.48;}return v;}void main(){vec2 R=U[0].xy,D=vec2(R.x/R.y,1),px=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y);float s=floor(8.5*U[0].z+.5),T=U[0].w,I=U[1].x,t=0.,r=0.,tr=0.,g,l;vec2 c=floor(px/s),v=clamp(fract(px/s),.04,.96),u=(c+.5)*s/R,dp=vec2(0);for(int i=14;i<18;i++){g=T-U[i].z;if(U[i].w>0.&&g>=0.&&g<2.1){vec2 d=(u-U[i].xy)*D;float q0=length(d),ag=atan(d.y,d.x+1e-6),sd=U[i].z*3.1,lb=(sin(ag*7.+sd+g*2.1)*.042+cos(ag*4.-sd*1.7-g*1.3)*.03+sin(ag*10.+sd*.9)*.012)*smoothstep(0.,.14,q0),q=q0+lb,ph=q-g*.54,env=ph>0.?exp(-ph*ph/.0016):exp(ph*3.8)*smoothstep(0.,.04,q0),wv=cos(ph*30.)*(1.-smoothstep(0.,2.1,g))*env;r+=max(wv,0.)*1.12;tr+=max(-wv,0.);dp+=d/(q0+.001)*wv;}}r=min(r,1.);tr=min(tr,1.);vec2 p=mat2(.8,-.6,.6,.8)*((u-.5)*D*1.2-dp*.09),w=vec2(F(p+T*.035,2),F(p+vec2(5.2,1.3)-T*.028,2));l=clamp(smoothstep(-.16,.56,F(p+w*1.35+vec2(1.7,9.2)+T*.018,3)),0.,1.);float bn=fract(52.9829189*fract(dot(c,vec2(.06711056,.00583715))));if(int(clamp(l*16.+(bn-.5)*2.2-1.1,0.,15.9))>0){for(int i=4;i<14;i++){g=T-U[i].z;if(g>=0.&&g<.4){vec2 d=(u-U[i].xy)*D;float a=1.-g/.4;t+=a*a*exp(-dot(d,d)/.0055)*.7;}}}t=min(t,1.);float lw=clamp(l+r*1.05-tr*.38,0.,1.);int k=int(clamp(lw*16.+(bn-.5)*2.2-1.1,0.,15.9));if(k<1){O=vec4(0);return;}if(k>6&&k<14)k=clamp(k+int(H(c)*4.)-1,7,13);float sw=.32+.68*(float(k)/15.);if(r>.06){g=floor(T*30.);if(H(c*1.37+g)<smoothstep(.06,.42,r))k=clamp(k+int(H(c+g)*5.)-2,1,15);}vec2 e=clamp(min(u,1.-u)*11.,0.,1.);l=mix(mix((U[1].y>.5?.18:.26)*(.55+.5*lw),.54*sw,t),(U[1].y>.5?.54:.64)*sw,r)*texture(A,vec2((float(k)+v.x)/16.,v.y)).a*(1.-smoothstep(I*1.3-.35,I*1.3,length(u-.5)))*min(I*5.,1.)*sqrt(e.x*e.y);O=vec4(mix(U[2].xyz,U[3].xyz,min(t*.65,1.))*l,l);}`;
 
 const noopFn = (): void => {};
 const NOOP: HomeDitherHandle = {
@@ -229,7 +191,7 @@ export function mountHomeDither(
   const drawAt = (ts: number, force = false): void => {
     if (!ensureGl() || !gl) return;
     step(ts);
-    const fast = sim < 1.2 || sim - lastTrail < 0.45 || sim - lastRip < 1.65;
+    const fast = sim < 1.2 || sim - lastTrail < 0.45 || sim - lastRip < 2.15;
     if (!force && !fast && lastDraw && ts - lastDraw < 32) return;
     if (rectDirty || rectW <= 0 || rectH <= 0) syncRect();
     const dpr = min(devicePixelRatio || 1, 1.5);

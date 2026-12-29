@@ -68,7 +68,7 @@ export interface SlateRuntimeHandle {
   applyConfig(patch: Partial<SlateConfig>): SlateConfig;
   openOverlay(id: Exclude<OverlayId, null>): void;
   getActiveModules(): string[];
-  destroy(): void;
+  destroy(preserveHostAccel?: boolean): void;
 }
 
 let pendingBootCleanup: (() => void) | null = null;
@@ -209,7 +209,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       return existing;
     }
     try {
-      existing.destroy();
+      existing.destroy(true);
     } catch {
       void 0;
     }
@@ -382,6 +382,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
 
   document.addEventListener('visibilitychange', onVisibilityChange);
   (onFocus as unknown as Record<symbol, boolean>)[SLATE_FOCUS_EXEMPT] = true;
+  (onBlur as unknown as Record<symbol, boolean>)[SLATE_FOCUS_EXEMPT] = true;
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
 
@@ -414,7 +415,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       if (!destroyed) portal.open(id);
     },
     getActiveModules: () => registry.getActiveIds(),
-    destroy: () => {
+    destroy: (preserveHostAccel = false) => {
       if (destroyed) return;
       destroyed = true;
       if (resizeTimer !== null) {
@@ -438,7 +439,7 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
       chromeStyle.remove();
       overlaysStyle.remove();
       featuresStyle.remove();
-      hostAccel.destroy();
+      if (!preserveHostAccel) hostAccel.destroy();
       clearRootAttrs();
       configListeners.clear();
       themeListeners.clear();
@@ -456,10 +457,10 @@ export function bootSlateV2(initConfig?: Partial<SlateConfig>, codeHash?: string
 if (isAllowedHostUrl()) {
   const win = window as unknown as Record<string, unknown>;
   const init = win.__SLATE_V2_INIT__ as SlateInitPayload | undefined;
-  installHostAccel(init?.config?.perfGuard !== false);
   if (document.body) {
     bootSlateV2(init?.config, init?.codeHash);
   } else {
+    installHostAccel(init?.config?.perfGuard !== false);
     scheduleBootOnReady();
   }
 }
