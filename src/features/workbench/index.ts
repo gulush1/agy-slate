@@ -94,12 +94,22 @@ interface PermsSyncPlan {
   permToSet: HTMLElement[];
 }
 
+const qs = <T extends Element = HTMLElement>(s: string, r: ParentNode = document): T | null => r.querySelector<T>(s);
+const qsa = <T extends Element = HTMLElement>(s: string, r: ParentNode = document): NodeListOf<T> => r.querySelectorAll<T>(s);
+const ga = (e: Element, k: string): string | null => e.getAttribute(k);
+const sa = (e: Element, k: string, v = '1'): void => e.setAttribute(k, v);
+const ra = (e: Element, k: string): void => e.removeAttribute(k);
+const cl = <T extends Element = Element>(e: Element, s: string): T | null => e.closest<T>(s);
+const rect = (e: Element): DOMRect => e.getBoundingClientRect();
+const on = (t: EventTarget, k: string, fn: EventListener, o?: boolean | AddEventListenerOptions): void => t.addEventListener(k, fn, o);
+const off = (t: EventTarget, k: string, fn: EventListener, o?: boolean | EventListenerOptions): void => t.removeEventListener(k, fn, o);
+
 function foldLabel(lang: ResolvedLang, expanded: boolean, lineCount: number): string {
   return t(lang, expanded ? 'wb.fold' : 'wb.expand', { n: lineCount });
 }
 
 function resolveSidecarTargetOrigin(iframe: HTMLIFrameElement): string | null {
-  const raw = (iframe.getAttribute('src') ?? iframe.src ?? '').trim();
+  const raw = (ga(iframe, 'src') ?? iframe.src ?? '').trim();
   if (!raw) return null;
   try {
     const u = new URL(raw, location.href);
@@ -124,7 +134,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
     return true;
   }
-  return el.closest('[contenteditable="true"], [contenteditable=""], .monaco-editor') !== null;
+  return cl(el, '[contenteditable="true"], [contenteditable=""], .monaco-editor') !== null;
 }
 
 function prefersReducedMotion(): boolean {
@@ -132,20 +142,20 @@ function prefersReducedMotion(): boolean {
 }
 
 function findCodeParts(pre: HTMLElement): { card: HTMLElement; header: HTMLElement; body: HTMLElement } | null {
-  const card = pre.querySelector<HTMLElement>(':scope > div');
+  const card = qs(':scope > div', pre);
   if (!card || card.children.length < 2) return null;
   const header = card.firstElementChild;
   const body = header?.nextElementSibling ?? null;
   if (!(header instanceof HTMLElement) || !(body instanceof HTMLElement)) return null;
   const isHeader =
     header.classList.contains('border-b') ||
-    (header.classList.contains('justify-between') && header.querySelector('button') !== null);
+    (header.classList.contains('justify-between') && qs('button', header) !== null);
   if (!isHeader) return null;
   return { card, header, body };
 }
 
 function countCodeLines(body: HTMLElement): number {
-  const lines = body.querySelectorAll('.code-line');
+  const lines = qsa('.code-line', body);
   if (lines.length > 0) return lines.length;
   const text = body.textContent ?? '';
   if (!text) return 0;
@@ -158,11 +168,11 @@ function countCodeLines(body: HTMLElement): number {
 }
 
 function findStreamingTailPre(): HTMLElement | null {
-  const root = document.querySelector(HOST_SEL.conversationView) ?? document;
-  const containers = root.querySelectorAll<HTMLElement>(STREAM_CODE_SCOPE_SEL);
+  const root = qs(HOST_SEL.conversationView) ?? document;
+  const containers = qsa(STREAM_CODE_SCOPE_SEL, root);
   const lastContainer = containers[containers.length - 1];
   if (!lastContainer) return null;
-  const pres = lastContainer.querySelectorAll<HTMLElement>('pre');
+  const pres = qsa('pre', lastContainer);
   return pres[pres.length - 1] ?? null;
 }
 
@@ -182,13 +192,13 @@ function isOnlyOwnWorkbenchNodes(nodes: NodeList): boolean {
 
 function createForkSvg(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
+  sa(svg, 'viewBox', '0 0 24 24');
+  sa(svg, 'fill', 'none');
+  sa(svg, 'stroke', 'currentColor');
+  sa(svg, 'stroke-width', '2');
+  sa(svg, 'stroke-linecap', 'round');
+  sa(svg, 'stroke-linejoin', 'round');
+  sa(svg, 'aria-hidden', 'true');
   const circles: ReadonlyArray<readonly [string, string]> = [
     ['12', '18'],
     ['6', '6'],
@@ -198,48 +208,48 @@ function createForkSvg(): SVGSVGElement {
     const pair = circles[i];
     if (!pair) continue;
     const c = document.createElementNS(SVG_NS, 'circle');
-    c.setAttribute('cx', pair[0]);
-    c.setAttribute('cy', pair[1]);
-    c.setAttribute('r', '3');
+    sa(c, 'cx', pair[0]);
+    sa(c, 'cy', pair[1]);
+    sa(c, 'r', '3');
     svg.appendChild(c);
   }
   const p = document.createElementNS(SVG_NS, 'path');
-  p.setAttribute('d', 'M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9m6 3v3');
+  sa(p, 'd', 'M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9m6 3v3');
   svg.appendChild(p);
   return svg;
 }
 
 function resolveForkTitleHost(banner: HTMLElement): HTMLElement | null {
-  let cur = banner.closest<HTMLElement>('[data-pane-id]');
+  let cur = cl<HTMLElement>(banner, '[data-pane-id]');
   while (cur) {
-    const paneHost = cur.querySelector<HTMLElement>(TITLEBAR_HOST_SEL);
+    const paneHost = qs(TITLEBAR_HOST_SEL, cur);
     if (paneHost) return paneHost;
-    cur = cur.parentElement?.closest<HTMLElement>('[data-pane-id]') ?? null;
+    cur = cur.parentElement ? cl<HTMLElement>(cur.parentElement, '[data-pane-id]') : null;
   }
   const distinctPaneIds = new Set<string>();
-  const panes = document.querySelectorAll<HTMLElement>('[data-pane-id]');
+  const panes = qsa('[data-pane-id]');
   for (let i = 0; i < panes.length; i += 1) {
-    const id = panes[i]?.getAttribute('data-pane-id')?.trim();
+    const id = panes[i] ? ga(panes[i]!, 'data-pane-id')?.trim() : undefined;
     if (id) distinctPaneIds.add(id);
   }
   if (distinctPaneIds.size > 1) return null;
-  return document.querySelector<HTMLElement>(TITLEBAR_HOST_SEL);
+  return qs(TITLEBAR_HOST_SEL);
 }
 
 function targetIn(el: Element, selector: string): boolean {
-  return el.matches(selector) || el.closest(selector) !== null;
+  return el.matches(selector) || cl(el, selector) !== null;
 }
 
 function nodeTouches(node: Node, selector: string): boolean {
   if (!(node instanceof Element)) return false;
-  return node.matches(selector) || node.closest(selector) !== null || node.querySelector(selector) !== null;
+  return node.matches(selector) || cl(node, selector) !== null || qs(selector, node) !== null;
 }
 
 function nodeTouchesPre(node: Node): boolean {
   if (!(node instanceof Element)) return false;
   return (
     node.tagName === 'PRE' ||
-    node.closest('pre') !== null ||
+    cl(node, 'pre') !== null ||
     node.getElementsByTagName('pre').length > 0
   );
 }
@@ -269,7 +279,7 @@ function isOpenPopupElement(el: HTMLElement | null): el is HTMLElement {
   ) {
     return false;
   }
-  return el.closest('.hidden, [hidden], [inert], [aria-hidden="true"], [data-ending-style]') === null;
+  return cl(el, '.hidden, [hidden], [inert], [aria-hidden="true"], [data-ending-style]') === null;
 }
 
 export function createWorkbenchModule(): SlateModule {
@@ -316,7 +326,7 @@ export function createWorkbenchModule(): SlateModule {
     }
     if (glideAbortListening) {
       for (const ev of GLIDE_ABORT_EVENTS) {
-        window.removeEventListener(ev, stopGlide, true);
+        off(window, ev, stopGlide, true);
       }
       glideAbortListening = false;
     }
@@ -326,7 +336,7 @@ export function createWorkbenchModule(): SlateModule {
     if (glideAbortListening) return;
     glideAbortListening = true;
     for (const ev of GLIDE_ABORT_EVENTS) {
-      window.addEventListener(ev, stopGlide, { capture: true, passive: true });
+      on(window, ev, stopGlide, { capture: true, passive: true });
     }
   };
 
@@ -336,7 +346,7 @@ export function createWorkbenchModule(): SlateModule {
 
   const readSidecarSnapshot = (): SidecarSnapshot | null => {
     if (!ctx || !mounted) return null;
-    const iframes = Array.from(document.querySelectorAll<HTMLIFrameElement>(SIDECAR_IFRAME_SEL));
+    const iframes = Array.from(qsa<HTMLIFrameElement>(SIDECAR_IFRAME_SEL));
     if (iframes.length === 0) return null;
     const isLight = ctx.isLightTheme();
     const cfg = ctx.getConfig();
@@ -398,7 +408,7 @@ export function createWorkbenchModule(): SlateModule {
   const pruneIframeListeners = (): void => {
     for (const [iframe, onLoad] of Array.from(iframeListeners.entries())) {
       if (!iframe.isConnected) {
-        iframe.removeEventListener('load', onLoad);
+        off(iframe, 'load', onLoad);
         iframeListeners.delete(iframe);
       }
     }
@@ -423,7 +433,7 @@ export function createWorkbenchModule(): SlateModule {
                 postThemeToIframe(iframe, latest, true);
               }
             };
-            iframe.addEventListener('load', onLoad);
+            on(iframe, 'load', onLoad);
             iframeListeners.set(iframe, onLoad);
           }
           postThemeToIframe(iframe, snap, force);
@@ -437,12 +447,12 @@ export function createWorkbenchModule(): SlateModule {
     const streaming = isHostStreaming();
     cachedStreaming = streaming;
     const tailPre = streaming ? findStreamingTailPre() : null;
-    const scopes = document.querySelectorAll<HTMLElement>(CODE_SCOPE_SEL);
+    const scopes = qsa(CODE_SCOPE_SEL);
     const out: CodeFoldCandidate[] = [];
     for (let i = 0; i < scopes.length; i += 1) {
       const scope = scopes[i];
       if (!scope) continue;
-      const pres = scope.querySelectorAll<HTMLElement>('pre');
+      const pres = qsa('pre', scope);
       for (let j = 0; j < pres.length; j += 1) {
         const pre = pres[j];
         if (!pre || processedPres.has(pre)) continue;
@@ -482,38 +492,38 @@ export function createWorkbenchModule(): SlateModule {
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
       if (!item || !item.card.isConnected || !item.header.isConnected) continue;
-      if (item.header.querySelector(`.${CODE_FOLD_BTN_CLASS}`)) continue;
-      item.header.setAttribute(ATTR_CODE_STICKY, '1');
+      if (qs(`.${CODE_FOLD_BTN_CLASS}`, item.header)) continue;
+      sa(item.header, ATTR_CODE_STICKY);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = CODE_FOLD_BTN_CLASS;
-      btn.setAttribute('aria-expanded', 'true');
+      sa(btn, 'aria-expanded', 'true');
       btn.textContent = foldLabel(lang, true, item.lineCount);
       const onClick = (ev: MouseEvent): void => {
         ev.preventDefault();
         ev.stopPropagation();
         if (!ctx) return;
-        const isFolded = item.card.getAttribute(ATTR_CODE_FOLDED) === '1';
+        const isFolded = ga(item.card, ATTR_CODE_FOLDED) === '1';
         const nextFolded = !isFolded;
         if (nextFolded) {
-          const vp = document.querySelector<HTMLElement>(HOST_SEL.autoscrollViewport);
-          const vpTopBefore = vp ? vp.getBoundingClientRect().top : 0;
-          const cardTopBefore = item.card.getBoundingClientRect().top;
+          const vp = qs(HOST_SEL.autoscrollViewport);
+          const vpTopBefore = vp ? rect(vp).top : 0;
+          const cardTopBefore = rect(item.card).top;
           const scrollTopBefore = vp ? vp.scrollTop : 0;
-          item.card.setAttribute(ATTR_CODE_FOLDED, '1');
-          btn.setAttribute('aria-expanded', 'false');
+          sa(item.card, ATTR_CODE_FOLDED);
+          sa(btn, 'aria-expanded', 'false');
           btn.textContent = foldLabel(ctx.getLanguage(), false, item.lineCount);
           if (vp && cardTopBefore < vpTopBefore) {
             vp.scrollTop = Math.max(0, scrollTopBefore + (cardTopBefore - vpTopBefore));
           }
         } else {
-          item.card.removeAttribute(ATTR_CODE_FOLDED);
-          btn.setAttribute('aria-expanded', 'true');
+          ra(item.card, ATTR_CODE_FOLDED);
+          sa(btn, 'aria-expanded', 'true');
           btn.textContent = foldLabel(ctx.getLanguage(), true, item.lineCount);
         }
       };
-      btn.addEventListener('click', onClick);
-      const existingBtnParent = item.header.querySelector('button')?.parentElement ?? null;
+      on(btn, 'click', onClick as EventListener);
+      const existingBtnParent = qs('button', item.header)?.parentElement ?? null;
       if (existingBtnParent && existingBtnParent !== item.header) {
         existingBtnParent.insertBefore(btn, existingBtnParent.firstChild);
       } else {
@@ -552,7 +562,7 @@ export function createWorkbenchModule(): SlateModule {
       scheduleCodeFoldScan();
       return;
     }
-    const streamingActive = cachedStreaming || document.querySelector(DOM_STREAMING_SEL) !== null;
+    const streamingActive = cachedStreaming || qs(DOM_STREAMING_SEL) !== null;
     if (!streamingActive) {
       clearCodeThrottleTimer();
       scheduleCodeFoldScan();
@@ -576,7 +586,7 @@ export function createWorkbenchModule(): SlateModule {
     lastLang = lang;
     for (const rec of foldRecords) {
       if (!rec.btn.isConnected) continue;
-      const expanded = rec.card.getAttribute(ATTR_CODE_FOLDED) !== '1';
+      const expanded = ga(rec.card, ATTR_CODE_FOLDED) !== '1';
       rec.btn.textContent = foldLabel(lang, expanded, rec.lineCount);
     }
   };
@@ -590,10 +600,10 @@ export function createWorkbenchModule(): SlateModule {
     const permToClear: HTMLElement[] = [];
     const permToSet: HTMLElement[] = [];
 
-    const staleSep = document.querySelectorAll<HTMLElement>(`[${ATTR_HIDE_SEP}]`);
-    const rawPanel = document.querySelector<HTMLElement>(HOST_SEL.modelSelectorPanel);
+    const staleSep = qsa(`[${ATTR_HIDE_SEP}]`);
+    const rawPanel = qs(HOST_SEL.modelSelectorPanel);
     const panel = isOpenPopupElement(rawPanel) ? rawPanel : null;
-    const usage = panel?.querySelector<HTMLElement>(MODEL_VIEW_USAGE_SEL) ?? null;
+    const usage = panel ? qs(MODEL_VIEW_USAGE_SEL, panel) : null;
     const hideTargets = new Set<HTMLElement>();
     let cur: HTMLElement | null = usage;
     for (let hop = 0; hop <= 3 && cur && cur !== panel; hop += 1) {
@@ -608,7 +618,7 @@ export function createWorkbenchModule(): SlateModule {
       cur = cur.parentElement;
     }
     if (panel) {
-      const seps = panel.querySelectorAll<HTMLElement>('[role="separator"]');
+      const seps = qsa('[role="separator"]', panel);
       for (let i = 0; i < seps.length; i += 1) {
         const sep = seps[i];
         if (!sep || hideTargets.has(sep)) continue;
@@ -623,7 +633,7 @@ export function createWorkbenchModule(): SlateModule {
                 !sib.classList.contains('hidden') &&
                 sib.style.display !== 'none')) &&
             getComputedStyle(sib).display !== 'none' &&
-            sib.getBoundingClientRect().height > 0.5
+            rect(sib).height > 0.5
           ) {
             hasVisibleNext = true;
             break;
@@ -642,12 +652,12 @@ export function createWorkbenchModule(): SlateModule {
       }
     }
     for (const el of hideTargets) {
-      if (el.getAttribute(ATTR_HIDE_SEP) !== '1') {
+      if (ga(el, ATTR_HIDE_SEP) !== '1') {
         sepToSet.push(el);
       }
     }
 
-    const spans = document.querySelectorAll<HTMLElement>(MODEL_TRIGGER_EFFORT_SPAN_SEL);
+    const spans = qsa(MODEL_TRIGGER_EFFORT_SPAN_SEL);
     const activeEffort = new Set<HTMLElement>();
     const clearedEffort = new Set<HTMLElement>();
     for (let i = 0; i < spans.length; i += 1) {
@@ -656,7 +666,7 @@ export function createWorkbenchModule(): SlateModule {
       const tone = resolveEffortTone(span.textContent ?? '');
       if (tone) {
         activeEffort.add(span);
-        if (span.getAttribute(ATTR_EFFORT) !== tone) {
+        if (ga(span, ATTR_EFFORT) !== tone) {
           effortToSet.push({ el: span, tone });
         }
       } else if (span.hasAttribute(ATTR_EFFORT)) {
@@ -664,7 +674,7 @@ export function createWorkbenchModule(): SlateModule {
         effortToClear.push(span);
       }
     }
-    const stampedEffort = document.querySelectorAll<HTMLElement>(`[${ATTR_EFFORT}]`);
+    const stampedEffort = qsa(`[${ATTR_EFFORT}]`);
     for (let i = 0; i < stampedEffort.length; i += 1) {
       const el = stampedEffort[i];
       if (el && !activeEffort.has(el) && !clearedEffort.has(el)) {
@@ -672,18 +682,18 @@ export function createWorkbenchModule(): SlateModule {
       }
     }
 
-    const menu = document.querySelector<HTMLElement>(HOST_SEL.permissionsMenu);
+    const menu = qs(HOST_SEL.permissionsMenu);
     if (menu) {
-      const options = menu.querySelectorAll<HTMLElement>(PERM_OPTION_SEL);
+      const options = qsa(PERM_OPTION_SEL, menu);
       for (let i = 0; i < options.length; i += 1) {
         const opt = options[i];
         if (!opt) continue;
         const selected =
-          opt.getAttribute('aria-checked') === 'true' ||
-          opt.getAttribute('aria-selected') === 'true' ||
-          opt.getAttribute('data-selected') === 'true';
+          ga(opt, 'aria-checked') === 'true' ||
+          ga(opt, 'aria-selected') === 'true' ||
+          ga(opt, 'data-selected') === 'true';
         if (selected) {
-          if (opt.getAttribute(ATTR_PERM_SELECTED) !== '1') {
+          if (ga(opt, ATTR_PERM_SELECTED) !== '1') {
             permToSet.push(opt);
           }
         } else if (opt.hasAttribute(ATTR_PERM_SELECTED)) {
@@ -704,17 +714,17 @@ export function createWorkbenchModule(): SlateModule {
 
   const applyPermissionsPlan = (plan: PermsSyncPlan | null): void => {
     if (!mounted || !plan) return;
-    for (const el of plan.sepToClear) el.removeAttribute(ATTR_HIDE_SEP);
+    for (const el of plan.sepToClear) ra(el, ATTR_HIDE_SEP);
     for (const el of plan.sepToSet) {
-      if (el.isConnected) el.setAttribute(ATTR_HIDE_SEP, '1');
+      if (el.isConnected) sa(el, ATTR_HIDE_SEP);
     }
-    for (const el of plan.effortToClear) el.removeAttribute(ATTR_EFFORT);
+    for (const el of plan.effortToClear) ra(el, ATTR_EFFORT);
     for (const item of plan.effortToSet) {
-      if (item.el.isConnected) item.el.setAttribute(ATTR_EFFORT, item.tone);
+      if (item.el.isConnected) sa(item.el, ATTR_EFFORT, item.tone);
     }
-    for (const el of plan.permToClear) el.removeAttribute(ATTR_PERM_SELECTED);
+    for (const el of plan.permToClear) ra(el, ATTR_PERM_SELECTED);
     for (const el of plan.permToSet) {
-      if (el.isConnected) el.setAttribute(ATTR_PERM_SELECTED, '1');
+      if (el.isConnected) sa(el, ATTR_PERM_SELECTED);
     }
   };
 
@@ -733,7 +743,7 @@ export function createWorkbenchModule(): SlateModule {
       sonarTimer = null;
     }
     if (activeSonarEl) {
-      activeSonarEl.removeAttribute(ATTR_SONAR);
+      ra(activeSonarEl, ATTR_SONAR);
       activeSonarEl = null;
     }
   };
@@ -741,10 +751,10 @@ export function createWorkbenchModule(): SlateModule {
   const pulseSonar = (el: HTMLElement): void => {
     clearSonar();
     activeSonarEl = el;
-    el.setAttribute(ATTR_SONAR, '1');
+    sa(el, ATTR_SONAR);
     sonarTimer = setTimeout(() => {
       if (activeSonarEl === el) {
-        el.removeAttribute(ATTR_SONAR);
+        ra(el, ATTR_SONAR);
         activeSonarEl = null;
       }
       sonarTimer = null;
@@ -752,20 +762,20 @@ export function createWorkbenchModule(): SlateModule {
   };
 
   const handleTurnJump = (direction: 'up' | 'down'): boolean => {
-    const vp = document.querySelector<HTMLElement>(HOST_SEL.autoscrollViewport);
+    const vp = qs(HOST_SEL.autoscrollViewport);
     if (!vp) return false;
-    let turns = Array.from(vp.querySelectorAll<HTMLElement>(TURN_PRIMARY_SEL));
+    let turns = Array.from(qsa(TURN_PRIMARY_SEL, vp));
     if (turns.length === 0) {
-      turns = Array.from(vp.querySelectorAll<HTMLElement>(HOST_SEL.userBubble));
+      turns = Array.from(qsa(HOST_SEL.userBubble, vp));
     }
     if (turns.length === 0) return false;
-    const vpRect = vp.getBoundingClientRect();
+    const vpRect = rect(vp);
     let target: HTMLElement | null = null;
     if (direction === 'up') {
       for (let i = turns.length - 1; i >= 0; i -= 1) {
         const turn = turns[i];
         if (!turn) continue;
-        if (turn.getBoundingClientRect().top < vpRect.top - 8) {
+        if (rect(turn).top < vpRect.top - 8) {
           target = turn;
           break;
         }
@@ -774,14 +784,14 @@ export function createWorkbenchModule(): SlateModule {
       for (let i = 0; i < turns.length; i += 1) {
         const turn = turns[i];
         if (!turn) continue;
-        if (turn.getBoundingClientRect().top > vpRect.top + 32) {
+        if (rect(turn).top > vpRect.top + 32) {
           target = turn;
           break;
         }
       }
     }
     if (!target) return false;
-    const targetRect = target.getBoundingClientRect();
+    const targetRect = rect(target);
     const top = Math.max(0, vp.scrollTop + (targetRect.top - vpRect.top) - 16);
     vp.scrollTo({
       top,
@@ -838,9 +848,9 @@ export function createWorkbenchModule(): SlateModule {
 
   const onCaptureClick = (ev: MouseEvent): void => {
     if (!mounted || !(ev.target instanceof Element)) return;
-    const scrollBtn = ev.target.closest(SCROLL_BOTTOM_SEL);
+    const scrollBtn = cl(ev.target, SCROLL_BOTTOM_SEL);
     if (scrollBtn) {
-      const vp = document.querySelector<HTMLElement>(HOST_SEL.autoscrollViewport);
+      const vp = qs(HOST_SEL.autoscrollViewport);
       if (vp) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -848,20 +858,20 @@ export function createWorkbenchModule(): SlateModule {
       }
       return;
     }
-    const queuedBtn = ev.target.closest(QUEUED_BTN_SEL);
+    const queuedBtn = cl(ev.target, QUEUED_BTN_SEL);
     if (queuedBtn) {
       const existing = queuedTimers.get(queuedBtn);
       if (existing !== undefined) {
         clearTimeout(existing);
       }
-      queuedBtn.setAttribute(ATTR_QUEUED_ACT, '1');
+      sa(queuedBtn, ATTR_QUEUED_ACT);
       const timer = setTimeout(() => {
-        queuedBtn.removeAttribute(ATTR_QUEUED_ACT);
+        ra(queuedBtn, ATTR_QUEUED_ACT);
         queuedTimers.delete(queuedBtn);
       }, QUEUED_FLASH_MS);
       queuedTimers.set(queuedBtn, timer);
     }
-    if (ev.target.closest(MODEL_POPUP_CLICK_SEL)) {
+    if (cl(ev.target, MODEL_POPUP_CLICK_SEL)) {
       if (effortClickTimer !== null) {
         clearTimeout(effortClickTimer);
       }
@@ -874,31 +884,31 @@ export function createWorkbenchModule(): SlateModule {
 
   const syncForkPills = (): void => {
     if (!mounted) return;
-    const banners = document.querySelectorAll<HTMLElement>(FORK_BANNER_SEL);
+    const banners = qsa(FORK_BANNER_SEL);
     const activeHosts = new Set<HTMLElement>();
     const activeBanners = new Set<HTMLElement>();
     for (let i = 0; i < banners.length; i += 1) {
       const banner = banners[i];
       if (!banner) continue;
-      const isDeleted = banner.getAttribute('data-testid') === 'fork-banner-deleted-parent';
-      if (!isDeleted && !banner.querySelector('span.shrink-0.select-none')) continue;
-      const nativeBtn = isDeleted ? null : banner.querySelector<HTMLButtonElement>('button');
+      const isDeleted = ga(banner, 'data-testid') === 'fork-banner-deleted-parent';
+      if (!isDeleted && !qs('span.shrink-0.select-none', banner)) continue;
+      const nativeBtn = isDeleted ? null : qs<HTMLButtonElement>('button', banner);
       const label = (
-        nativeBtn?.querySelector('span.truncate')?.textContent ??
-        banner.querySelector('span.truncate')?.textContent ??
+        (nativeBtn ? qs('span.truncate', nativeBtn)?.textContent : null) ??
+        qs('span.truncate', banner)?.textContent ??
         ''
       ).trim();
       if (!label) continue;
       const host = resolveForkTitleHost(banner);
       if (!host) continue;
-      const prefix = (banner.querySelector('span.shrink-0.select-none')?.textContent ?? '').trim();
-      const tooltip = (nativeBtn?.getAttribute('title') || (prefix ? `${prefix} ${label}` : label)).trim();
+      const prefix = (qs('span.shrink-0.select-none', banner)?.textContent ?? '').trim();
+      const tooltip = ((nativeBtn ? ga(nativeBtn, 'title') : null) || (prefix ? `${prefix} ${label}` : label)).trim();
       const clickTarget = isDeleted ? null : (nativeBtn ?? banner);
       const sig = `${isDeleted ? '1' : '0'}|${label}|${tooltip}`;
       activeHosts.add(host);
       activeBanners.add(banner);
-      if (banner.getAttribute(ATTR_FORK_HIDDEN) !== '1') {
-        banner.setAttribute(ATTR_FORK_HIDDEN, '1');
+      if (ga(banner, ATTR_FORK_HIDDEN) !== '1') {
+        sa(banner, ATTR_FORK_HIDDEN);
       }
       const existing = forkPills.get(host);
       if (existing && existing.pill.isConnected && existing.pill.parentElement === host) {
@@ -926,10 +936,10 @@ export function createWorkbenchModule(): SlateModule {
       labelEl.textContent = label;
       pill.appendChild(labelEl);
       const record = { pill, labelEl, target: clickTarget, sig };
-      pill.addEventListener('pointerdown', (ev) => {
+      on(pill, 'pointerdown', (ev) => {
         ev.stopPropagation();
       });
-      pill.addEventListener('click', (ev) => {
+      on(pill, 'click', (ev) => {
         ev.stopPropagation();
         if (record.target && record.target.isConnected) {
           record.target.click();
@@ -938,8 +948,8 @@ export function createWorkbenchModule(): SlateModule {
       host.appendChild(pill);
       forkPills.set(host, record);
     }
-    document.querySelectorAll<HTMLElement>(`[${ATTR_FORK_HIDDEN}]`).forEach((el) => {
-      if (!activeBanners.has(el)) el.removeAttribute(ATTR_FORK_HIDDEN);
+    qsa(`[${ATTR_FORK_HIDDEN}]`).forEach((el) => {
+      if (!activeBanners.has(el)) ra(el, ATTR_FORK_HIDDEN);
     });
     for (const [host, rec] of Array.from(forkPills.entries())) {
       if (!activeHosts.has(host) || !host.isConnected) {
@@ -1190,8 +1200,8 @@ export function createWorkbenchModule(): SlateModule {
         }
         syncFoldLabels();
       });
-      window.addEventListener('keydown', onKeyDown);
-      document.addEventListener('click', onCaptureClick, true);
+      on(window, 'keydown', onKeyDown as EventListener);
+      on(document, 'click', onCaptureClick as EventListener, true);
     },
 
     update(config: SlateConfig): void {
@@ -1226,8 +1236,8 @@ export function createWorkbenchModule(): SlateModule {
       cachedSidecarKey = '';
       cachedSidecarVars = null;
       cachedSidecarSig = '';
-      window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('click', onCaptureClick, true);
+      off(window, 'keydown', onKeyDown as EventListener);
+      off(document, 'click', onCaptureClick as EventListener, true);
       stopGlide();
       clearSonar();
       if (effortClickTimer !== null) {
@@ -1236,25 +1246,25 @@ export function createWorkbenchModule(): SlateModule {
       }
       for (const [el, timer] of Array.from(queuedTimers.entries())) {
         clearTimeout(timer);
-        el.removeAttribute(ATTR_QUEUED_ACT);
+        ra(el, ATTR_QUEUED_ACT);
       }
       queuedTimers.clear();
       for (const [iframe, onLoad] of Array.from(iframeListeners.entries())) {
-        iframe.removeEventListener('load', onLoad);
+        off(iframe, 'load', onLoad);
       }
       iframeListeners.clear();
       iframeSigs = new WeakMap<HTMLIFrameElement, string>();
       for (const rec of Array.from(foldRecords)) {
         rec.btn.remove();
-        rec.header.removeAttribute(ATTR_CODE_STICKY);
-        rec.card.removeAttribute(ATTR_CODE_FOLDED);
+        ra(rec.header, ATTR_CODE_STICKY);
+        ra(rec.card, ATTR_CODE_FOLDED);
       }
       foldRecords.clear();
       for (const rec of Array.from(forkPills.values())) {
         rec.pill.remove();
       }
       forkPills.clear();
-      document.querySelectorAll(`.${CODE_FOLD_BTN_CLASS},.${FORK_PILL_CLASS}`).forEach((el) => el.remove());
+      qsa(`.${CODE_FOLD_BTN_CLASS},.${FORK_PILL_CLASS}`).forEach((el) => el.remove());
       for (const attr of [
         ATTR_CODE_STICKY,
         ATTR_CODE_FOLDED,
@@ -1265,7 +1275,7 @@ export function createWorkbenchModule(): SlateModule {
         ATTR_SONAR,
         ATTR_FORK_HIDDEN,
       ]) {
-        document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+        qsa(`[${attr}]`).forEach((el) => ra(el, attr));
       }
       processedPres = new WeakSet<HTMLElement>();
       lastDensity = null;
