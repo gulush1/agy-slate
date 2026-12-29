@@ -185,24 +185,45 @@ const TOOL_RULES: readonly (readonly [RegExp, string, string, string, number])[]
   [/memory_save/, 'Saving', 'Saved', 'memory', 4],
 ];
 
-const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+const W = window;
+const D = document;
+const isArr = Array.isArray;
+const ws = (): WeakSet<Element> => new WeakSet<Element>();
+const lc = (s: string): string => s.toLowerCase();
+const ic = (e: Element): boolean => e.isConnected;
+const isEl = (n: unknown): n is Element => n instanceof Element;
+const isHtml = (n: unknown): n is HTMLElement => n instanceof HTMLElement;
+const qs = <T extends Element = HTMLElement>(r: ParentNode, s: string): T | null => r.querySelector<T>(s);
+const qsa = <T extends Element = HTMLElement>(r: ParentNode, s: string): NodeListOf<T> => r.querySelectorAll<T>(s);
+const ga = (e: Element, a: string): string | null => e.getAttribute(a);
+const sa = (e: Element, a: string, v: string): void => e.setAttribute(a, v);
+const ha = (e: Element, a: string): boolean => e.hasAttribute(a);
+const ra = (e: Element, a: string): void => e.removeAttribute(a);
+const hc = (e: Element, c: string): boolean => e.classList.contains(c);
+const mt = (e: Element, s: string): boolean => e.matches(s);
+const clst = <T extends Element = Element>(e: Element, s: string): T | null => e.closest<T>(s);
+const pe = (n: Node): HTMLElement | null => n.parentElement;
+const on = (e: EventTarget, ev: string, fn: EventListener): void => e.addEventListener(ev, fn);
+const off = (e: EventTarget, ev: string, fn: EventListener): void => e.removeEventListener(ev, fn);
+
+const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !isArr(v);
 const asRec = (v: unknown): Rec | null => (isRecord(v) ? v : null);
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim();
 const textOf = (el: Element): string => (el.textContent ?? '').trim();
 const isSfx = (name: string, tail: string): boolean => name === tail || name.endsWith(`_${tail}`);
 const mkTc = (label: string, readFile = '', isNoisyBoard = false): ParsedToolCall => ({ label, readFile, isNoisyBoard });
-const hitsSel = (el: Element | null, sel: string): boolean => !!el && (el.matches(sel) || el.closest(sel) !== null);
+const hitsSel = (el: Element | null, sel: string): boolean => !!el && (mt(el, sel) || clst(el, sel) !== null);
 const setAttrs = (el: Element, attrs: Record<string, string>): void => {
-  for (const k in attrs) el.setAttribute(k, attrs[k]!);
+  for (const k in attrs) sa(el, k, attrs[k]!);
 };
-const syncFlagAttr = (el: Element, attr: string, on: boolean): void => {
-  if (on) {
-    if (el.getAttribute(attr) !== '1') el.setAttribute(attr, '1');
-  } else if (el.hasAttribute(attr)) el.removeAttribute(attr);
+const syncFlagAttr = (el: Element, attr: string, onFlag: boolean): void => {
+  if (onFlag) {
+    if (ga(el, attr) !== '1') sa(el, attr, '1');
+  } else if (ha(el, attr)) ra(el, attr);
 };
 const mkEl = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
-  const el = document.createElement(tag);
+  const el = D.createElement(tag);
   if (cls) el.className = cls;
   if (text) el.textContent = text;
   return el;
@@ -277,7 +298,7 @@ function findToolGroupSteps(toolGroup: HTMLElement): readonly unknown[] | null {
   let fiber = getReactFiber(toolGroup) as FiberNodeLike | null;
   for (let hop = 0; hop < MAX_FIBER_HOPS && fiber; hop += 1) {
     const steps = fiber.memoizedProps?.steps;
-    if (Array.isArray(steps)) return steps;
+    if (isArr(steps)) return steps;
     fiber = fiber.return ?? null;
   }
   return null;
@@ -404,7 +425,7 @@ function parseStepArguments(value: unknown): Rec | null {
 function extractCommandFromArgs(args: Rec): string {
   const direct = rf(args, K_CMD);
   if (direct) return direct;
-  const batch = Array.isArray(args.commands) ? args.commands : Array.isArray(args.calls) ? args.calls : null;
+  const batch = isArr(args.commands) ? args.commands : isArr(args.calls) ? args.calls : null;
   const first = batch?.[0];
   return typeof first === 'string' ? first.trim() : isRecord(first) ? rf(first, K_CMD_BATCH) : '';
 }
@@ -436,8 +457,8 @@ function joinTitleSegments(segments: readonly string[]): string {
 }
 
 const isDisjoint = (a: string, b: string): boolean => {
-  const al = a.toLowerCase();
-  const bl = b.toLowerCase();
+  const al = lc(a);
+  const bl = lc(b);
   return !al.includes(bl) && !bl.includes(al);
 };
 
@@ -448,7 +469,7 @@ function parseFromStepRenderInfo(renderInfo: Rec): { label: string; file: string
   let firstFile = '';
   let fileCount = 0;
 
-  if (Array.isArray(renderInfo.titleParts)) {
+  if (isArr(renderInfo.titleParts)) {
     for (const entry of renderInfo.titleParts) {
       const er = asRec(entry);
       if (!er) continue;
@@ -481,7 +502,7 @@ function parseFromStepRenderInfo(renderInfo: Rec): { label: string; file: string
   const uniq: string[] = [];
   for (const raw of segments) {
     const seg = raw.trim();
-    const key = seg.toLowerCase();
+    const key = lc(seg);
     if (seg && !seen.has(key)) {
       seen.add(key);
       uniq.push(seg);
@@ -513,7 +534,8 @@ function parseFromStepRenderInfo(renderInfo: Rec): { label: string; file: string
 
 function extractRawToolName(rawStep: Rec): string {
   const { meta, val } = unwrapStep(rawStep);
-  for (const c of [meta && asRec(meta.toolCall), asRec(rawStep.toolCall), val && asRec(val.toolCall)]) {
+  for (const o of [meta, rawStep, val]) {
+    const c = o && asRec(o.toolCall);
     const n = c && rf(c, K_TC_NAME);
     if (n) return n;
   }
@@ -529,13 +551,13 @@ function extractRawToolName(rawStep: Rec): string {
 
 function parseFromToolCall(rawStep: Rec, isRunning: boolean): ParsedToolCall | null {
   const { meta, val, tc } = unwrapStep(rawStep);
-  let shortName = extractRawToolName(rawStep).replace(/^default_api:/i, '').trim().toLowerCase();
+  let shortName = lc(extractRawToolName(rawStep).replace(/^default_api:/i, '').trim());
   let args = parseStepArguments(getRawArgs(tc) ?? getRawArgs(val) ?? getRawArgs(meta, false) ?? getRawArgs(rawStep, false));
   if (isSfx(shortName, 'call_mcp_tool') && args) {
     const mcpTool = rf(args, K_MCP_TOOL);
     const mcpServer = rf(args, K_MCP_SERVER);
     const nested = parseStepArguments(args.Arguments ?? args.arguments ?? args.input ?? args.args);
-    if (mcpTool) shortName = (mcpServer ? `mcp_${mcpServer}_${mcpTool}` : mcpTool).toLowerCase();
+    if (mcpTool) shortName = lc(mcpServer ? `mcp_${mcpServer}_${mcpTool}` : mcpTool);
     if (nested) args = { ...args, ...nested };
   }
 
@@ -593,24 +615,25 @@ function describeSingleStep(rawStep: Rec): ParsedStepInfo | null {
   const stepCase = stepObj ? str(stepObj.case) : '';
   if (stepCase === 'plannerResponse' || stepCase === 'userInput') return null;
   const isRunning = rawStep.status === STEP_STATUS_RUNNING;
-  const toolIsNoisyBoard = /(?:^|:|_)(?:read_board|swarm_wait)$/.test(extractRawToolName(rawStep).toLowerCase());
+  const toolIsNoisyBoard = /(?:^|:|_)(?:read_board|swarm_wait)$/.test(lc(extractRawToolName(rawStep)));
+  const mk = (label: string, readFile = '', isNoisyBoard = false): ParsedStepInfo => ({
+    label,
+    isRunning,
+    isNoisyBoard,
+    readFile,
+  });
 
   const renderInfo = extractStepRenderInfo(rawStep);
   if (renderInfo) {
     const ri = parseFromStepRenderInfo(renderInfo);
     if (ri.label && !isGenericToolGroupLabel(ri.label) && !BARE_TOOL_NAME_RE.test(ri.label)) {
-      return {
-        label: ri.label,
-        isRunning,
-        isNoisyBoard: toolIsNoisyBoard || BOARD_READ_LABEL_RE.test(ri.label),
-        readFile: ri.isPureRead ? ri.file : '',
-      };
+      return mk(ri.label, ri.isPureRead ? ri.file : '', toolIsNoisyBoard || BOARD_READ_LABEL_RE.test(ri.label));
     }
   }
 
   const tc = parseFromToolCall(rawStep, isRunning);
   if (tc && tc.label && !isGenericToolGroupLabel(tc.label)) {
-    return { ...tc, isRunning, isNoisyBoard: tc.isNoisyBoard || toolIsNoisyBoard };
+    return mk(tc.label, tc.readFile, tc.isNoisyBoard || toolIsNoisyBoard);
   }
 
   const stepVal = stepObj ? asRec(stepObj.value) : null;
@@ -619,21 +642,16 @@ function describeSingleStep(rawStep: Rec): ParsedStepInfo | null {
     const cmd = rf(stepVal, K_VAL_CMD);
     const query = rf(stepVal, K_VAL_QUERY);
     if ((stepCase === 'viewFile' || stepCase === 'readFile') && file) {
-      return { label: `${isRunning ? 'Reading' : 'Analyzed'} ${file}`, isRunning, isNoisyBoard: false, readFile: file };
+      return mk(`${isRunning ? 'Reading' : 'Analyzed'} ${file}`, file);
     }
     if ((stepCase === 'codeAction' || stepCase === 'editFile' || stepCase === 'writeFile') && file) {
-      return { label: `${isRunning ? 'Editing' : 'Edited'} ${file}`, isRunning, isNoisyBoard: false, readFile: '' };
+      return mk(`${isRunning ? 'Editing' : 'Edited'} ${file}`);
     }
     if (stepCase === 'runCommand' && cmd) {
-      return {
-        label: `${isRunning ? 'Running' : 'Executed'} ${clipText(cmd, MAX_CMD_SNIPPET_LEN)}`,
-        isRunning,
-        isNoisyBoard: false,
-        readFile: '',
-      };
+      return mk(`${isRunning ? 'Running' : 'Executed'} ${clipText(cmd, MAX_CMD_SNIPPET_LEN)}`);
     }
     if (stepCase === 'grepSearch' && query) {
-      return { label: `${isRunning ? 'Searching' : 'Searched'} ${clipText(query, 44)}`, isRunning, isNoisyBoard: false, readFile: '' };
+      return mk(`${isRunning ? 'Searching' : 'Searched'} ${clipText(query, 44)}`);
     }
   }
   return null;
@@ -687,9 +705,9 @@ export function computeToolGroupLabel(steps: readonly unknown[] | null | undefin
 function findGroupSpan(toolGroup: HTMLElement, injected: boolean): HTMLElement | null {
   for (let i = 0; i < toolGroup.children.length; i += 1) {
     const c = toolGroup.children[i];
-    if (!(c instanceof HTMLElement)) continue;
-    const isInj = c.classList.contains(TG_LABEL_CLASS);
-    if (injected ? isInj : c.tagName === 'SPAN' && !isInj && c.getAttribute('data-testid') !== 'tool-group-elapsed') {
+    if (!isHtml(c)) continue;
+    const isInj = hc(c, TG_LABEL_CLASS);
+    if (injected ? isInj : c.tagName === 'SPAN' && !isInj && ga(c, 'data-testid') !== 'tool-group-elapsed') {
       return c;
     }
   }
@@ -730,7 +748,8 @@ function measureStepsKey(steps: readonly unknown[] | null): { key: string; runni
 }
 
 function createMemoryIconSvg(): SVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
+  const ns = (tag: string): SVGElement => D.createElementNS(SVG_NS, tag);
+  const svg = ns('svg');
   setAttrs(svg, {
     viewBox: '0 0 24 24',
     fill: 'none',
@@ -741,8 +760,8 @@ function createMemoryIconSvg(): SVGElement {
     'aria-hidden': 'true',
     class: 'sv2-mem-ico',
   });
-  const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', 'M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z');
+  const path = ns('path');
+  sa(path, 'd', 'M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z');
   svg.append(path);
   return svg;
 }
@@ -771,39 +790,35 @@ function buildMemoryCard(lang: ResolvedLang, summary: MemoryToolSummary): HTMLDi
 }
 
 function detectLastTurnHasError(): boolean {
-  const cv = document.querySelector(HOST_SEL.conversationView);
+  const cv = qs(D, HOST_SEL.conversationView);
   if (!cv) return false;
-  const responses = cv.querySelectorAll(RESPONSE_SCOPE_SEL);
-  return Boolean(
-    responses[responses.length - 1]?.querySelector(ERROR_HINT_SEL) ||
-      cv.querySelector(HOST_SEL.autoscrollViewport)?.lastElementChild?.querySelector(ERROR_HINT_SEL),
-  );
+  const responses = qsa(cv, RESPONSE_SCOPE_SEL);
+  const lastResp = responses[responses.length - 1];
+  const lastVp = qs(cv, HOST_SEL.autoscrollViewport)?.lastElementChild;
+  return Boolean((lastResp && qs(lastResp, ERROR_HINT_SEL)) || (lastVp && qs(lastVp, ERROR_HINT_SEL)));
 }
 
 const isOwnInjectedElement = (node: Node): boolean =>
-  node instanceof Element &&
-  (node.classList.contains(SPARK_CLASS) ||
-    node.classList.contains(MEM_CARD_CLASS) ||
-    node.classList.contains(TG_LABEL_CLASS));
+  isEl(node) && (hc(node, SPARK_CLASS) || hc(node, MEM_CARD_CLASS) || hc(node, TG_LABEL_CLASS));
 
 const isEmptyOrOwn = (nodes: NodeList): boolean => nodes.length === 0 || !someNode(nodes, (n) => !isOwnInjectedElement(n));
 const isExcludedHookNode = (el: Element): boolean => hitsSel(el, MEM_HOOK_EXCLUDE_INNER_SEL);
 const isSafeReadonlyQcardContainer = (el: HTMLElement): boolean =>
-  !el.matches(QCARD_READONLY_FORBIDDEN_SEL) && !el.querySelector(QCARD_READONLY_FORBIDDEN_SEL);
+  !mt(el, QCARD_READONLY_FORBIDDEN_SEL) && !qs(el, QCARD_READONLY_FORBIDDEN_SEL);
 
 function resolveReadonlyQuestionCard(entry: HTMLElement): HTMLElement | null {
-  const parent = entry.parentElement;
-  const outer = parent?.classList.contains('divide-y') && parent.parentElement instanceof HTMLElement ? parent.parentElement : null;
+  const parent = pe(entry);
+  const outer = parent && hc(parent, 'divide-y') && isHtml(pe(parent)) ? pe(parent) : null;
   if (outer && isSafeReadonlyQcardContainer(outer)) return outer;
-  const card = parent?.closest<HTMLElement>('.rounded-xl.border, .rounded-lg.border') ?? null;
+  const card = parent ? clst<HTMLElement>(parent, '.rounded-xl.border, .rounded-lg.border') : null;
   return card && isSafeReadonlyQcardContainer(card) ? card : null;
 }
 
 function recordTouchesConversation(rec: MutationRecord): boolean {
-  const target = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+  const target = isEl(rec.target) ? rec.target : pe(rec.target);
   if (hitsSel(target, CONV_OR_TAKEOVER_SEL)) return true;
   if (rec.type !== 'childList') return false;
-  const hit = (n: Node): boolean => n instanceof Element && (n.matches(CONV_OR_TAKEOVER_SEL) || n.querySelector(CONV_OR_TAKEOVER_SEL) !== null);
+  const hit = (n: Node): boolean => isEl(n) && (mt(n, CONV_OR_TAKEOVER_SEL) || qs(n, CONV_OR_TAKEOVER_SEL) !== null);
   return someNode(rec.addedNodes, hit) || someNode(rec.removedNodes, hit);
 }
 
@@ -813,10 +828,10 @@ export function createExecVizModule(): SlateModule {
   let unsubMutation: (() => void) | null = null;
   let unsubRoute: (() => void) | null = null;
 
-  let memRendered = new WeakSet<Element>();
-  let memChecked = new WeakSet<Element>();
-  let hookChecked = new WeakSet<Element>();
-  let seenChangedFiles = new WeakSet<Element>();
+  let memRendered = ws();
+  let memChecked = ws();
+  let hookChecked = ws();
+  let seenChangedFiles = ws();
   let tgLabelCache = new WeakMap<Element, { key: string; label: string }>();
   let hookScanDirty = true;
   let needsSeedChangedFiles = true;
@@ -833,7 +848,7 @@ export function createExecVizModule(): SlateModule {
   const hookTargets = new Set<HTMLElement>();
 
   const clr = (id: number): number => {
-    if (id !== 0) window.clearTimeout(id);
+    if (id !== 0) W.clearTimeout(id);
     return 0;
   };
   const resetScanFlags = (streaming: boolean): void => {
@@ -849,29 +864,30 @@ export function createExecVizModule(): SlateModule {
     ev.stopPropagation();
     ctx.portal.open('memory');
   };
-  const onMemoryKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Enter' || ev.key === ' ') openMemoryOverlay(ev);
+  const onMemoryKeyDown = (ev: Event): void => {
+    const k = (ev as KeyboardEvent).key;
+    if (k === 'Enter' || k === ' ') openMemoryOverlay(ev);
   };
   const bindMemoryTarget = (el: HTMLElement): void => {
     if (hookTargets.has(el)) return;
-    el.addEventListener('click', openMemoryOverlay);
-    el.addEventListener('keydown', onMemoryKeyDown);
+    on(el, 'click', openMemoryOverlay);
+    on(el, 'keydown', onMemoryKeyDown);
     hookTargets.add(el);
   };
   const unbindMemoryTarget = (el: HTMLElement): void => {
     if (!hookTargets.delete(el)) return;
-    el.removeEventListener('click', openMemoryOverlay);
-    el.removeEventListener('keydown', onMemoryKeyDown);
+    off(el, 'click', openMemoryOverlay);
+    off(el, 'keydown', onMemoryKeyDown);
   };
 
   const isSparkLive = (trigger: Element, spark: Element | null): boolean =>
-    Boolean(spark?.hasAttribute('data-streaming') || trigger.hasAttribute(ATTR_SPARK_STREAM));
+    Boolean((spark && ha(spark, 'data-streaming')) || ha(trigger, ATTR_SPARK_STREAM));
 
   const readScan = (): ScanSnapshot | null => {
     if (!mounted) return null;
     const streaming = isHostStreaming();
     const modelBrand = parseModelLabelInfo(getActiveModelLabel()).brand;
-    const cv = document.querySelector<HTMLElement>(HOST_SEL.conversationView);
+    const cv = qs(D, HOST_SEL.conversationView);
 
     const sparks: SparkPlan[] = [];
     const memCards: MemCardPlan[] = [];
@@ -881,31 +897,35 @@ export function createExecVizModule(): SlateModule {
     const qcards: QCardPlan[] = [];
     const staleQcardEntries: HTMLElement[] = [];
     const seenQcards = new Set<HTMLElement>();
+    const pushSpark = (trigger: HTMLElement, spStreaming: boolean): void => {
+      sparks.push({ trigger, brand: modelBrand, streaming: spStreaming });
+    };
+    const pushTg = (toolGroup: HTMLElement, label = '', shimmer = false): void => {
+      tgLabels.push({ toolGroup, label, shimmer });
+    };
     let hasLiveToolGroup = false;
     let newChangedFilesCount = 0;
 
-    for (const card of document.querySelectorAll<HTMLElement>(QCARD_TAKEOVER_SEL)) {
+    for (const card of qsa(D, QCARD_TAKEOVER_SEL)) {
       if (seenQcards.has(card)) continue;
       seenQcards.add(card);
-      if (card.getAttribute(ATTR_QCARD) !== 'takeover') qcards.push({ el: card, kind: 'takeover' });
+      if (ga(card, ATTR_QCARD) !== 'takeover') qcards.push({ el: card, kind: 'takeover' });
     }
 
     if (cv) {
       const eligible: HTMLElement[] = [];
-      for (const trigger of cv.querySelectorAll<HTMLElement>(HOST_SEL.thinkingTrigger)) {
-        if (!trigger.closest(EXCLUDED_SPARK_SEL)) eligible.push(trigger);
+      for (const trigger of qsa(cv, HOST_SEL.thinkingTrigger)) {
+        if (!clst(trigger, EXCLUDED_SPARK_SEL)) eligible.push(trigger);
       }
       for (let i = 0; i < eligible.length; i += 1) {
         const trigger = eligible[i]!;
         const isLast = i === eligible.length - 1;
-        const opState =
-          trigger.getAttribute('data-op-thought-state') ??
-          trigger.closest('[data-op-thought-state]')?.getAttribute('data-op-thought-state') ??
-          '';
+        const opAnc = clst(trigger, '[data-op-thought-state]');
+        const opState = ga(trigger, 'data-op-thought-state') ?? (opAnc ? ga(opAnc, 'data-op-thought-state') : null) ?? '';
         let sparkStreaming = opState === 'streaming';
-        const existingSpark = trigger.querySelector<HTMLElement>(`.${SPARK_CLASS}`);
+        const existingSpark = qs(trigger, `.${SPARK_CLASS}`);
         if (!sparkStreaming && !isLast && existingSpark) {
-          if (isSparkLive(trigger, existingSpark)) sparks.push({ trigger, brand: modelBrand, streaming: false });
+          if (isSparkLive(trigger, existingSpark)) pushSpark(trigger, false);
           continue;
         }
         if (!sparkStreaming && streaming && isLast) {
@@ -913,15 +933,15 @@ export function createExecVizModule(): SlateModule {
           sparkStreaming = text.endsWith('...') || text.endsWith('…');
         }
         if (!sparkStreaming && existingSpark && !isSparkLive(trigger, existingSpark)) continue;
-        sparks.push({ trigger, brand: modelBrand, streaming: sparkStreaming });
+        pushSpark(trigger, sparkStreaming);
       }
 
-      for (const group of cv.querySelectorAll<HTMLElement>(LIVE_GROUP_SEL)) {
-        const isLive = group.querySelector(LIVE_INDICATOR_SEL) !== null;
-        if (isLive !== (group.getAttribute(ATTR_LIVE_SPIN) === '1')) {
+      for (const group of qsa(cv, LIVE_GROUP_SEL)) {
+        const isLive = qs(group, LIVE_INDICATOR_SEL) !== null;
+        if (isLive !== (ga(group, ATTR_LIVE_SPIN) === '1')) {
           liveSpins.push({ el: group, active: isLive });
         }
-        if (!group.matches(HOST_SEL.toolGroup)) continue;
+        if (!mt(group, HOST_SEL.toolGroup)) continue;
         if (isLive) hasLiveToolGroup = true;
         let stepsResolved = false;
         let steps: readonly unknown[] | null = null;
@@ -941,13 +961,13 @@ export function createExecVizModule(): SlateModule {
 
         const origSpan = findGroupSpan(group, false);
         const existingInjected = findGroupSpan(group, true);
-        const hasAttr = group.getAttribute(ATTR_TG_LABEL) === '1';
+        const hasAttr = ga(group, ATTR_TG_LABEL) === '1';
         if (!origSpan) {
-          if (hasAttr || existingInjected) tgLabels.push({ toolGroup: group, label: '', shimmer: false });
+          if (hasAttr || existingInjected) pushTg(group);
           continue;
         }
         const origText = norm(origSpan.textContent ?? '');
-        const shimmer = origSpan.classList.contains(SHIMMER_CLASS);
+        const shimmer = hc(origSpan, SHIMMER_CLASS);
         const curSteps = getSteps();
         const sig = measureStepsKey(curSteps);
         if (sig.runningCount > 0) hasLiveToolGroup = true;
@@ -970,44 +990,42 @@ export function createExecVizModule(): SlateModule {
             hasAttr &&
             existingInjected !== null &&
             existingInjected.textContent === label &&
-            existingInjected.classList.contains(SHIMMER_CLASS) === shimmer;
-          if (!domSynced) tgLabels.push({ toolGroup: group, label, shimmer });
+            hc(existingInjected, SHIMMER_CLASS) === shimmer;
+          if (!domSynced) pushTg(group, label, shimmer);
         } else if (hasAttr || existingInjected) {
-          tgLabels.push({ toolGroup: group, label: '', shimmer: false });
+          pushTg(group);
         }
       }
 
-      const vp = cv.querySelector<HTMLElement>(HOST_SEL.autoscrollViewport);
+      const vp = qs(cv, HOST_SEL.autoscrollViewport);
       if (vp && hookScanDirty) {
         hookScanDirty = false;
         const candidates: HTMLElement[] = [];
-        if (typeof document.createTreeWalker === 'function' && typeof NodeFilter !== 'undefined') {
-          const walker = document.createTreeWalker(vp, NodeFilter.SHOW_ELEMENT, {
+        if (typeof D.createTreeWalker === 'function' && typeof NodeFilter !== 'undefined') {
+          const NF = NodeFilter;
+          const walker = D.createTreeWalker(vp, NF.SHOW_ELEMENT, {
             acceptNode(node: Node): number {
-              if (!(node instanceof Element)) return NodeFilter.FILTER_SKIP;
-              if (node.hasAttribute(ATTR_MEM_HOOK) || node.matches(MEM_HOOK_EXCLUDE_INNER_SEL)) {
-                return NodeFilter.FILTER_REJECT;
+              if (!isEl(node)) return NF.FILTER_SKIP;
+              if (ha(node, ATTR_MEM_HOOK) || mt(node, MEM_HOOK_EXCLUDE_INNER_SEL)) {
+                return NF.FILTER_REJECT;
               }
-              return node instanceof HTMLElement &&
-                node.tagName === 'DIV' &&
-                node.classList.contains('w-full') &&
-                !hookChecked.has(node)
-                ? NodeFilter.FILTER_ACCEPT
-                : NodeFilter.FILTER_SKIP;
+              return isHtml(node) && node.tagName === 'DIV' && hc(node, 'w-full') && !hookChecked.has(node)
+                ? NF.FILTER_ACCEPT
+                : NF.FILTER_SKIP;
             },
           });
           for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) {
-            if (cur instanceof HTMLElement) candidates.push(cur);
+            if (isHtml(cur)) candidates.push(cur);
           }
         } else {
-          for (const r of vp.querySelectorAll<HTMLElement>(ROW_SEL)) {
-            if (!hookChecked.has(r) && !r.hasAttribute(ATTR_MEM_HOOK)) candidates.push(r);
+          for (const r of qsa(vp, ROW_SEL)) {
+            if (!hookChecked.has(r) && !ha(r, ATTR_MEM_HOOK)) candidates.push(r);
           }
         }
 
         for (const row of candidates) {
-          if (hookChecked.has(row) || row.hasAttribute(ATTR_MEM_HOOK)) continue;
-          if (isExcludedHookNode(row) || row.closest(`[${ATTR_MEM_HOOK}]`) || row.querySelector(MEM_HOOK_EXCLUDE_INNER_SEL)) {
+          if (hookChecked.has(row) || ha(row, ATTR_MEM_HOOK)) continue;
+          if (isExcludedHookNode(row) || clst(row, `[${ATTR_MEM_HOOK}]`) || qs(row, MEM_HOOK_EXCLUDE_INNER_SEL)) {
             hookChecked.add(row);
             continue;
           }
@@ -1017,7 +1035,7 @@ export function createExecVizModule(): SlateModule {
             continue;
           }
           let hasMatchingInner = false;
-          for (const inner of row.querySelectorAll<HTMLElement>(ROW_SEL)) {
+          for (const inner of qsa(row, ROW_SEL)) {
             if (!isExcludedHookNode(inner) && MEM_HOOK_RE.test(textOf(inner))) {
               hasMatchingInner = true;
               break;
@@ -1028,16 +1046,16 @@ export function createExecVizModule(): SlateModule {
         }
       }
 
-      for (const entry of cv.querySelectorAll<HTMLElement>(QCARD_READONLY_ENTRY_SEL)) {
-        if (entry.hasAttribute(ATTR_QCARD)) staleQcardEntries.push(entry);
+      for (const entry of qsa(cv, QCARD_READONLY_ENTRY_SEL)) {
+        if (ha(entry, ATTR_QCARD)) staleQcardEntries.push(entry);
         const outer = resolveReadonlyQuestionCard(entry);
         if (outer && !seenQcards.has(outer)) {
           seenQcards.add(outer);
-          if (outer.getAttribute(ATTR_QCARD) !== 'readonly') qcards.push({ el: outer, kind: 'readonly' });
+          if (ga(outer, ATTR_QCARD) !== 'readonly') qcards.push({ el: outer, kind: 'readonly' });
         }
       }
 
-      for (const header of cv.querySelectorAll<HTMLElement>(HOST_SEL.changedFilesHeader)) {
+      for (const header of qsa(cv, HOST_SEL.changedFilesHeader)) {
         if (seenChangedFiles.has(header)) continue;
         seenChangedFiles.add(header);
         if (!needsSeedChangedFiles) newChangedFilesCount += 1;
@@ -1075,15 +1093,15 @@ export function createExecVizModule(): SlateModule {
 
     for (const set of [injectedSparks, injectedMemCards, injectedTgLabels, hookTargets]) {
       for (const el of set) {
-        if (el.isConnected) continue;
+        if (ic(el)) continue;
         if (set === injectedMemCards || set === hookTargets) unbindMemoryTarget(el);
         set.delete(el);
       }
     }
 
     for (const { trigger, brand, streaming } of snap.sparks) {
-      if (!trigger.isConnected) continue;
-      let spark = trigger.querySelector<HTMLElement>(`.${SPARK_CLASS}`);
+      if (!ic(trigger)) continue;
+      let spark = qs(trigger, `.${SPARK_CLASS}`);
       if (!spark) {
         spark = createBrandGlyphElement(brand, 13, SPARK_CLASS);
         trigger.prepend(spark);
@@ -1094,8 +1112,9 @@ export function createExecVizModule(): SlateModule {
     }
 
     for (const { toolGroup, summary } of snap.memCards) {
-      if (!toolGroup.isConnected || memRendered.has(toolGroup)) continue;
-      if (toolGroup.nextElementSibling?.classList.contains(MEM_CARD_CLASS)) {
+      if (!ic(toolGroup) || memRendered.has(toolGroup)) continue;
+      const nextSib = toolGroup.nextElementSibling;
+      if (nextSib && hc(nextSib, MEM_CARD_CLASS)) {
         memRendered.add(toolGroup);
         continue;
       }
@@ -1107,18 +1126,18 @@ export function createExecVizModule(): SlateModule {
     }
 
     for (const { el, kind } of snap.memHooks) {
-      if (!el.isConnected) continue;
-      el.setAttribute(ATTR_MEM_HOOK, kind);
-      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+      if (!ic(el)) continue;
+      sa(el, ATTR_MEM_HOOK, kind);
+      if (!ha(el, 'tabindex')) sa(el, 'tabindex', '0');
       bindMemoryTarget(el);
     }
 
-    for (const el of snap.staleQcardEntries) el.removeAttribute(ATTR_QCARD);
-    for (const { el, kind } of snap.qcards) if (el.isConnected) el.setAttribute(ATTR_QCARD, kind);
-    for (const { el, active } of snap.liveSpins) if (el.isConnected) syncFlagAttr(el, ATTR_LIVE_SPIN, active);
+    for (const el of snap.staleQcardEntries) ra(el, ATTR_QCARD);
+    for (const { el, kind } of snap.qcards) if (ic(el)) sa(el, ATTR_QCARD, kind);
+    for (const { el, active } of snap.liveSpins) if (ic(el)) syncFlagAttr(el, ATTR_LIVE_SPIN, active);
 
     for (const { toolGroup, label, shimmer } of snap.tgLabels) {
-      if (!toolGroup.isConnected) continue;
+      if (!ic(toolGroup)) continue;
       let labelEl = findGroupSpan(toolGroup, true);
       if (!label) {
         if (labelEl) {
@@ -1140,9 +1159,9 @@ export function createExecVizModule(): SlateModule {
       syncFlagAttr(toolGroup, ATTR_TG_LABEL, true);
     }
 
-    if (snap.hasLiveToolGroup && !document.hidden) {
+    if (snap.hasLiveToolGroup && !D.hidden) {
       if (livePollTimer === 0) {
-        livePollTimer = window.setTimeout(() => {
+        livePollTimer = W.setTimeout(() => {
           livePollTimer = 0;
           if (mounted) requestScan(false);
         }, LIVE_TG_POLL_MS);
@@ -1165,14 +1184,14 @@ export function createExecVizModule(): SlateModule {
   const requestScan = (forceImmediate = false): void => {
     if (!ctx || !mounted) return;
     const elapsed = Date.now() - lastScanMs;
-    if (forceImmediate || elapsed >= STREAM_THROTTLE_MS || (!wasStreaming && !document.querySelector(DOM_STREAMING_SEL))) {
+    if (forceImmediate || elapsed >= STREAM_THROTTLE_MS || (!wasStreaming && !qs(D, DOM_STREAMING_SEL))) {
       throttleTimer = clr(throttleTimer);
       runScheduledScan();
       return;
     }
     pendingRescan = true;
     if (throttleTimer === 0) {
-      throttleTimer = window.setTimeout(() => {
+      throttleTimer = W.setTimeout(() => {
         throttleTimer = 0;
         if (mounted && (pendingRescan || wasStreaming)) runScheduledScan();
       }, Math.max(16, STREAM_THROTTLE_MS - elapsed));
@@ -1184,28 +1203,25 @@ export function createExecVizModule(): SlateModule {
     let relevant = false;
     const seenChildTargets = records.length > 8 ? new Set<Element>() : null;
     for (const rec of records) {
-      if (relevant && rec.type !== 'childList') continue;
-      const recTarget = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+      const isChild = rec.type === 'childList';
+      if (relevant && !isChild) continue;
+      const recTarget = isEl(rec.target) ? rec.target : pe(rec.target);
       if (recTarget && seenChildTargets && relevant && hookScanDirty && seenChildTargets.has(recTarget)) continue;
-      if (recTarget && (recTarget.classList.contains(TG_LABEL_CLASS) || recTarget.closest(`.${TG_LABEL_CLASS}`))) continue;
+      if (recTarget && (hc(recTarget, TG_LABEL_CLASS) || clst(recTarget, `.${TG_LABEL_CLASS}`))) continue;
       if (!recordTouchesConversation(rec)) continue;
-      if (
-        rec.type === 'childList' &&
-        rec.addedNodes.length + rec.removedNodes.length > 0 &&
-        isEmptyOrOwn(rec.removedNodes) &&
-        isEmptyOrOwn(rec.addedNodes)
-      ) {
+      const { addedNodes, removedNodes } = rec;
+      if (isChild && addedNodes.length + removedNodes.length > 0 && isEmptyOrOwn(removedNodes) && isEmptyOrOwn(addedNodes)) {
         continue;
       }
-      if (rec.type === 'childList' && rec.addedNodes.length > 0 && recTarget && !seenChildTargets?.has(recTarget)) {
+      if (isChild && addedNodes.length > 0 && recTarget && !seenChildTargets?.has(recTarget)) {
         let cacheTarget = true;
-        const hostGroup = recTarget.closest(HOST_SEL.toolGroup);
+        const hostGroup = clst(recTarget, HOST_SEL.toolGroup);
         if (hostGroup) memChecked.delete(hostGroup);
-        if (recTarget.closest(HOST_SEL.autoscrollViewport)) {
-          if (!recTarget.closest(MEM_HOOK_EXCLUDE_INNER_SEL)) {
-            if (someNode(rec.addedNodes, (n) => n instanceof Element && !isOwnInjectedElement(n) && !n.matches(MEM_HOOK_EXCLUDE_INNER_SEL))) {
+        if (clst(recTarget, HOST_SEL.autoscrollViewport)) {
+          if (!clst(recTarget, MEM_HOOK_EXCLUDE_INNER_SEL)) {
+            if (someNode(addedNodes, (n) => isEl(n) && !isOwnInjectedElement(n) && !mt(n, MEM_HOOK_EXCLUDE_INNER_SEL))) {
               hookScanDirty = true;
-              for (let anc: Element | null = recTarget.closest(ROW_SEL); anc; anc = anc.parentElement?.closest(ROW_SEL) ?? null) {
+              for (let anc: Element | null = clst(recTarget, ROW_SEL); anc; anc = pe(anc) ? clst(pe(anc)!, ROW_SEL) : null) {
                 hookChecked.delete(anc);
               }
             } else {
@@ -1213,7 +1229,7 @@ export function createExecVizModule(): SlateModule {
             }
           }
         } else if (!hookScanDirty) {
-          if (someNode(rec.addedNodes, (n) => n instanceof Element && (n.matches(HOST_SEL.autoscrollViewport) || n.querySelector(HOST_SEL.autoscrollViewport) !== null))) {
+          if (someNode(addedNodes, (n) => isEl(n) && (mt(n, HOST_SEL.autoscrollViewport) || qs(n, HOST_SEL.autoscrollViewport) !== null))) {
             hookScanDirty = true;
           } else {
             cacheTarget = false;
@@ -1266,14 +1282,14 @@ export function createExecVizModule(): SlateModule {
         for (const el of set) el.remove();
         set.clear();
       }
-      document.querySelectorAll(`.${SPARK_CLASS},.${MEM_CARD_CLASS},.${TG_LABEL_CLASS}`).forEach((el) => el.remove());
+      qsa(D, `.${SPARK_CLASS},.${MEM_CARD_CLASS},.${TG_LABEL_CLASS}`).forEach((el) => el.remove());
       for (const attr of [ATTR_SPARK_STREAM, ATTR_MEM_HOOK, ATTR_QCARD, ATTR_LIVE_SPIN, ATTR_TG_LABEL]) {
-        document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+        qsa(D, `[${attr}]`).forEach((el) => ra(el, attr));
       }
-      memRendered = new WeakSet<Element>();
-      memChecked = new WeakSet<Element>();
-      hookChecked = new WeakSet<Element>();
-      seenChangedFiles = new WeakSet<Element>();
+      memRendered = ws();
+      memChecked = ws();
+      hookChecked = ws();
+      seenChangedFiles = ws();
       tgLabelCache = new WeakMap<Element, { key: string; label: string }>();
       resetScanFlags(false);
       ctx = null;

@@ -27,7 +27,7 @@ type AnyListenerFn = (
 ) => void;
 
 const HG = '__slateV2HostAccel',
-  ACCEL_VER = 2,
+  ACCEL_VER = 3,
   sym = (s: string): symbol => Symbol.for('slate.v2.' + s),
   FE = sym('focusExempt'),
   WS_S = sym('ws'),
@@ -174,21 +174,53 @@ const HG = '__slateV2HostAccel',
       cid = isObj(u) && isStr(u[CID]) ? u[CID] : '';
     return m ? [m[SID] as string, isStr(m.type) ? m.type : '', cid, !!cid && AGT_K.some((k) => isDef((u as PlainObj)[k])), m] : null;
   },
-  peekMsg = (d: unknown): Peek | null => {
+  scanTop = (s: string, from: number, lim: number): string => {
+    let out = '',
+      dp = 0,
+      str = false,
+      esc = false;
+    for (let i = from, n = Math.min(s.length, from + lim); i < n; i++) {
+      const c = s[i]!;
+      if (str) {
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === '"') str = false;
+        if (!dp) out += c;
+      } else if (c === '"') ((str = true), !dp && (out += c));
+      else if (c === '{' || c === '[') dp++;
+      else if (c === '}' || c === ']') {
+        if (!dp) break;
+        dp--;
+      } else if (!dp) out += c;
+    }
+    return out;
+  },
+  peekMsg = (d: unknown, ag?: Map<string, GVal>): Peek | null => {
     if (!hasSid(d)) return null;
     const h = d.slice(0, 1024),
       pi = h.indexOf(`"${PAY}"`),
-      hdr = pi < 0 ? h : h.slice(0, pi),
-      sid = rx1(RE_SID, hdr),
+      hdr = pi < 0 ? h : h.slice(0, pi);
+    let sid = rx1(RE_SID, hdr),
       tp = rx1(RE_TYP, hdr);
-    if (!sid || !tp || hdr.includes('{', 1) || (pi < 0 && h !== d)) return peekFb(d);
-    const pay = pi < 0 ? '' : h.slice(pi),
+    if (!sid || !tp || hdr.includes('{', 1)) {
+      const end = d.lastIndexOf('}'),
+        li = end > 0 ? d.lastIndexOf('}', end - 1) : -1,
+        root = '{' + scanTop(d, 1, 2048) + (li > 0 ? ',' + d.slice(li + 1, end) : '');
+      sid = rx1(RE_SID, root);
+      tp = rx1(RE_TYP, root);
+      if (!sid || !tp) return peekFb(d);
+    }
+    if (pi < 0) return [sid, tp, '', false, null];
+    const pay = h.slice(pi),
       um = RE_UPD.exec(pay);
     if (!um) return [sid, tp, '', false, null];
-    const cid = rx1(RE_CID, '{' + pay.slice(um[0].length).split('{')[0]);
-    return cid ? [sid, tp, cid, RE_AGT.test(pay) || (h !== d && RE_AGT.test(d)), null] : peekFb(d);
+    let cid = rx1(RE_CID, '{' + pay.slice(um[0].length).split('{')[0]);
+    if (!cid) cid = rx1(RE_CID, '{' + scanTop(d, pi + um[0].length, 4096));
+    if (!cid) return d.length <= 65536 ? peekFb(d) : [sid, tp, '', false, null];
+    const agt = !!ag && !isDef(ag.get(sid)) && (RE_AGT.test(pay) || (h !== d && d.length <= 65536 && RE_AGT.test(d)));
+    return [sid, tp, cid, agt, null];
   },
-  setG = (g: Map<string, GVal>, id: string, v: GVal): GVal => (
+  setM = <V>(g: Map<string, V>, id: string, v: V): V => (
     !g.delete(id) && g.size > 511 && g.delete(g.keys().next().value!),
     g.set(id, v),
     v
@@ -203,13 +235,14 @@ interface AccelSocket extends WebSocket {
   _a?: boolean;
   _m: EventListener | null;
   _g: Map<string, GVal>;
+  _c?: Map<string, string>;
 }
 interface InternalHandle extends HostAccelHandle {
   _v: number;
   _msg(sock: AccelSocket, ev: MessageEvent): void;
   _drop(sock: AccelSocket, sid?: string): void;
 }
-type QEntry = [AccelSocket, string, string, MessageEvent, PlainObj | null, boolean, number];
+type QEntry = [AccelSocket, string, string, MessageEvent, PlainObj | null, boolean, number, number];
 
 export function installHostAccel(enabled = true): HostAccelHandle {
   const win = window as unknown as Window & typeof globalThis & PlainObj,
@@ -242,7 +275,10 @@ export function installHostAccel(enabled = true): HostAccelHandle {
     dead = false,
     inSynth = false,
     curPath = path(),
+    routeCid = '',
     lastIn = -1e9,
+    lastOver = -1e9,
+    yieldRaf = false,
     ptrDown = false,
     focused = docFoc(),
     frameSpent = 0,
@@ -287,25 +323,43 @@ export function installHostAccel(enabled = true): HostAccelHandle {
     qAct = (r: QEntry): boolean => isAct(r[2]),
     bgMode = (): boolean => doc.hidden || !focused,
     busy = (t = now()): boolean => t - lastIn < 48 || (ptrDown && t - lastIn < 1500),
-    addB = (dt: number): void => {
+    addB = (dt: number, fromMsg?: boolean): void => {
       if (dt > 0) {
         frameSpent += dt;
+        if (fromMsg && frameSpent >= 6) ((lastOver = now()), (yieldRaf = true));
         bRaf ||= rAF(() => (bRaf = frameSpent = 0));
       }
     },
     arm = (): void => {
+      if (routeCid && !q.some((r) => r[2] === routeCid)) routeCid = '';
       const bg = bgMode(),
         old = !dead && !bg && q.find(qAct);
       if (!old) sRaf = clrRaf(sRaf);
       else
         sRaf ||= rAF(() => {
           sRaf = 0;
-          const t = now();
-          if (busy(t) && t - old[6] < 48) arm();
-          else drain(qAct, 6, true);
+          const cur = !dead && !bgMode() && q.find(qAct);
+          if (!cur) return arm();
+          const t = now(),
+            over = yieldRaf && t - lastOver < 3,
+            hit = !!routeCid && q.some((r) => r[2] === routeCid),
+            holdBusy = busy(t) && !hit;
+          if ((holdBusy || over) && t - cur[6] < 48) {
+            if (over) yieldRaf = false;
+            arm();
+          } else {
+            yieldRaf = false;
+            routeCid = '';
+            drain(qAct, 6, true);
+          }
         });
       if (!dead && q.length && (bg || !q.every(qAct)))
-        bgTm ||= sTm(() => ((bgTm = 0), drain(() => true, 8, !bgMode())), 180);
+        bgTm ||= sTm(() => {
+          bgTm = 0;
+          const t = now();
+          if (!bgMode() && (busy(t) || frameSpent >= 6 || (yieldRaf && t - lastOver < 3)) && t - q[0]![6] < 600) arm();
+          else drain(() => true, 6, !bgMode());
+        }, 180);
       else bgTm = clrTm(bgTm);
     },
     drain = (ok: (it: QEntry) => boolean, ms: number, trk?: boolean, drop?: boolean): void => {
@@ -399,8 +453,8 @@ export function installHostAccel(enabled = true): HostAccelHandle {
       if (p !== curPath) {
         curPath = p;
         const id = chatId();
-        if (id) flushNow(id, 8, true);
-        else arm();
+        routeCid = id && q.some((r) => r[2] === id) ? id : '';
+        arm();
       }
     },
     lateGate = (ev: Event): boolean => {
@@ -450,43 +504,53 @@ export function installHostAccel(enabled = true): HostAccelHandle {
       _msg: (sock, ev) => {
         st[1]++;
         const g = sock._g,
-          m = active ? peekMsg(ev.data) : null,
+          cMap = (sock._c ??= new Map<string, string>()),
+          raw = ev.data,
+          rawLen = isStr(raw) ? raw.length : 0,
+          m = active ? peekMsg(raw, sock._a ? g : undefined) : null,
           sid = m?.[0] ?? '',
           tp = m?.[1] ?? '',
           ts = now(),
           same = (it: QEntry): boolean => it[0] === sock && it[1] === sid,
-          enq = (c: string): void => (q.push([sock, sid, c, ev, m![4], false, ts]), arm()),
+          enq = (c: string): void => (q.push([sock, sid, c, ev, m![4], false, ts, rawLen]), arm()),
           pass = (byp?: boolean): void => {
             if (byp) st[4]++;
             disp(sock, ev);
-            if (active) addB(now() - ts);
+            if (active) addB(now() - ts, true);
           };
         let kind = sid ? g.get(sid) : undefined;
-        if (sock._a && !isDef(kind) && tp === 'data' && m?.[3]) kind = setG(g, sid, 2);
+        if (sock._a && !isDef(kind) && tp === 'data' && m?.[3]) kind = setM(g, sid, 2);
         if (!m || !kind || tp !== 'data') {
-          if (tp === 'end') g.delete(sid);
-          if (kind) drain(same, 1e9);
-          else if (active && m && (tp === 'data' || tp === 'end') && !bgMode() && (busy(ts) || frameSpent >= 6 || q.some(same)))
+          if (tp === 'end') (g.delete(sid), cMap.delete(sid));
+          if (!kind && active && m && (tp === 'data' || tp === 'end') && (q.some(same) || (!bgMode() && (busy(ts) || frameSpent >= 6))))
             return (st[2]++, enq(''));
+          if (sid) drain(same, 1e9);
           return pass(true);
         }
-        const cid = m[2];
+        const cid = m[2] || cMap.get(sid) || '';
+        if (cid) {
+          setM(cMap, sid, cid);
+          for (let i = 0; i < q.length; i++) if (same(q[i]!) && !q[i]![2]) q[i]![2] = cid;
+        }
         if (isAct(cid) && !bgMode() && !busy(ts) && !q.length && frameSpent < 6) return pass();
         st[2]++;
-        if (kind > 1) {
+        if (kind > 1 && isStr(raw) && rawLen <= 65536) {
           for (let i = q.length; i--; ) {
             const last = q[i]!;
             if (same(last)) {
-              try {
-                const lo = (last[4] ??= jParse(last[3].data as string) as PlainObj),
-                  no = (m[4] ??= jParse(ev.data as string) as PlainObj);
-                if (isObj(lo[PAY]) && isObj(no[PAY]) && coalesce(lo[PAY], no[PAY])) {
-                  last[5] = true;
-                  last[2] ||= cid;
-                  st[3]++;
-                  return arm();
-                }
-              } catch {}
+              if (last[7] + rawLen <= 131072 && isStr(last[3].data) && last[3].data.length <= 65536) {
+                try {
+                  const lo = (last[4] ??= jParse(last[3].data) as PlainObj),
+                    no = (m[4] ??= jParse(raw) as PlainObj);
+                  if (isObj(lo[PAY]) && isObj(no[PAY]) && coalesce(lo[PAY], no[PAY])) {
+                    last[5] = true;
+                    last[2] ||= cid;
+                    last[7] += rawLen;
+                    st[3]++;
+                    return arm();
+                  }
+                } catch {}
+              }
               break;
             }
           }
@@ -537,6 +601,7 @@ export function installHostAccel(enabled = true): HostAccelHandle {
           },
           onEnd = (ev: Event): void => {
             g.clear();
+            s._c?.clear();
             (win[HG] as InternalHandle | undefined)?._drop?.(s);
             if (ev.type === CL) unadopt();
           },
@@ -560,9 +625,10 @@ export function installHostAccel(enabled = true): HostAccelHandle {
         if (m) {
           const sid = m[SID] as string,
             pr = m.procedure;
-          if (m.type === 'start') setG(g, sid, m.stream === true && isStr(pr) ? (pr.includes(SASU) ? 2 : 1) : 0);
+          if (m.type === 'start') (s._c?.delete(sid), setM(g, sid, m.stream === true && isStr(pr) ? (pr.includes(SASU) ? 2 : 1) : 0));
           else if (m.type === 'cancel') {
             g.delete(sid);
+            s._c?.delete(sid);
             (win[HG] as InternalHandle | undefined)?._drop?.(s, sid);
           }
         }

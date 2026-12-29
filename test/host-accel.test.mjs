@@ -1063,7 +1063,7 @@ describe('WebSocket pacer and coalescer', () => {
     }
   });
 
-  it('defers background chat frames to timer and flushes immediately on history.pushState switch', () => {
+  it('defers background chat frames to timer and upgrades to next-frame rAF on history.pushState switch without blocking click', () => {
     const env = createMockEnv('/c/active-chat');
     let handle;
     try {
@@ -1097,8 +1097,16 @@ describe('WebSocket pacer and coalescer', () => {
       assert.equal(received.length, 0);
       assert.ok(env.pendingTimerCount() > 0);
 
+      // Simulate sidebar click (pointerdown -> pushState -> pointerup): must NOT flush synchronously inside pushState
+      env.window.dispatchEvent({ type: 'pointerdown' });
       env.history.pushState({}, '', '/c/bg-chat');
+      env.window.dispatchEvent({ type: 'pointerup' });
       assert.equal(env.location.pathname, '/c/bg-chat');
+      assert.equal(received.length, 0);
+      assert.ok(env.pendingRafCount() >= 1);
+
+      // Next single rAF flushes the newly switched chat immediately without waiting for busy() 48ms hold
+      env.flushRaf(16);
       assert.equal(received.length, 1);
       assert.deepEqual(received[0].payload.update.mainTrajectoryUpdate.stepsUpdate.indices, [0, 1]);
     } finally {
@@ -1739,7 +1747,7 @@ describe('Blur deferral, late-attach flicker gate, and versioned singleton', () 
 
       handle = installHostAccel(false);
       assert.equal(legacyDestroyed, 1);
-      assert.equal(handle._v, 2);
+      assert.equal(handle._v, 3);
       assert.equal(handle.getStats().enabled, false);
 
       const reused = installHostAccel(true);
@@ -2050,6 +2058,307 @@ describe('Adversarial review #382 regression suite', () => {
       env.emitServerMessage(streamRaw, { streamId: 'u3', type: 'data', payload: { afterNull: true } });
       assert.equal(fn1Calls, 0);
       assert.equal(fn2Calls, 1);
+    } finally {
+      handle?.destroy();
+      env.restore();
+    }
+  });
+});
+
+describe('Host-accel v3 frame-yield, size-cap, and bg-busy guards', () => {
+  it('yields same-frame rAF (<3ms after slow onmessage >= 6ms) so browser paints before draining', () => {
+    const env = createMockEnv('/c/chat-a');
+    let handle;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const received = [];
+
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        received.push(msg.streamId);
+        if (msg.streamId === 's-heavy' && received.length === 1) env.setNow(env.getNow() + 25);
+      };
+
+      startStream(ws, 's-heavy');
+      // Chunk 1 passes synchronously and burns 25ms (>= 6ms -> sets yieldRaf & lastOver)
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s-heavy', 'chat-a', 't1', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'a0' }], totalLength: 1 } },
+        }),
+      );
+      // Chunk 2 arrives immediately in same frame (frameSpent >= 6) -> deferred to sRaf
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s-heavy', 'chat-a', 't1', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [1], steps: [{ id: 'a1' }], totalLength: 2 } },
+        }),
+      );
+      assert.equal(received.length, 1);
+
+      // Same-frame rAF fires 1ms later (<3ms): bRaf clears frameSpent, sRaf yields to let paint happen
+      env.flushRaf(1);
+      assert.equal(received.length, 1);
+      assert.ok(env.pendingRafCount() >= 1);
+
+      // Next vsync drains cleanly after paint
+      env.flushRaf(4);
+      assert.equal(received.length, 2);
+    } finally {
+      handle?.destroy();
+      env.restore();
+    }
+  });
+
+  it('skips JSON.parse/stringify coalescing on >64KB frames and caps merged payload at 128KB in strict FIFO', () => {
+    const env = createMockEnv('/c/chat-a');
+    let handle;
+    const origParse = JSON.parse;
+    const origStringify = JSON.stringify;
+    let parseCount = 0;
+    let stringifyCount = 0;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const rawReceived = [];
+      ws.onmessage = (ev) => rawReceived.push(ev.data);
+      startStream(ws, 's-big');
+
+      // Pause active dispatch with keydown so frames queue
+      env.window.dispatchEvent({ type: 'keydown', key: 'a' });
+
+      const big1 = origStringify(
+        makeAgentStateChunk('s-big', 'chat-a', 't1', {
+          mainTrajectoryUpdate: {
+            stepsUpdate: { indices: [0], steps: [{ id: 'b0', blob: 'x'.repeat(70000) }], totalLength: 1 },
+          },
+        }),
+      );
+      const big2 = origStringify(
+        makeAgentStateChunk('s-big', 'chat-a', 't1', {
+          mainTrajectoryUpdate: {
+            stepsUpdate: { indices: [1], steps: [{ id: 'b1', blob: 'y'.repeat(1000) }], totalLength: 2 },
+          },
+        }),
+      );
+
+      JSON.parse = (...args) => {
+        parseCount += 1;
+        return origParse(...args);
+      };
+      JSON.stringify = (...args) => {
+        stringifyCount += 1;
+        return origStringify(...args);
+      };
+
+      env.emitServerMessage(rawWs, big1);
+      env.emitServerMessage(rawWs, big2);
+      assert.equal(handle.getStats().wsFramesCoalesced, 0);
+      assert.equal(parseCount, 0);
+
+      // Flush both frames cleanly in strict FIFO with zero JSON.stringify
+      env.flushRaf(60);
+      if (rawReceived.length < 2) env.flushRaf(16);
+      assert.equal(rawReceived.length, 2);
+      assert.equal(rawReceived[0], big1);
+      assert.equal(rawReceived[1], big2);
+      assert.equal(stringifyCount, 0);
+
+      // Also verify 128KB accumulated coalesce cap (3 x 50KB chunks -> first 2 merge to ~100KB, 3rd queues separately)
+      env.window.dispatchEvent({ type: 'keydown', key: 'b' });
+      const med = (idx) =>
+        origStringify(
+          makeAgentStateChunk('s-big', 'chat-a', 't1', {
+            mainTrajectoryUpdate: {
+              stepsUpdate: { indices: [idx], steps: [{ id: `m${idx}`, blob: 'z'.repeat(50000) }], totalLength: idx + 1 },
+            },
+          }),
+        );
+      const m0 = med(10);
+      const m1 = med(11);
+      const m2 = med(12);
+      env.emitServerMessage(rawWs, m0);
+      env.emitServerMessage(rawWs, m1);
+      env.emitServerMessage(rawWs, m2);
+      assert.equal(handle.getStats().wsFramesCoalesced, 1);
+    } finally {
+      JSON.parse = origParse;
+      JSON.stringify = origStringify;
+      handle?.destroy();
+      env.restore();
+    }
+  });
+
+  it('defers background timer drain during active user input when focused and flushes once quiet', () => {
+    const env = createMockEnv('/c/active-chat');
+    let handle;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const received = [];
+      ws.onmessage = (ev) => received.push(JSON.parse(ev.data));
+      startStream(ws, 's-bg-busy');
+
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s-bg-busy', 'other-chat', 't-bg', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'bg0' }], totalLength: 1 } },
+        }),
+      );
+      assert.equal(received.length, 0);
+
+      // Right before the 180ms bg timer fires, user types (busy = true)
+      env.advanceTimers(170);
+      env.window.dispatchEvent({ type: 'keydown', key: 'k' });
+      env.advanceTimers(20);
+      assert.equal(received.length, 0);
+      assert.ok(env.pendingTimerCount() >= 1);
+
+      // Once user stops typing (>48ms quiet) and next timer fires, bg frame drains cleanly
+      env.advanceTimers(200);
+      assert.equal(received.length, 1);
+    } finally {
+      handle?.destroy();
+      env.restore();
+    }
+  });
+
+  it('preserves strict per-stream FIFO on >64KB frames with payload-first / error-end / nested-before-cid', () => {
+    const env = createMockEnv('/c/active-chat');
+    let handle;
+    const origParse = JSON.parse;
+    let parseCount = 0;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const received = [];
+      ws.onmessage = (ev) => received.push(origParse(ev.data));
+      startStream(ws, 's-bg');
+
+      // Bug 1A + 2A: Queue <64KB Frame 1 on bg-chat, then >64KB Frame 2 with payload-first AND nested { before cid
+      const f1 = JSON.stringify(
+        makeAgentStateChunk('s-bg', 'bg-chat', 't-bg', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'bg0' }], totalLength: 1 } },
+        }),
+      );
+      const f2 =
+        '{"streamId":"s-bg","payload":{"update":{' +
+        '"contextWindowUsage":{"conversationId":"wrong","tokens":1},' +
+        '"conversationId":"bg-chat","trajectoryId":"t-bg",' +
+        `"mainTrajectoryUpdate":{"stepsUpdate":{"indices":[1],"steps":[{"id":"bg1","blob":"${'x'.repeat(70000)}"}],"totalLength":2}}}},"type":"data"}`;
+      const fEnd = `{"streamId":"s-bg","type":"end","error":"${'e'.repeat(70000)}"}`;
+
+      JSON.parse = (...args) => {
+        parseCount += 1;
+        return origParse(...args);
+      };
+
+      env.emitServerMessage(rawWs, f1);
+      env.emitServerMessage(rawWs, f2);
+      assert.equal(parseCount, 0);
+      assert.equal(received.length, 0);
+
+      // sRaf must NOT overtake bgTm and deliver f2 ahead of f1
+      env.flushRaf(16);
+      assert.equal(received.length, 0);
+
+      // Bug 1B: >64KB non-payload end frame flushes f1 -> f2 BEFORE end, with 0 JSON.parse
+      env.emitServerMessage(rawWs, fEnd);
+      assert.equal(parseCount, 0);
+      assert.equal(received.length, 3);
+      assert.equal(received[0].payload.update.mainTrajectoryUpdate.stepsUpdate.totalLength, 1);
+      assert.equal(received[1].payload.update.mainTrajectoryUpdate.stepsUpdate.totalLength, 2);
+      assert.equal(received[2].type, 'end');
+    } finally {
+      JSON.parse = origParse;
+      handle?.destroy();
+      env.restore();
+    }
+  });
+
+  it('prevents stale sRaf closure and sticky routeCid across rapid pushState switches', () => {
+    const env = createMockEnv('/c/chat-a');
+    let handle;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const received = [];
+      ws.onmessage = (ev) => received.push(JSON.parse(ev.data));
+      startStream(ws, 's1');
+
+      // Bug 3A: bg chat-b queues first, then pointerdown + active chat-a arms sRaf, then pushState to chat-b
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s1', 'chat-b', 'tb', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'b0' }], totalLength: 1 } },
+        }),
+      );
+      env.window.dispatchEvent({ type: 'pointerdown' });
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s1', 'chat-a', 'ta', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'a0' }], totalLength: 1 } },
+        }),
+      );
+      env.history.pushState({}, '', '/c/chat-b');
+      env.window.dispatchEvent({ type: 'pointerup' });
+
+      // Single rAF flushes chat-b immediately despite recent pointerdown
+      env.flushRaf(16);
+      assert.equal(received.length, 1);
+      assert.equal(received[0].payload.update.conversationId, 'chat-b');
+
+      // Bug 3B: Switch to chat-c with NO queued frames; later typing in chat-c MUST still respect busy() hold
+      env.history.pushState({}, '', '/c/chat-c');
+      env.window.dispatchEvent({ type: 'keydown', key: 'x' });
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s1', 'chat-c', 'tc', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'c0' }], totalLength: 1 } },
+        }),
+      );
+      env.flushRaf(16);
+      assert.equal(received.length, 1); // still held during 48ms typing window!
+      env.flushRaf(40);
+      assert.equal(received.length, 2);
+      assert.equal(received[1].payload.update.conversationId, 'chat-c');
+    } finally {
+      handle?.destroy();
+      env.restore();
+    }
+  });
+
+  it('keeps unary data -> end in strict FIFO even if window blurs before end arrives', () => {
+    const env = createMockEnv('/c/chat-a');
+    let handle;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const received = [];
+      ws.onmessage = (ev) => received.push(JSON.parse(ev.data));
+
+      ws.send(JSON.stringify({ streamId: 'u1', type: 'start', stream: false, procedure: '/rpc/GetState' }));
+      env.window.dispatchEvent({ type: 'keydown', key: 'k' });
+      env.emitServerMessage(rawWs, { streamId: 'u1', type: 'data', payload: { ok: 1 } });
+      assert.equal(received.length, 0);
+
+      // Window blurs (bgMode = true) before unary end arrives
+      env.setHasFocus(false);
+      env.window.dispatchEvent({ type: 'blur' });
+      env.emitServerMessage(rawWs, { streamId: 'u1', type: 'end', statusCode: 0 });
+      assert.equal(received.length, 0); // end MUST NOT overtake queued data!
+
+      env.advanceTimers(200);
+      assert.equal(received.length, 2);
+      assert.equal(received[0].type, 'data');
+      assert.equal(received[1].type, 'end');
     } finally {
       handle?.destroy();
       env.restore();
