@@ -63,7 +63,7 @@
 .sl-badge,.sl-hs-chart,.sl-md-frontmatter,.sl-hs-tip,.sl-hs-model-share,.sl-ctx-item-kbd,.sl-btn[data-size=sm]{font-size:var(--sl-text-xs)}
 .sl-badge,.sl-md-stats,.sl-lb-meta,.sl-split>.sl-scroll .sl-row-desc,.sl-ctx-title,.sl-ctx-summary,.sl-ctx-q-title,.sl-hs-tip{white-space:nowrap}
 .sl-md-source,.sl-md-pre,.sl-mono,.sl-md-prose[data-font=mono],.sl-md-prose :not(pre)>code{font-family:var(--sl-font-mono)}
-:is(.sl-icon-btn,.sl-seg-item,.sl-hs-pill):hover:not(:disabled),:is(.sl-tab,.sl-md-toc-item):hover{background:var(--m);color:var(--n)}
+:is(.sl-icon-btn,.sl-seg-item,.sl-hs-pill):hover:not(:disabled,[data-active="1"]),:is(.sl-tab,.sl-md-toc-item,.sl-ctx-q-tab):hover:not([data-active="1"],[aria-pressed=true]){background:var(--m);color:var(--n)}
 .sl-hs-chart,.sl-md-source-ln,.sl-ctx-item-kbd,:is(.sl-input,.sl-textarea)::placeholder{color:var(--sl-fg-subtle)}
 .sl-progress,.sl-hs-model-track,.sl-divider,.sl-hs-chart-hline,.sl-md-prose hr{background:var(--sl-bd-subtle)}
 *,*:before,*:after{box-sizing:border-box}
@@ -131,7 +131,7 @@
 .sl-section,.sl-ctx-section{min-width:0}
 .sl-md-find,.sl-ctx-mlbl,.sl-memory-layout>.sl-tabs,.sl-ctx-item-kbd{flex:none}
 .sl-hs-model-fill,.sl-hs-chart-bar[data-nonzero="1"]:hover{background:var(--d)}
-.sl-row[data-interactive="1"]:hover,.sl-md-table tbody tr:hover td,:is(.sl-ns-head,.sl-hs-model):hover{background:var(--m)}
+.sl-row[data-interactive="1"]:hover:not(.is-active,[data-active="1"]),.sl-md-table tbody tr:hover td,:is(.sl-ns-head,.sl-hs-model):hover{background:var(--m)}
 .sl-row[data-interactive="1"]:focus-visible,:is(.sl-seg-item,.sl-hs-pill):focus-visible{outline:var(--F);outline-offset:-1px}
 :is(.sl-btn,.sl-icon-btn):focus-visible{outline:var(--F);outline-offset:1px}
 :is(.sl-input,.sl-textarea):hover{border-color:var(--k)}
@@ -159,7 +159,7 @@
 .sl-icon-btn{width:var(--sl-icon-btn-sz);padding:0}
 .sl-ctx-head-right{gap:6px;flex:none;min-width:0}
 .sl-ctx-row-label{color:var(--l)}
-.sl-ctx-q-tab{padding:2px 7px;border:0;border-radius:var(--sl-r-xs);background:none;font-size:11px;line-height:1.25;cursor:pointer;outline:0;&:hover{color:var(--l)}}
+.sl-ctx-q-tab{padding:2px 7px;border:0;border-radius:var(--sl-r-xs);background:none;font-size:11px;line-height:1.25;cursor:pointer;outline:0}
 :is(.sl-row.is-active,.sl-row[data-active="1"]){.sl-row-desc,.sl-meta{color:var(--l)}}
 .sl-ctx-q-tabs{gap:4px;flex:none}
 .sl-md-actions{gap:var(--e);flex:none}
