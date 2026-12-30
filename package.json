@@ -24,6 +24,7 @@
     "freezes": "node tools/check-freezes.mjs",
     "check": "npm run typecheck && npm run lint:design && npm run build && npm test",
     "smoke:live": "node tools/smoke-live-cdp.mjs",
+    "visual:live": "node tools/visual-live-cdp.mjs",
     "dev": "node dist/agy-slate-daemon.mjs --watch",
     "inject": "node dist/agy-slate-daemon.mjs --once",
     "remove": "node dist/agy-slate-daemon.mjs --remove",

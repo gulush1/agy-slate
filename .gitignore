@@ -3,3 +3,4 @@ dist/
 *.log
 .daemon.pid
 config.json
+.visual-captures/
