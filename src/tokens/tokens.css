@@ -30,16 +30,16 @@
   --sl-accent-bd: color-mix(in srgb, var(--sl-accent) 32%, transparent);
   --sl-link: var(--link, var(--sl-accent));
 
-  --sl-success: #22c55e;
+  --sl-success: var(--success, #5bb98c);
   --sl-success-soft: color-mix(in srgb, var(--sl-success) 14%, transparent);
   --sl-success-bd: color-mix(in srgb, var(--sl-success) 30%, transparent);
 
-  --sl-warning: #f59e0b;
+  --sl-warning: var(--warning, #e0a554);
   --sl-warning-soft: color-mix(in srgb, var(--sl-warning) 15%, transparent);
   --sl-warning-hover: color-mix(in srgb, var(--sl-warning) 24%, transparent);
   --sl-warning-bd: color-mix(in srgb, var(--sl-warning) 32%, transparent);
 
-  --sl-danger: #ef4444;
+  --sl-danger: var(--error, #e87066);
   --sl-danger-fg: #ffffff;
   --sl-danger-soft: color-mix(in srgb, var(--sl-danger) 14%, transparent);
   --sl-danger-bd: color-mix(in srgb, var(--sl-danger) 32%, transparent);
@@ -195,9 +195,9 @@
   --sl-tooltip-bg: color-mix(in srgb, var(--sl-bg) 12%, #ffffff);
   --sl-accent: var(--primary, #2563eb);
   --sl-accent-fg: var(--primary-foreground, #ffffff);
-  --sl-success: #16a34a;
-  --sl-warning: #d97706;
-  --sl-danger: #dc2626;
+  --sl-success: var(--success, #227a4e);
+  --sl-warning: var(--warning, #9a6208);
+  --sl-danger: var(--error, #b43b32);
   --sl-swm-done: #16a34a;
   --sl-swm-run: #2563eb;
   --sl-swm-wait: #d97706;
