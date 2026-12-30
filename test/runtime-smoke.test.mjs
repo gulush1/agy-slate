@@ -12,6 +12,7 @@ const RUNTIME_BUDGET_BYTES = 500 * 1024;
 
 const { rewriteHostHasSelector } = await loadTs('src/features/perf-guard/index.ts');
 const { createDomScheduler } = await loadTs('src/core/scheduler.ts');
+const { resolveEffortTone } = await loadTs('src/features/workbench/index.ts');
 const { ModuleRegistry } = await loadTs('src/core/module.ts');
 const { DEFAULT_CONFIG } = await loadTs('src/shared/config.ts');
 
@@ -97,13 +98,16 @@ describe('DomScheduler', () => {
     const rafQueue = [];
     let nextRafId = 1;
     let observerCallback = null;
+    const observedConfigs = [];
 
     class MockMutationObserver {
       constructor(cb) {
         observerCallback = cb;
       }
 
-      observe() {}
+      observe(_target, opts) {
+        observedConfigs.push(opts);
+      }
 
       disconnect() {
         observerCallback = null;
@@ -224,10 +228,38 @@ describe('DomScheduler', () => {
       assert.equal(received.length, 1);
       assert.equal(received[0], menuRecord);
 
+      assert.equal(
+        observedConfigs.some((c) => Array.isArray(c?.attributeFilter) && c.attributeFilter.includes('data-model-label')),
+        true,
+        'DomScheduler must observe data-model-label so model/effort switches re-sync colors',
+      );
+      received.length = 0;
+      const triggerEl = new MockElement({
+        closest: (sel) => (sel.includes('model-selector-trigger') ? triggerEl : null),
+      });
+      const modelLabelRec = { type: 'attributes', target: triggerEl, attributeName: 'data-model-label' };
+      observerCallback([modelLabelRec]);
+      assert.equal(received.length, 1);
+      assert.equal(received[0], modelLabelRec);
+
       scheduler.stop();
     } finally {
       Object.assign(globalThis, saved);
     }
+  });
+
+  it('resolveEffortTone maps Low/Medium/High/Extra High/Extra/Max including context suffixes', () => {
+    assert.equal(resolveEffortTone(' Low'), 'low');
+    assert.equal(resolveEffortTone(' Minimal'), 'low');
+    assert.equal(resolveEffortTone(' Medium'), 'med');
+    assert.equal(resolveEffortTone(' Med · 1M'), 'med');
+    assert.equal(resolveEffortTone(' High'), 'high');
+    assert.equal(resolveEffortTone(' Extra High'), 'xhigh');
+    assert.equal(resolveEffortTone(' Extra'), 'xhigh');
+    assert.equal(resolveEffortTone(' XHigh · 1M'), 'xhigh');
+    assert.equal(resolveEffortTone(' Max'), 'xhigh');
+    assert.equal(resolveEffortTone(' · 1M'), null);
+    assert.equal(resolveEffortTone(' None'), null);
   });
 });
 

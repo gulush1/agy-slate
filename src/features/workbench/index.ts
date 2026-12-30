@@ -28,9 +28,9 @@ const MODEL_TRIGGER_EFFORT_SPAN_SEL =
   '[data-testid="model-selector-trigger"] [data-testid="model-selector-trigger-label"] > span';
 const MODEL_POPUP_CLICK_SEL =
   '[data-testid="model-selector-panel"], [data-testid="context-menu-submenu-popup"], [role="menu"], [role="listbox"]';
-const EFFORT_XHIGH_RE = /^(?:extra\s+high|xhigh|max)$/;
+const EFFORT_XHIGH_RE = /^(?:extra(?:\s+high)?|xhigh|max)$/;
 const EFFORT_HIGH_RE = /^high$/;
-const EFFORT_MED_RE = /^medium$/;
+const EFFORT_MED_RE = /^(?:medium|med)$/;
 const EFFORT_LOW_RE = /^(?:low|minimal)$/;
 const PERM_OPTION_SEL = '[data-testid^="permissions-preset-option-"]';
 const TURN_PRIMARY_SEL = '[data-testid="user-input-step"]';
@@ -254,12 +254,14 @@ function nodeTouchesPre(node: Node): boolean {
   );
 }
 
-function resolveEffortTone(raw: string): string | null {
+export function resolveEffortTone(raw: string): string | null {
   const norm = raw
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ')
-    .replace(/^[·•\-–—/|(\s]+|[)\s]+$/g, '');
+    .replace(/^[·•\-–—/|(\s]+|[)\s]+$/g, '')
+    .split(/\s*[·•|]\s*/)[0]
+    ?.trim();
   if (!norm) return null;
   if (EFFORT_XHIGH_RE.test(norm)) return 'xhigh';
   if (EFFORT_HIGH_RE.test(norm)) return 'high';

@@ -39,6 +39,7 @@ const OBSERVED_ATTRS = [
   'aria-expanded',
   'data-selected',
   'data-cascade-id',
+  'data-model-label',
 ];
 
 const ROOT_OBSERVED_ATTRS = ['class', 'style', 'data-agy-theme', 'data-theme'];
