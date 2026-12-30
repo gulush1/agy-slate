@@ -522,6 +522,7 @@ export function analyzeFreezeRecords(records, opts = {}) {
   const targetMap = new Map();
   const attributionRaw = {
     slate: { totalMs: 0, fslMs: 0, maxMs: 0, count: 0 },
+    hostViaAccel: { totalMs: 0, fslMs: 0, maxMs: 0, count: 0 },
     hostFsl: { totalMs: 0, maxMs: 0, count: 0 },
     hostJs: { totalMs: 0, maxMs: 0, count: 0 },
   };
@@ -570,6 +571,11 @@ export function analyzeFreezeRecords(records, opts = {}) {
 
     if (ev.k === 'loaf' && Array.isArray(ev.scripts)) {
       let loafFslSum = 0;
+      let ownSlateBudgetMs = 0;
+      if (typeof ev.slate === 'string' && ev.slate) {
+        const loafJobs = parseSlateAttribution(ev.slate);
+        for (let j = 0; j < loafJobs.length; j += 1) ownSlateBudgetMs += loafJobs[j].ms;
+      }
       for (let j = 0; j < ev.scripts.length; j += 1) {
         const s = ev.scripts[j];
         if (!s || typeof s !== 'object') continue;
@@ -587,11 +593,44 @@ export function analyzeFreezeRecords(records, opts = {}) {
         loafFslSum += fsl;
 
         const js = Math.max(0, ms - fsl);
+        let slateSub = undefined;
         if (isSlateScript(src)) {
-          attributionRaw.slate.totalMs += ms;
-          attributionRaw.slate.fslMs += fsl;
-          if (ms > attributionRaw.slate.maxMs) attributionRaw.slate.maxMs = ms;
-          attributionRaw.slate.count += 1;
+          const isWsProxy = inv === 'DOMWebSocket.onmessage';
+          const isAnonAccelProxy =
+            pos < 0 &&
+            (!fn || fn === '(anon)') &&
+            (inv === 'FrameRequestCallback' || inv === 'TimerHandler:setTimeout');
+          if (isWsProxy) {
+            attributionRaw.hostViaAccel.totalMs += ms;
+            attributionRaw.hostViaAccel.fslMs += fsl;
+            if (ms > attributionRaw.hostViaAccel.maxMs) attributionRaw.hostViaAccel.maxMs = ms;
+            attributionRaw.hostViaAccel.count += 1;
+            slateSub = 'HostAccel -> StreamWS';
+          } else if (isAnonAccelProxy) {
+            const ownMs = Math.min(ms, ownSlateBudgetMs);
+            ownSlateBudgetMs = Math.max(0, ownSlateBudgetMs - ownMs);
+            const ownFsl = Math.min(fsl, ownMs);
+            const proxiedMs = ms - ownMs;
+            const proxiedFsl = Math.max(0, fsl - ownFsl);
+            if (ownMs > 0) {
+              attributionRaw.slate.totalMs += ownMs;
+              attributionRaw.slate.fslMs += ownFsl;
+              if (ownMs > attributionRaw.slate.maxMs) attributionRaw.slate.maxMs = ownMs;
+              attributionRaw.slate.count += 1;
+            }
+            if (proxiedMs > 0) {
+              attributionRaw.hostViaAccel.totalMs += proxiedMs;
+              attributionRaw.hostViaAccel.fslMs += proxiedFsl;
+              if (proxiedMs > attributionRaw.hostViaAccel.maxMs) attributionRaw.hostViaAccel.maxMs = proxiedMs;
+              attributionRaw.hostViaAccel.count += 1;
+            }
+            slateSub = inv === 'TimerHandler:setTimeout' ? 'HostAccel -> StreamWS.bgTm' : 'HostAccel -> StreamWS.rAF / Slate';
+          } else {
+            attributionRaw.slate.totalMs += ms;
+            attributionRaw.slate.fslMs += fsl;
+            if (ms > attributionRaw.slate.maxMs) attributionRaw.slate.maxMs = ms;
+            attributionRaw.slate.count += 1;
+          }
         } else {
           attributionRaw.hostFsl.totalMs += fsl;
           if (fsl > 0) attributionRaw.hostFsl.count += 1;
@@ -609,6 +648,7 @@ export function analyzeFreezeRecords(records, opts = {}) {
             pos,
             fn,
             inv,
+            ...(slateSub ? { subsystem: slateSub } : {}),
             count: 0,
             totalMs: 0,
             maxMs: 0,
@@ -722,6 +762,12 @@ export function analyzeFreezeRecords(records, opts = {}) {
       fslMs: round1(attributionRaw.slate.fslMs),
       maxMs: round1(attributionRaw.slate.maxMs),
       count: attributionRaw.slate.count,
+    },
+    hostViaAccel: {
+      totalMs: round1(attributionRaw.hostViaAccel.totalMs),
+      fslMs: round1(attributionRaw.hostViaAccel.fslMs),
+      maxMs: round1(attributionRaw.hostViaAccel.maxMs),
+      count: attributionRaw.hostViaAccel.count,
     },
     hostFsl: {
       totalMs: round1(attributionRaw.hostFsl.totalMs),
@@ -880,10 +926,12 @@ export function formatFreezeReport(analysis, meta = {}) {
 
   if (analysis.attribution) {
     const a = analysis.attribution;
-    const totalAttr = a.slate.totalMs + a.hostFsl.totalMs + a.hostJs.totalMs;
+    const accelMs = a.hostViaAccel ? a.hostViaAccel.totalMs : 0;
+    const totalAttr = a.slate.totalMs + accelMs + a.hostFsl.totalMs + a.hostJs.totalMs;
     const pct = (ms) => (totalAttr > 0 ? Math.round((ms / totalAttr) * 100) : 0);
+    const accelPart = accelMs > 0 ? ` | Host via Accel ${round1(accelMs)}ms (${pct(accelMs)}%)` : '';
     lines.push(
-      `Attribution: Slate v2 ${round1(a.slate.totalMs)}ms (${pct(a.slate.totalMs)}%) | Host FSL/Layout ${round1(a.hostFsl.totalMs)}ms (${pct(a.hostFsl.totalMs)}%) | Host Pure JS ${round1(a.hostJs.totalMs)}ms (${pct(a.hostJs.totalMs)}%)`,
+      `Attribution: Slate v2 ${round1(a.slate.totalMs)}ms (${pct(a.slate.totalMs)}%)${accelPart} | Host FSL/Layout ${round1(a.hostFsl.totalMs)}ms (${pct(a.hostFsl.totalMs)}%) | Host Pure JS ${round1(a.hostJs.totalMs)}ms (${pct(a.hostJs.totalMs)}%)`,
     );
   }
 

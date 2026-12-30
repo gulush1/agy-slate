@@ -1747,7 +1747,7 @@ describe('Blur deferral, late-attach flicker gate, and versioned singleton', () 
 
       handle = installHostAccel(false);
       assert.equal(legacyDestroyed, 1);
-      assert.equal(handle._v, 3);
+      assert.equal(handle._v, 4);
       assert.equal(handle.getStats().enabled, false);
 
       const reused = installHostAccel(true);
@@ -2359,6 +2359,52 @@ describe('Host-accel v3 frame-yield, size-cap, and bg-busy guards', () => {
       assert.equal(received.length, 2);
       assert.equal(received[0].type, 'data');
       assert.equal(received[1].type, 'end');
+    } finally {
+      handle?.destroy();
+      env.restore();
+    }
+  });
+
+  it('defers background bgTm drain across pointerup click window (160ms) and continuous input beyond 600ms', () => {
+    const env = createMockEnv('/c/active-chat');
+    let handle;
+    try {
+      handle = installHostAccel(true);
+      const ws = new env.window.WebSocket('wss://127.0.0.1/rpc');
+      const rawWs = env.rawSockets[0];
+      const received = [];
+      ws.onmessage = (ev) => received.push(JSON.parse(ev.data));
+      startStream(ws, 's-bg-click');
+
+      env.emitServerMessage(
+        rawWs,
+        makeAgentStateChunk('s-bg-click', 'other-chat', 't-bg', {
+          mainTrajectoryUpdate: { stepsUpdate: { indices: [0], steps: [{ id: 'bg0' }], totalLength: 1 } },
+        }),
+      );
+      assert.equal(received.length, 0);
+
+      // Simulate a normal 80ms mouse click (pointerdown -> 80ms -> pointerup) right before 180ms bgTm fires
+      env.advanceTimers(90);
+      env.window.dispatchEvent({ type: 'pointerdown' });
+      env.advanceTimers(80);
+      env.window.dispatchEvent({ type: 'pointerup' });
+      // 10ms later bgTm fires at t=180 inside the post-pointerup click paint window: MUST defer -> next at t=360
+      env.advanceTimers(10);
+      assert.equal(received.length, 0);
+
+      // Keep scrolling past the old 600ms threshold (360, 540, 720, 900ms): bgTm MUST still defer during active scroll
+      for (let i = 0; i < 4; i++) {
+        env.advanceTimers(165);
+        env.window.dispatchEvent({ type: 'wheel' });
+        env.advanceTimers(15);
+        assert.equal(received.length, 0);
+      }
+
+      // Once user stops interacting (>160ms quiet), next bgTm drains cleanly
+      env.advanceTimers(200);
+      assert.equal(received.length, 1);
+      assert.equal(received[0].payload.update.conversationId, 'other-chat');
     } finally {
       handle?.destroy();
       env.restore();

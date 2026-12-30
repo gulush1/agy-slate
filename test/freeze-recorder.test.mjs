@@ -1479,4 +1479,34 @@ describe('DomScheduler getRecentTasks & freeze recorder lifecycle', () => {
       Object.assign(globalThis, saved);
     }
   });
+
+  it('separates host-accel proxied StreamWS LoAF scripts from real Slate v2 own work', () => {
+    const base = 1_700_009_000_000;
+    const records = [
+      {
+        v: 2,
+        hostVer: 'ab5ba791',
+        events: [
+          {
+            k: 'loaf',
+            ts: base + 100,
+            dur: 120,
+            block: 60,
+            slate: 'scheduler:flush:7ms,icons:scan:3ms',
+            scripts: [
+              { src: 'slate-v2-runtime.js', pos: -1, fn: '(anon)', inv: 'FrameRequestCallback', ms: 100, fsl: 20 },
+              { src: 'slate-v2-runtime.js', pos: -1, fn: '(anon)', inv: 'DOMWebSocket.onmessage', ms: 80, fsl: 50 },
+            ],
+          },
+        ],
+      },
+    ];
+    const analysis = analyzeFreezeRecords(records, { now: base + 5000, tail: 5 });
+    assert.equal(analysis.attribution.slate.totalMs, 10);
+    assert.equal(analysis.attribution.hostViaAccel.totalMs, 170);
+    assert.equal(analysis.attribution.hostViaAccel.fslMs, 60);
+    const report = formatFreezeReport(analysis, { file: 'accel.jsonl' });
+    assert.ok(report.includes('Attribution: Slate v2 10ms (6%) | Host via Accel 170ms (94%)'));
+    assert.ok(report.includes('{HostAccel -> StreamWS}'));
+  });
 });

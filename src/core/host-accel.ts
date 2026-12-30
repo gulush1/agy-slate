@@ -27,7 +27,7 @@ type AnyListenerFn = (
 ) => void;
 
 const HG = '__slateV2HostAccel',
-  ACCEL_VER = 3,
+  ACCEL_VER = 4,
   sym = (s: string): symbol => Symbol.for('slate.v2.' + s),
   FE = sym('focusExempt'),
   WS_S = sym('ws'),
@@ -277,6 +277,7 @@ export function installHostAccel(enabled = true): HostAccelHandle {
     curPath = path(),
     routeCid = '',
     lastIn = -1e9,
+    lastUp = -1e9,
     lastOver = -1e9,
     yieldRaf = false,
     ptrDown = false,
@@ -357,7 +358,7 @@ export function installHostAccel(enabled = true): HostAccelHandle {
         bgTm ||= sTm(() => {
           bgTm = 0;
           const t = now();
-          if (!bgMode() && (busy(t) || frameSpent >= 6 || (yieldRaf && t - lastOver < 3)) && t - q[0]![6] < 600) arm();
+          if (!bgMode() && (busy(t) || t - lastUp < 160 || frameSpent >= 6 || (yieldRaf && t - lastOver < 3)) && t - q[0]![6] < 3000) arm();
           else drain(() => true, 6, !bgMode());
         }, 180);
       else bgTm = clrTm(bgTm);
@@ -468,6 +469,7 @@ export function installHostAccel(enabled = true): HostAccelHandle {
       else if (c === 'p') {
         ptrDown = t[7] === 'd';
         if (ptrDown) lastIn = now();
+        else if (t[7] === 'u') lastUp = now();
       } else if (c === 'v') {
         focused = docFoc();
         if (focused) arm();
