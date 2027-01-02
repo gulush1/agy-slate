@@ -87,7 +87,7 @@ describe('design system invariants', () => {
       assert.ok(bytes <= 26 * 1024, `${rel} is ${bytes} bytes (max ${26 * 1024})`);
       assert.equal(stripped.match(/:has\s*\(/gi)?.length ?? 0, 0, `${rel} contains :has(`);
       assert.equal(stripped.match(/(?:-webkit-)?backdrop-filter\s*:\s*(?!none\b)/gi)?.length ?? 0, 0, `${rel} contains non-none backdrop-filter`);
-      assert.equal(/\bbackground-position-x\b/i.test(stripped), false, `${rel} must not animate background-position-x`);
+      assert.equal(/\bbackground-position(?:-[xy])?\b/i.test(stripped), false, `${rel} must not animate background-position`);
       assert.equal(/--tw-ring-shadow\s*:\s*none\b/i.test(stripped), false, `${rel} must not set --tw-ring-shadow: none`);
     }
   });

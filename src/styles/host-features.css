@@ -23,7 +23,8 @@ html[data-slate-v2="1"]{--_f:var(--sl-fg);--_2:var(--sl-fg-2);--_m:var(--sl-fg-m
 & .sv2-ov-ctx-pct{flex:none;min-width:36px;font-size:11px;color:var(--_f);text-align:right;white-space:nowrap}
 & .sv2-ov-swm-name{font-size:12px;color:var(--_f)}
 & .sv2-ov-swm-workers{display:flex;flex-flow:column;gap:4px}
-& .sv2-ov-swm-worker{display:flex;flex-flow:column;gap:2px;padding:4px 6px;margin-inline:-6px;border-radius:var(--sl-r-sm);transition:background-color 100ms var(--_e);&:hover{background:var(--_h)}&[data-state=working] .sv2-ov-swm-summary{background:linear-gradient(100deg,var(--sl-shimmer-base) 36%,var(--sl-shimmer-hi) 45% 55%,var(--sl-shimmer-base) 64%) 0 0/280% 100% no-repeat;background-clip:text;color:transparent;animation:sv2-row-shimmer 1.5s steps(45) infinite}}
+& .sv2-ov-swm-worker{--_sb:var(--_s);display:flex;flex-flow:column;gap:2px;padding:4px 6px;margin-inline:-6px;border-radius:var(--sl-r-sm);transition:background-color 100ms var(--_e);&:hover{background:var(--_h)}}
+& .sv2-sb-btn{width:100%;overflow:hidden;text-align:left;cursor:pointer;user-select:none;transition:var(--sl-dur-fast) var(--_e);transition-property:background-color,color;&>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 & .sv2-ov-swm-worker-top{display:flex;align-items:center;gap:6px;min-height:18px;min-width:0}
 & .sv2-ov-swm-model{flex:none;font-size:11px;color:var(--_m);font-variant-numeric:tabular-nums;white-space:nowrap}
 & :is(.sv2-ov-swm-summary,.sv2-mem-meta){font-size:11px;color:var(--_m)}

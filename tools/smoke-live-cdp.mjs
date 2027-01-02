@@ -446,6 +446,7 @@ const BASE_SNAPSHOT_EXPR = `(() => {
     const grow = row.querySelector(':scope > div.grow, div.grow');
     const growCs = grow ? getComputedStyle(grow) : null;
     const label = row.querySelector('span.truncate');
+    const labelAfterCs = label ? getComputedStyle(label, '::after') : null;
     const labelCs = label ? getComputedStyle(label) : null;
     return {
       text: (row.textContent || '').trim().slice(0, 32),
@@ -453,7 +454,8 @@ const BASE_SNAPSHOT_EXPR = `(() => {
       afterContent: statusAfter.content,
       hovered: row.matches(':hover') || row.getAttribute('data-slate-v2-po') === '1',
       growPadRight: growCs ? parseFloat(growCs.paddingRight) : null,
-      labelAnim: labelCs ? labelCs.animationName : null,
+      labelAnim: labelAfterCs ? labelAfterCs.animationName : null,
+      labelGpu: labelAfterCs ? labelAfterCs.willChange === 'transform' && labelAfterCs.content !== 'none' : false,
       labelClip: labelCs ? (labelCs.webkitBackgroundClip || labelCs.backgroundClip || '') : '',
     };
   });
@@ -1066,9 +1068,9 @@ async function main() {
     (r) =>
       (r.afterDisplay === 'none' || r.afterContent === 'none') &&
       (r.growPadRight === null || r.growPadRight <= (r.hovered ? 24 : 4)) &&
-      r.labelAnim &&
-      r.labelAnim !== 'none' &&
-      String(r.labelClip).includes('text'),
+      r.labelAnim === 'sv2-row-shimmer' &&
+      r.labelGpu &&
+      !String(r.labelClip).includes('text'),
   );
   const projOk =
     sb.indentedRowsDetected === 0 ||
