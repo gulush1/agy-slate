@@ -90,6 +90,23 @@ describe('design system invariants', () => {
       assert.equal(/\bbackground-position(?:-[xy])?\b/i.test(stripped), false, `${rel} must not animate background-position`);
       assert.equal(/--tw-ring-shadow\s*:\s*none\b/i.test(stripped), false, `${rel} must not set --tw-ring-shadow: none`);
     }
+
+    const rootAliases = new Map();
+    for (const stylePath of styleFiles) {
+      const rel = path.relative(ROOT_DIR, stylePath).replaceAll('\\', '/');
+      const raw = stripCssComments(fs.readFileSync(stylePath, 'utf8'));
+      const m = raw.match(/html\[data-slate-v2="1"\]\{([^{}]*)/);
+      if (!m) continue;
+      for (const hit of m[1].matchAll(/(--_[a-z0-9]+)\s*:\s*([^;]+)/gi)) {
+        const [, name, val] = hit;
+        const cleanVal = val.trim();
+        const prev = rootAliases.get(name);
+        if (prev && prev.val !== cleanVal) {
+          assert.fail(`CSS root alias collision for ${name}: ${prev.rel} (${prev.val}) vs ${rel} (${cleanVal})`);
+        }
+        rootAliases.set(name, { rel, val: cleanVal });
+      }
+    }
   });
 
   it('slate-dark and slate-light themes are valid with opaque #rrggbb core seeds and WCAG AA contrast', () => {
