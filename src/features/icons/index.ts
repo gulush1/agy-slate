@@ -1,7 +1,9 @@
-import { HOST_SEL, RUNNING_STATUS_SEL, isHostStreaming } from '../../core/host-dom';
+import { HOST_SEL, RUNNING_STATUS_SEL, isChatVeiled, isHostStreaming } from '../../core/host-dom';
 import { createBrandGlyphElement, parseModelLabelInfo } from '../../core/model-meta';
 import type { RuntimeContext, SlateModule } from '../../core/module';
 import type { SlateConfig } from '../../shared/config';
+
+const S_MSP = HOST_SEL.modelSelectorPanel;
 
 const ICON_CLASS = 'sv2-icon';
 const ICON_VAR = '--sv2-ico';
@@ -19,7 +21,7 @@ const STREAM_SCAN_THROTTLE_MS = 240;
 const SYNC_SVG_BUDGET = 24;
 const PREWARM_BATCH_SIZE = 16;
 
-const SKIP_CLOSEST_SEL = `${HOST_SEL.sidebarRow},${HOST_SEL.stepPlan},${HOST_SEL.workedFor},${HOST_SEL.toolGroup},[data-testid="subagent-group-collapsible"],[data-testid="thinking-collapsible-trigger"],[data-testid="progress-updates-collapsible"],[data-testid="system-message-row"],[data-testid="browser-subagent-incoming-message-row"],[data-testid="computer-subagent-incoming-message-row"],${HOST_SEL.appIconNewConversationButton},${HOST_SEL.modelSelectorPanel},.${MODEL_GLYPH_CLASS},.${THINKING_SPARK_CLASS},#slate-v2-portal,.sv2-mascot-stage,${HOST_SEL.ctxRing},.sv2-sb-btn,.monaco-editor`;
+const SKIP_CLOSEST_SEL = `${HOST_SEL.sidebarRow},${HOST_SEL.stepPlan},${HOST_SEL.workedFor},${HOST_SEL.toolGroup},[data-testid="subagent-group-collapsible"],[data-testid="thinking-collapsible-trigger"],[data-testid="progress-updates-collapsible"],[data-testid="system-message-row"],[data-testid="browser-subagent-incoming-message-row"],[data-testid="computer-subagent-incoming-message-row"],${HOST_SEL.appIconNewConversationButton},${S_MSP},.${MODEL_GLYPH_CLASS},.${THINKING_SPARK_CLASS},#slate-v2-portal,.sv2-mascot-stage,${HOST_SEL.ctxRing},.sv2-sb-btn,.monaco-editor`;
 
 const CANDIDATE_SEL = `svg[viewBox="0 -960 960 960"],${HOST_SEL.overviewRowTerminal} svg,${HOST_SEL.sidebarAddProjectButton} svg,${HOST_SEL.toggleMaximizePane} svg,${HOST_SEL.conversationSplitSubmenu} svg,[role="menuitem"] svg,button[aria-label*="pane" i] svg,button[aria-label*="panel" i] svg,button[aria-label*="side" i] svg`;
 
@@ -396,7 +398,7 @@ export function createIconsModule(): SlateModule {
         injectedModelGlyphs.delete(glyph);
       }
     }
-    const panels = document.querySelectorAll<HTMLElement>(HOST_SEL.modelSelectorPanel);
+    const panels = document.querySelectorAll<HTMLElement>(S_MSP);
     for (let i = 0; i < panels.length; i += 1) {
       const panel = panels[i];
       if (!panel) continue;
@@ -593,7 +595,7 @@ export function createIconsModule(): SlateModule {
 
   const requestIconScan = (forceImmediate = false): void => {
     if (!ctx || !mounted || (!fullScanPending && pendingSvgs.size === 0)) return;
-    if (forceImmediate) {
+    if (forceImmediate || isChatVeiled()) {
       clearScanThrottleTimer();
       runScheduledScan();
       return;
@@ -629,9 +631,9 @@ export function createIconsModule(): SlateModule {
   };
 
   const addedNodeTouchesModelPanel = (node: Element): boolean =>
-    node.matches(HOST_SEL.modelSelectorPanel) ||
-    node.closest(HOST_SEL.modelSelectorPanel) !== null ||
-    node.querySelector(HOST_SEL.modelSelectorPanel) !== null;
+    node.matches(S_MSP) ||
+    node.closest(S_MSP) !== null ||
+    node.querySelector(S_MSP) !== null;
 
   const handleMutations = (records: readonly MutationRecord[]): void => {
     if (!mounted) return;
@@ -639,7 +641,7 @@ export function createIconsModule(): SlateModule {
       fullScanPending = true;
       pendingSvgs.clear();
       requestIconScan(false);
-      if (document.querySelector(HOST_SEL.modelSelectorPanel) !== null) {
+      if (document.querySelector(S_MSP) !== null) {
         scanModelPanels();
       }
       return;
@@ -662,8 +664,8 @@ export function createIconsModule(): SlateModule {
         if (
           !inViewport &&
           !shouldScanModels &&
-          (target.matches(HOST_SEL.modelSelectorPanel) ||
-            target.closest(HOST_SEL.modelSelectorPanel) !== null)
+          (target.matches(S_MSP) ||
+            target.closest(S_MSP) !== null)
         ) {
           shouldScanModels = true;
         }
@@ -692,8 +694,8 @@ export function createIconsModule(): SlateModule {
           !inViewport &&
           !shouldScanModels &&
           (record.attributeName === 'data-popup-open' ||
-            target.matches(HOST_SEL.modelSelectorPanel) ||
-            target.closest(HOST_SEL.modelSelectorPanel) !== null)
+            target.matches(S_MSP) ||
+            target.closest(S_MSP) !== null)
         ) {
           shouldScanModels = true;
         }
@@ -765,7 +767,7 @@ export function createIconsModule(): SlateModule {
       }
       injectedModelGlyphs.clear();
       const leftoverGlyphs = document.querySelectorAll<HTMLElement>(
-        `${HOST_SEL.modelSelectorPanel} .${MODEL_GLYPH_CLASS}:not(.${THINKING_SPARK_CLASS})`,
+        `${S_MSP} .${MODEL_GLYPH_CLASS}:not(.${THINKING_SPARK_CLASS})`,
       );
       for (let i = 0; i < leftoverGlyphs.length; i += 1) {
         leftoverGlyphs[i]?.remove();

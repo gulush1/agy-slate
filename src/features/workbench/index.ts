@@ -1,4 +1,4 @@
-import { HOST_SEL, RUNNING_STATUS_SEL, isHostStreaming } from '../../core/host-dom';
+import { HOST_SEL, RUNNING_STATUS_SEL, isChatVeiled, isHostStreaming } from '../../core/host-dom';
 import type { RuntimeContext, SlateModule } from '../../core/module';
 import type { CornerStyle, DensityScale, SlateConfig } from '../../shared/config';
 import type { ResolvedLang } from '../../shared/i18n';
@@ -553,7 +553,7 @@ export function createWorkbenchModule(): SlateModule {
 
   const requestCodeFoldScan = (forceImmediate = false): void => {
     if (!ctx || !mounted) return;
-    if (forceImmediate) {
+    if (forceImmediate || isChatVeiled()) {
       clearCodeThrottleTimer();
       scheduleCodeFoldScan();
       return;

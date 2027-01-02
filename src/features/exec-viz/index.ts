@@ -3,6 +3,7 @@ import {
   RUNNING_STATUS_SEL,
   getActiveModelLabel,
   getReactFiber,
+  isChatVeiled,
   isHostStreaming,
 } from '../../core/host-dom';
 import type { ModelBrand } from '../../core/model-meta';
@@ -1174,7 +1175,7 @@ export function createExecVizModule(): SlateModule {
   const requestScan = (forceImmediate = false): void => {
     if (!ctx || !mounted) return;
     const elapsed = Date.now() - lastScanMs;
-    if (forceImmediate || elapsed >= STREAM_THROTTLE_MS || (!wasStreaming && !qs(D, DOM_STREAMING_SEL))) {
+    if (forceImmediate || isChatVeiled() || elapsed >= STREAM_THROTTLE_MS || (!wasStreaming && !qs(D, DOM_STREAMING_SEL))) {
       throttleTimer = clr(throttleTimer);
       runScheduledScan();
       return;

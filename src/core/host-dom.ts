@@ -111,6 +111,12 @@ const SLASH_CHIP_WAIT_MS = 450;
 
 let cachedStoreRef: RefBox<HostReduxStore> | null = null;
 let slashCommandInFlight: Promise<boolean> | null = null;
+let chatVeiled = false;
+export const isChatVeiled = (): boolean =>
+  chatVeiled || (typeof document !== 'undefined' && document.documentElement?.getAttribute('data-slate-v2-chat-veil') === '1');
+export const setChatVeiled = (next: boolean): void => {
+  chatVeiled = next;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

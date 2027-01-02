@@ -1,4 +1,4 @@
-import { getActiveConversationId, HOST_SEL, isHostStreaming } from '../../core/host-dom';
+import { getActiveConversationId, HOST_SEL, isHostStreaming, setChatVeiled } from '../../core/host-dom';
 import type { RuntimeContext, SlateModule } from '../../core/module';
 import type { SlateConfig } from '../../shared/config';
 
@@ -48,16 +48,17 @@ const FIND_BAR_SEL = tidSel('find-bar-match-count');
 const CHAT_STEP_SEL = `${tidSel('user-input-step')}, ${S_AR}, ${S_PR}, ${S_WF}, ${STEP_PLAN_CHIP_SEL}`;
 const SIDEBAR_PREARM_EXCLUDE_SEL = `${tidSel('conversation-kebab')}, .agy-row-actions, input, textarea, [contenteditable="true"]`;
 
-const WF_PRIORITY_TAIL = 4;
-const WF_BATCH_LIMIT_VEIL = 2;
-const WF_BATCH_LIMIT_LIVE = 1;
-const WF_SLICE_BUDGET_MS = 5;
-const WF_BATCH_COOLDOWN_MS = 40;
+const WF_PRIORITY_TAIL = 24;
+const WF_BATCH_LIMIT_VEIL = 28;
+const WF_BATCH_LIMIT_LIVE = 4;
+const WF_SLICE_BUDGET_MS = 8;
+const WF_SLICE_BUDGET_VEIL_MS = 45;
+const WF_BATCH_COOLDOWN_MS = 16;
 const WF_CLICK_COOLDOWN_MS = 250;
 const WF_MAX_CLICKS = 8;
-const VEIL_SETTLE_MS = 16;
+const VEIL_SETTLE_MS = 160;
 const VEIL_POLL_MS = 16;
-const VEIL_MAX_MS = 380;
+const VEIL_MAX_MS = 1200;
 const WHEEL_GUARD_MS = 135;
 const SCROLL_QUIET_MS = 140;
 const WHEEL_GUARD_MOVE_PX = 2;
@@ -289,11 +290,15 @@ export function createPerfGuardModule(): SlateModule {
   let veilHost: Element | null = null;
   let veilPrevStep: Element | null = null;
   let veilOriginChatId: string | null = null;
+  let veilLastSh = -1;
+  let veilLastSt = -1;
+  let veilSettleHits = 0;
   let lastChatId: string | null = null;
   let findActive = false;
   let wheelGuardListening = false;
   let wheelGuardUntil = 0;
   let scrollQuietUntil = 0;
+  let selfScrollUntil = 0;
   let wheelGuardX = -9999;
   let wheelGuardY = -9999;
   let patchedSidebar: PatchedSidebar | null = null;
@@ -512,7 +517,7 @@ export function createPerfGuardModule(): SlateModule {
   };
 
   const onWindowScroll = (ev: Event): void => {
-    if (isGateActive() && isEl(ev.target) && mt(ev.target, S_VP)) {
+    if (isGateActive() && !isChatVeilActive() && pNow() >= selfScrollUntil && isEl(ev.target) && mt(ev.target, S_VP)) {
       scrollQuietUntil = pNow() + SCROLL_QUIET_MS;
     }
   };
@@ -587,6 +592,7 @@ export function createPerfGuardModule(): SlateModule {
   const unbindWheelGuard = (): void => {
     wheelGuardUntil = 0;
     scrollQuietUntil = 0;
+    selfScrollUntil = 0;
     wheelGuardX = -9999;
     wheelGuardY = -9999;
     if (!wheelGuardListening || !hasWin()) return;
@@ -920,6 +926,64 @@ export function createPerfGuardModule(): SlateModule {
 
   const scrollQuietLeft = (): number => (isChatVeilActive() ? 0 : scrollQuietUntil - pNow());
 
+  const isNearVp = (btn: Element, vr: DOMRect | null): boolean => {
+    if (!vr || vr.height <= 0) return true;
+    const anchor = (mt(btn, S_WF) ? cl(btn, REL_DIV_SEL) : null) ?? pe(btn) ?? btn;
+    const r = anchor.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0 && r.top === 0 && r.bottom === 0) return false;
+    return r.bottom >= vr.top - 900 && r.top <= vr.bottom + 900;
+  };
+
+  const hasLoadingImg = (vp: Element | null): boolean => {
+    if (!vp) return false;
+    const vr = vp.getBoundingClientRect();
+    for (const img of qsa<HTMLImageElement>('img', vp)) {
+      if (img.complete) continue;
+      const r = img.getBoundingClientRect();
+      if (vr.height <= 0 || (r.bottom >= vr.top - 900 && r.top <= vr.bottom + 900)) return true;
+    }
+    return false;
+  };
+
+  const scanVpBtns = (
+    vp: Element,
+    noIo: boolean,
+    veiled: boolean,
+    onExpanded?: (btn: HTMLElement) => void,
+    onObserve?: (btn: HTMLElement) => void,
+    onEager?: (btn: HTMLElement) => void,
+  ): boolean => {
+    const all = qsa<HTMLElement>(WF_SEL, vp);
+    const len = all.length;
+    if (len === 0) return false;
+    const tailStart = noIo ? 0 : Math.max(0, len - WF_PRIORITY_TAIL);
+    let vr: DOMRect | null | undefined;
+    let found = false;
+    for (let i = len - 1; i >= 0; i -= 1) {
+      const btn = all[i];
+      if (!btn) continue;
+      const exp = attr(btn, ARIA_EXP);
+      if (exp === 'true') {
+        onExpanded?.(btn);
+        continue;
+      }
+      if (exp !== 'false' || (wfClickCount.get(btn) ?? 0) >= WF_MAX_CLICKS) continue;
+      let eager = noIo || readyUnfoldTriggers.has(btn) || i >= tailStart;
+      if (!eager && veiled) {
+        if (vr === undefined) vr = vp.getBoundingClientRect();
+        eager = isNearVp(btn, vr);
+      }
+      if (eager) {
+        found = true;
+        if (onEager) onEager(btn);
+        else return true;
+      } else if (onObserve && !observedUnfoldBtns.has(btn)) {
+        onObserve(btn);
+      }
+    }
+    return found;
+  };
+
   const scheduleUnfold = (): void => {
     const sched = getSched();
     if (!sched || !isOpen()) return;
@@ -932,6 +996,7 @@ export function createPerfGuardModule(): SlateModule {
       id: JOB_UNFOLD,
       read: () => {
         const noIo = !hasIo();
+        const veiled = isChatVeilActive();
         const c: HTMLElement[] = [];
         const s: HTMLElement[] = [];
         const o: Array<[Element, HTMLElement]> = [];
@@ -945,32 +1010,18 @@ export function createPerfGuardModule(): SlateModule {
             c.push(btn);
           }
         };
-        const enqueueRev = (arr: HTMLElement[], start: number): void => {
-          for (let i = arr.length - 1; i >= start; i -= 1) {
-            const btn = arr[i];
-            if (btn) enqueue(btn);
-          }
-        };
         for (const vp of qsa(S_VP)) {
-          const collapsed: HTMLElement[] = [];
-          const readyList: HTMLElement[] = [];
-          for (const btn of qsa<HTMLElement>(WF_SEL, vp)) {
-            const expanded = attr(btn, ARIA_EXP);
-            if (expanded === 'true') {
+          scanVpBtns(
+            vp,
+            noIo,
+            veiled,
+            (btn) => {
               wfClickCount.delete(btn);
               if (!hasFlag(btn, WF_DONE_ATTR) || hasUnstampedWorkedForBody(btn)) s.push(btn);
-            } else if (expanded === 'false' && (wfClickCount.get(btn) ?? 0) < WF_MAX_CLICKS) {
-              if (!noIo && readyUnfoldTriggers.has(btn)) readyList.push(btn);
-              else if (noIo || !observedUnfoldBtns.has(btn)) collapsed.push(btn);
-            }
-          }
-          const tailStart = noIo ? 0 : Math.max(0, collapsed.length - WF_PRIORITY_TAIL);
-          for (let i = 0; i < tailStart; i += 1) {
-            const btn = collapsed[i];
-            if (btn) o.push([vp, btn]);
-          }
-          enqueueRev(collapsed, tailStart);
-          enqueueRev(readyList, 0);
+            },
+            (btn) => o.push([vp, btn]),
+            enqueue,
+          );
         }
         return { c, s, o, r };
       },
@@ -991,12 +1042,15 @@ export function createPerfGuardModule(): SlateModule {
         }
         let hasMore = false;
         let retryMs = r;
+        let didClick = false;
         if (c.length > 0) {
           const wQuiet = scrollQuietLeft();
           if (wQuiet > 0) {
             retryMs = wQuiet + 4;
           } else {
-            const batchLimit = isChatVeilActive() ? WF_BATCH_LIMIT_VEIL : WF_BATCH_LIMIT_LIVE;
+            const veiled = isChatVeilActive();
+            const batchLimit = veiled ? WF_BATCH_LIMIT_VEIL : WF_BATCH_LIMIT_LIVE;
+            const sliceBudget = veiled ? WF_SLICE_BUDGET_VEIL_MS : WF_SLICE_BUDGET_MS;
             const now = dNow();
             let clicked = 0;
             const loopStart = pNow();
@@ -1016,19 +1070,24 @@ export function createPerfGuardModule(): SlateModule {
                 if (retryMs === 0 || rem < retryMs) retryMs = rem;
                 continue;
               }
-              if ((clicked > 0 && pNow() - loopStart >= WF_SLICE_BUDGET_MS) || clicked >= batchLimit) {
+              if ((clicked > 0 && pNow() - loopStart >= sliceBudget) || clicked >= batchLimit) {
                 hasMore = true;
                 break;
               }
               wfLastClick.set(btn, now);
               wfClickCount.set(btn, attempts + 1);
               clicked += 1;
+              selfScrollUntil = pNow() + 80;
               if (isFn(btn.click)) btn.click();
               if (attr(btn, ARIA_EXP) === 'true') {
                 stampWorkedForDone(btn);
               } else if (attempts + 1 < WF_MAX_CLICKS && (retryMs === 0 || WF_CLICK_COOLDOWN_MS < retryMs)) {
                 retryMs = WF_CLICK_COOLDOWN_MS;
               }
+            }
+            if (clicked > 0) {
+              didClick = true;
+              selfScrollUntil = pNow() + 80;
             }
           }
         }
@@ -1042,9 +1101,13 @@ export function createPerfGuardModule(): SlateModule {
           }
           return;
         }
-        if (veilAwaitingContent && veilMaxTimer !== 0 && hasViewportContent() && !hasCollapsedWorkedFor()) {
-          veilAwaitingContent = false;
-          scheduleVeilSettle(VEIL_SETTLE_MS);
+        if (veilMaxTimer !== 0 && isChatVeilActive()) {
+          if (didClick) {
+            veilLastSh = -1;
+            scheduleVeilSettle(VEIL_POLL_MS);
+          } else if (veilAwaitingContent && hasViewportContent()) {
+            scheduleVeilSettle(VEIL_POLL_MS);
+          }
         }
       },
     });
@@ -1053,16 +1116,9 @@ export function createPerfGuardModule(): SlateModule {
   const hasCollapsedWorkedFor = (): boolean => {
     if (!isOpen()) return false;
     const noIo = !hasIo();
+    const veiled = isChatVeilActive();
     for (const vp of qsa(S_VP)) {
-      for (const btn of qsa(WF_SEL, vp)) {
-        if (
-          attr(btn, ARIA_EXP) === 'false' &&
-          (wfClickCount.get(btn) ?? 0) < WF_MAX_CLICKS &&
-          (noIo || readyUnfoldTriggers.has(btn) || !observedUnfoldBtns.has(btn))
-        ) {
-          return true;
-        }
-      }
+      if (scanVpBtns(vp, noIo, veiled)) return true;
     }
     return false;
   };
@@ -1073,6 +1129,7 @@ export function createPerfGuardModule(): SlateModule {
     if (veilHost && veilHost !== next) rmAttr(veilHost, VEIL_ATTR);
     veilHost = next;
     setFlag(next, VEIL_ATTR);
+    setChatVeiled(true);
   };
 
   const queryFirstViewportStep = (): Element | null => {
@@ -1097,6 +1154,10 @@ export function createPerfGuardModule(): SlateModule {
     veilAwaitingContent = false;
     veilPrevStep = null;
     veilOriginChatId = null;
+    veilLastSh = -1;
+    veilLastSt = -1;
+    veilSettleHits = 0;
+    setChatVeiled(false);
     rmAttr(veilHost, VEIL_ATTR);
     veilHost = null;
     clearAttrAll(VEIL_ATTR);
@@ -1123,8 +1184,26 @@ export function createPerfGuardModule(): SlateModule {
       scheduleVeilSettle(VEIL_POLL_MS);
       return;
     }
-    if (veilAwaitingContent) {
+    const vp = qs(S_VP);
+    if (hasLoadingImg(vp)) {
+      scheduleVeilSettle(VEIL_POLL_MS);
+      return;
+    }
+    const sh = vp ? vp.scrollHeight : -1;
+    const st = vp ? Math.round(vp.scrollTop) : -1;
+    if (veilLastSh < 0) {
+      veilLastSh = sh;
+      veilLastSt = st;
       veilAwaitingContent = false;
+      scheduleVeilSettle(VEIL_SETTLE_MS);
+      return;
+    }
+    const tol = isHostStreaming() ? 64 : 8;
+    const jumped = Math.abs(sh - veilLastSh) > tol || Math.abs(st - veilLastSt) > tol;
+    veilLastSh = sh;
+    veilLastSt = st;
+    if (jumped && veilSettleHits < 3) {
+      veilSettleHits += 1;
       scheduleVeilSettle(VEIL_SETTLE_MS);
       return;
     }
@@ -1134,6 +1213,9 @@ export function createPerfGuardModule(): SlateModule {
   const armChatVeil = (awaitContent = false): void => {
     if (!isGateActive() || !isOpen()) return;
     if (awaitContent) veilAwaitingContent = true;
+    veilLastSh = -1;
+    veilLastSt = -1;
+    veilSettleHits = 0;
     syncVeilHost();
     scheduleUnfold();
     scheduleVeilSettle(veilAwaitingContent ? VEIL_POLL_MS : VEIL_SETTLE_MS);

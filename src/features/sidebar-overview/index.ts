@@ -12,16 +12,19 @@ import type { PulseContextSnapshot, PulseSnapshot, SwarmOverviewSnapshot } from 
 
 const ATTN_SEL = `${HOST_SEL.attentionDot}, .agy-row-status > span.relative`;
 
-const ROW_ATTR = 'data-slate-v2-row';
-const HIDDEN_ATTR = 'data-slate-v2-hidden';
-const PROJ_CHILD_ATTR = 'data-slate-v2-proj-child';
-const PROJ_CHILD_LAST_ATTR = 'data-slate-v2-proj-child-last';
+const ds = (s: string): string => 'data-slate-v2-' + s;
+const ROW_ATTR = ds('row');
+const HIDDEN_ATTR = ds('hidden');
+const PROJ_CHILD_ATTR = ds('proj-child');
+const PROJ_CHILD_LAST_ATTR = ds('proj-child-last');
 const PROJ_INDENT_CLASS_RE = /\bpl-(?:[4-9]|1[0-2])\b/;
-const OV_PAD_ATTR = 'data-slate-v2-ov-pad';
+const OV_PAD_ATTR = ds('ov-pad');
 const OV_PAD_VAR = '--sl-ov-pad';
-const OV_ICO_ATTR = 'data-slate-v2-ov-ico';
-const OV_SHELL_ATTR = 'data-slate-v2-ov-shell';
-const OV_EMBED_ATTR = 'data-slate-v2-ov-embed';
+const OV_ICO_ATTR = ds('ov-ico');
+const OV_SHELL_ATTR = ds('ov-shell');
+const OV_EMBED_ATTR = ds('ov-embed');
+const ARIA_EXP = 'aria-expanded';
+const TRIG_CLS = 'sv2-ov-trigger';
 
 const JOB_ROWS = 'sidebar-overview:rows';
 const JOB_OV = 'sidebar-overview:ov';
@@ -51,14 +54,56 @@ const STREAM_CHAT_IGNORE_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.plann
 const SIDEBAR_TOUCH_SEL = `${HOST_SEL.sidebar}, ${HOST_SEL.sidebarRow}`;
 const OVERVIEW_TOUCH_SEL = `${HOST_SEL.overviewPanelHost}, ${HOST_SEL.overviewPanel}, ${HOST_SEL.overviewGutter}, ${HOST_SEL.conversationView}`;
 
+const doc = (): Document => document;
+const qs = <T extends Element = Element>(s: string, r: ParentNode = doc()): T | null =>
+  r.querySelector<T>(s);
+const qsa = <T extends Element = Element>(s: string, r: ParentNode = doc()): NodeListOf<T> =>
+  r.querySelectorAll<T>(s);
+const ga = (e: Element, k: string): string | null => e.getAttribute(k);
+const sa = (e: Element, k: string, v: string): void => e.setAttribute(k, v);
+const ra = (e: Element, k: string): void => e.removeAttribute(k);
+const ha = (e: Element, k: string): boolean => e.hasAttribute(k);
+const ap = (p: Element, ...n: Node[]): void => p.append(...n);
+const mt = (e: Element, s: string): boolean => e.matches(s);
+const cl = <T extends Element = Element>(e: Element, s: string): T | null => e.closest<T>(s);
+const sat = (e: Element, m: Record<string, string>): void => {
+  for (const [k, v] of Object.entries(m)) sa(e, k, v);
+};
+const setAttr = (e: Element, k: string, v: string | null): void => {
+  if (v === null) {
+    if (ha(e, k)) ra(e, k);
+  } else if (ga(e, k) !== v) {
+    sa(e, k, v);
+  }
+};
+const hasCls = (e: Element, c: string): boolean => e.classList.contains(c);
+const fmtTok = (n: number): string => formatTokenCount(n, { lower: true });
+const stopT = (id: number): number => {
+  if (id !== 0) window.clearTimeout(id);
+  return 0;
+};
+
+const MODEL_RULES: ReadonlyArray<string | readonly [RegExp, string]> = [
+  'Carbon',
+  'Helium',
+  'Neon',
+  'Hydrogen',
+  'Argon',
+  [/flash[-_\s]?lite/, 'Flash Lite'],
+  'Flash',
+  [/\bpro\b|-pro(?:-|$)/, 'Pro'],
+  'Opus',
+  'Sonnet',
+  'Haiku',
+  'Orchestrator',
+  [/gpt[-_\s]?5\.4/, 'GPT-5.4'],
+  [/gpt[-_\s]?4o/, 'GPT-4o'],
+];
+
 function mutationNodesTouch(record: MutationRecord, selector: string): boolean {
-  for (let p = 0; p < 2; p += 1) {
-    const list = p === 0 ? record.addedNodes : record.removedNodes;
-    for (let i = 0; i < list.length; i += 1) {
-      const n = list[i];
-      if (n instanceof Element && (n.matches(selector) || n.querySelector(selector) !== null)) {
-        return true;
-      }
+  for (const list of [record.addedNodes, record.removedNodes]) {
+    for (const n of list) {
+      if (n instanceof Element && (mt(n, selector) || qs(selector, n) !== null)) return true;
     }
   }
   return false;
@@ -67,9 +112,11 @@ function mutationNodesTouch(record: MutationRecord, selector: string): boolean {
 function makeEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
+  text?: string,
 ): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
+  const node = doc().createElement(tag);
   if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
   return node;
 }
 
@@ -123,7 +170,7 @@ interface CtxSegmentRow {
   pct: number;
 }
 
-interface ContextEmbedRefs {
+interface EmbedRefs {
   root: HTMLDivElement;
   trigger: HTMLButtonElement;
   label: HTMLSpanElement;
@@ -131,39 +178,29 @@ interface ContextEmbedRefs {
   body: HTMLDivElement;
 }
 
-interface SwarmEmbedRefs {
-  root: HTMLDivElement;
-  trigger: HTMLButtonElement;
-  label: HTMLSpanElement;
-  meta: HTMLSpanElement;
-  body: HTMLDivElement;
-}
+const syncExp = (r: EmbedRefs, open: boolean): void => {
+  sa(r.trigger, ARIA_EXP, open ? 'true' : 'false');
+  r.body.hidden = !open;
+};
 
 function resolveOverviewIconKey(btn: Element): OverviewIconKey | null {
-  const label = (btn.querySelector('.agy-hover-label')?.textContent ?? btn.textContent ?? '').trim();
+  const label = (qs('.agy-hover-label', btn)?.textContent ?? btn.textContent ?? '').trim();
   if (!label) return null;
-  for (let i = 0; i < OV_ICON_RULES.length; i += 1) {
-    const rule = OV_ICON_RULES[i];
-    if (rule && rule[0].test(label)) return rule[1];
+  for (const [re, key] of OV_ICON_RULES) {
+    if (re.test(label)) return key;
   }
   return null;
 }
 
 function classifySidebarRow(row: Element): RowState {
-  if (row.querySelector(RUNNING_STATUS_SEL)) {
-    return 'running';
-  }
-  if (row.querySelector(ATTN_SEL)) {
-    return 'attn';
-  }
-  if (row.querySelector(HOST_SEL.statusUnreadDot)) {
-    return 'unread';
-  }
+  if (qs(RUNNING_STATUS_SEL, row)) return 'running';
+  if (qs(ATTN_SEL, row)) return 'attn';
+  if (qs(HOST_SEL.statusUnreadDot, row)) return 'unread';
   return null;
 }
 
 function isMemoryWorkerRow(row: Element): boolean {
-  const titleEl = row.querySelector('span.truncate') ?? row.querySelector('.truncate');
+  const titleEl = qs('span.truncate', row) ?? qs('.truncate', row);
   const raw = (titleEl?.textContent ?? row.textContent ?? '').trim().toLowerCase();
   return raw.startsWith(MEMORY_WORKER_PREFIX);
 }
@@ -172,10 +209,10 @@ function isPanelVisible(panel: HTMLElement): boolean {
   return (
     panel.isConnected &&
     !panel.hidden &&
-    !panel.classList.contains('hidden') &&
-    !panel.hasAttribute('data-ending-style') &&
+    !hasCls(panel, 'hidden') &&
+    !ha(panel, 'data-ending-style') &&
     panel.style.display !== 'none' &&
-    panel.closest(HIDDEN_BOX_ANC_SEL) === null
+    cl(panel, HIDDEN_BOX_ANC_SEL) === null
   );
 }
 
@@ -183,20 +220,13 @@ function formatShortSwarmModel(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
-  if (lower.includes('carbon')) return 'Carbon';
-  if (lower.includes('helium')) return 'Helium';
-  if (lower.includes('neon')) return 'Neon';
-  if (lower.includes('hydrogen')) return 'Hydrogen';
-  if (lower.includes('argon')) return 'Argon';
-  if (/flash[-_\s]?lite/.test(lower)) return 'Flash Lite';
-  if (lower.includes('flash')) return 'Flash';
-  if (/\bpro\b|-pro(?:-|$)/.test(lower)) return 'Pro';
-  if (lower.includes('opus')) return 'Opus';
-  if (lower.includes('sonnet')) return 'Sonnet';
-  if (lower.includes('haiku')) return 'Haiku';
-  if (lower.includes('orchestrator')) return 'Orchestrator';
-  if (/gpt[-_\s]?5\.4/.test(lower)) return 'GPT-5.4';
-  if (/gpt[-_\s]?4o/.test(lower)) return 'GPT-4o';
+  for (const rule of MODEL_RULES) {
+    if (typeof rule === 'string') {
+      if (lower.includes(rule.toLowerCase())) return rule;
+    } else if (rule[0].test(lower)) {
+      return rule[1];
+    }
+  }
   const oMatch = /^(o[134])\b/.exec(lower);
   if (oMatch?.[1]) return oMatch[1].toUpperCase();
   return trimmed
@@ -208,22 +238,20 @@ function formatShortSwarmModel(raw: string): string {
 }
 
 function createChevronSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of [
-    ['class', 'sv2-ov-chev'],
-    ['viewBox', '0 0 24 24'],
-    ['fill', 'none'],
-    ['stroke', 'currentColor'],
-    ['stroke-width', '2'],
-    ['stroke-linecap', 'round'],
-    ['stroke-linejoin', 'round'],
-    ['aria-hidden', 'true'],
-  ] as const) {
-    svg.setAttribute(k, v);
-  }
-  const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', 'm9 18 6-6-6-6');
-  svg.appendChild(path);
+  const svg = doc().createElementNS(SVG_NS, 'svg');
+  sat(svg, {
+    class: 'sv2-ov-chev',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '2',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+  });
+  const path = doc().createElementNS(SVG_NS, 'path');
+  sa(path, 'd', 'm9 18 6-6-6-6');
+  ap(svg, path);
   return svg;
 }
 
@@ -231,34 +259,23 @@ function createEmbedShell(
   kind: 'context' | 'swarm',
   expanded: boolean,
   onToggle: () => void,
-): {
-  root: HTMLDivElement;
-  trigger: HTMLButtonElement;
-  label: HTMLSpanElement;
-  meta: HTMLSpanElement;
-  body: HTMLDivElement;
-} {
+): EmbedRefs {
   const root = makeEl('div', 'p-1 sv2-ov-embed');
-  root.setAttribute(OV_EMBED_ATTR, kind);
+  sa(root, OV_EMBED_ATTR, kind);
 
-  const trigger = makeEl('button', 'sv2-ov-trigger');
+  const trigger = makeEl('button', TRIG_CLS);
   trigger.type = 'button';
-  trigger.setAttribute(OV_ICO_ATTR, kind);
-  trigger.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  sat(trigger, { [OV_ICO_ATTR]: kind, [ARIA_EXP]: expanded ? 'true' : 'false' });
   trigger.addEventListener('click', onToggle);
 
   const label = makeEl('span');
   const meta = makeEl('span', 'sv2-ov-meta');
-
-  trigger.appendChild(label);
-  trigger.appendChild(meta);
-  trigger.appendChild(createChevronSvg());
+  ap(trigger, label, meta, createChevronSvg());
 
   const body = makeEl('div', 'sv2-ov-body');
   body.hidden = !expanded;
 
-  root.appendChild(trigger);
-  root.appendChild(body);
+  ap(root, trigger, body);
   return { root, trigger, label, meta, body };
 }
 
@@ -266,8 +283,7 @@ function computeContextSegments(ctxSnap: PulseContextSnapshot): CtxSegmentRow[] 
   let msgTokens = 0;
   let toolTokens = 0;
   let sysTokens = 0;
-  for (let i = 0; i < ctxSnap.breakdown.length; i += 1) {
-    const item = ctxSnap.breakdown[i];
+  for (const item of ctxSnap.breakdown) {
     if (!item || !Number.isFinite(item.tokens)) continue;
     const tokens = Math.max(0, item.tokens);
     if (item.id === 'tools') {
@@ -296,51 +312,35 @@ function computeContextSegments(ctxSnap: PulseContextSnapshot): CtxSegmentRow[] 
 }
 
 function clearRowAttrs(): void {
-  const nodes = document.querySelectorAll(`[${ROW_ATTR}]`);
-  for (let i = 0; i < nodes.length; i += 1) {
-    nodes[i]?.removeAttribute(ROW_ATTR);
-  }
-  const hiddenRows = document.querySelectorAll<HTMLElement>(`[${HIDDEN_ATTR}]`);
-  for (let i = 0; i < hiddenRows.length; i += 1) {
-    const el = hiddenRows[i];
-    if (!el) continue;
+  for (const n of qsa(`[${ROW_ATTR}]`)) ra(n, ROW_ATTR);
+  for (const el of qsa<HTMLElement>(`[${HIDDEN_ATTR}]`)) {
     el.hidden = false;
-    el.removeAttribute(HIDDEN_ATTR);
+    ra(el, HIDDEN_ATTR);
   }
-  const projChildren = document.querySelectorAll(`[${PROJ_CHILD_ATTR}], [${PROJ_CHILD_LAST_ATTR}]`);
-  for (let i = 0; i < projChildren.length; i += 1) {
-    const el = projChildren[i];
-    if (!el) continue;
-    el.removeAttribute(PROJ_CHILD_ATTR);
-    el.removeAttribute(PROJ_CHILD_LAST_ATTR);
+  for (const el of qsa(`[${PROJ_CHILD_ATTR}], [${PROJ_CHILD_LAST_ATTR}]`)) {
+    ra(el, PROJ_CHILD_ATTR);
+    ra(el, PROJ_CHILD_LAST_ATTR);
   }
 }
 
 function clearOverviewPads(): void {
-  const marked = document.querySelectorAll(`[${OV_PAD_ATTR}], [style*="${OV_PAD_VAR}"]`);
-  for (let i = 0; i < marked.length; i += 1) {
-    const el = marked[i];
+  for (const el of qsa(`[${OV_PAD_ATTR}], [style*="${OV_PAD_VAR}"]`)) {
     if (!(el instanceof HTMLElement)) continue;
-    el.removeAttribute(OV_PAD_ATTR);
+    ra(el, OV_PAD_ATTR);
     el.style.removeProperty(OV_PAD_VAR);
   }
 }
 
 function clearOverviewStamps(): void {
-  const stamped = document.querySelectorAll(`[${OV_ICO_ATTR}], [${OV_SHELL_ATTR}]`);
-  for (let i = 0; i < stamped.length; i += 1) {
-    const el = stamped[i];
-    if (!el || el.classList.contains('sv2-ov-trigger')) continue;
-    if (el.hasAttribute(OV_ICO_ATTR)) el.removeAttribute(OV_ICO_ATTR);
-    if (el.hasAttribute(OV_SHELL_ATTR)) el.removeAttribute(OV_SHELL_ATTR);
+  for (const el of qsa(`[${OV_ICO_ATTR}], [${OV_SHELL_ATTR}]`)) {
+    if (hasCls(el, TRIG_CLS)) continue;
+    if (ha(el, OV_ICO_ATTR)) ra(el, OV_ICO_ATTR);
+    if (ha(el, OV_SHELL_ATTR)) ra(el, OV_SHELL_ATTR);
   }
 }
 
 function clearAllEmbeds(): void {
-  const embeds = document.querySelectorAll(`[${OV_EMBED_ATTR}]`);
-  for (let i = 0; i < embeds.length; i += 1) {
-    embeds[i]?.remove();
-  }
+  for (const el of qsa(`[${OV_EMBED_ATTR}]`)) el.remove();
 }
 
 export function createSidebarOverviewModule(): SlateModule {
@@ -363,8 +363,8 @@ export function createSidebarOverviewModule(): SlateModule {
   let lastRowCid = new WeakMap<Element, string>();
   let runHoldTimer = 0;
 
-  let ctxEmbed: ContextEmbedRefs | null = null;
-  let swarmEmbed: SwarmEmbedRefs | null = null;
+  let ctxEmbed: EmbedRefs | null = null;
+  let swarmEmbed: EmbedRefs | null = null;
   let ctxExpanded = true;
   let swarmExpanded = false;
   let swarmUserToggled = false;
@@ -377,20 +377,6 @@ export function createSidebarOverviewModule(): SlateModule {
   let swarmPollTimer = 0;
   let swarmInFlight = false;
   let swarmReqSeq = 0;
-
-  const clearRunHoldTimer = (): void => {
-    if (runHoldTimer !== 0) {
-      window.clearTimeout(runHoldTimer);
-      runHoldTimer = 0;
-    }
-  };
-
-  const clearSwarmPollTimer = (): void => {
-    if (swarmPollTimer !== 0) {
-      window.clearTimeout(swarmPollTimer);
-      swarmPollTimer = 0;
-    }
-  };
 
   const resetGutterObserver = (): void => {
     if (gutterObserver) {
@@ -406,9 +392,7 @@ export function createSidebarOverviewModule(): SlateModule {
     gutterObserver = new ResizeObserver((entries) => {
       if (!mounted || !config?.flatOverview) return;
       let changed = false;
-      for (let i = 0; i < entries.length; i += 1) {
-        const entry = entries[i];
-        if (!entry) continue;
+      for (const entry of entries) {
         const rawWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
         const next = rawWidth >= 1 ? Math.round(rawWidth) : 0;
         if (gutterWidths.get(entry.target) !== next) {
@@ -416,9 +400,7 @@ export function createSidebarOverviewModule(): SlateModule {
           changed = true;
         }
       }
-      if (changed) {
-        scheduleOverview();
-      }
+      if (changed) scheduleOverview();
     });
     return gutterObserver;
   };
@@ -447,18 +429,20 @@ export function createSidebarOverviewModule(): SlateModule {
     const snap = pulseSnapshot?.context ?? null;
 
     ctxEmbed.label.textContent = t(lang, 'overview.context');
-    ctxEmbed.trigger.setAttribute('aria-expanded', ctxExpanded ? 'true' : 'false');
-    ctxEmbed.body.hidden = !ctxExpanded;
+    syncExp(ctxEmbed, ctxExpanded);
 
     if (!snap) {
-      ctxEmbed.root.removeAttribute('data-level');
+      ra(ctxEmbed.root, 'data-level');
       ctxEmbed.meta.textContent = '';
-      const empty = makeEl('div', 'sv2-ov-empty');
-      empty.textContent =
-        pulseSnapshot && pulseSnapshot.updatedAt > 0
-          ? t(lang, 'overview.noActiveChat')
-          : t(lang, 'overview.readingContext');
-      ctxEmbed.body.replaceChildren(empty);
+      ctxEmbed.body.replaceChildren(
+        makeEl(
+          'div',
+          'sv2-ov-empty',
+          pulseSnapshot && pulseSnapshot.updatedAt > 0
+            ? t(lang, 'overview.noActiveChat')
+            : t(lang, 'overview.readingContext'),
+        ),
+      );
       return;
     }
 
@@ -470,49 +454,40 @@ export function createSidebarOverviewModule(): SlateModule {
         : fraction >= CTX_WARN_FRACTION
           ? 'warn'
           : 'normal';
-    ctxEmbed.root.setAttribute('data-level', level);
-    ctxEmbed.meta.textContent = `${formatTokenCount(snap.usedTokens, { lower: true })} / ${formatTokenCount(snap.maxTokens, { lower: true })} (${pct}%)`;
+    sa(ctxEmbed.root, 'data-level', level);
+    ctxEmbed.meta.textContent = `${fmtTok(snap.usedTokens)} / ${fmtTok(snap.maxTokens)} (${pct}%)`;
 
     const segments = computeContextSegments(snap);
     const bar = makeEl('div', 'sv2-ov-ctx-bar');
-    bar.setAttribute('role', 'progressbar');
-    bar.setAttribute('aria-valuemin', '0');
-    bar.setAttribute('aria-valuemax', '100');
-    bar.setAttribute('aria-valuenow', String(pct));
+    sat(bar, {
+      role: 'progressbar',
+      'aria-valuemin': '0',
+      'aria-valuemax': '100',
+      'aria-valuenow': String(pct),
+    });
 
     for (let i = 0; i < 3; i += 1) {
       const seg = segments[i];
       if (!seg || seg.pct <= 0) continue;
       const span = makeEl('span', 'sv2-ov-ctx-seg');
-      span.setAttribute('data-seg', seg.id);
+      sa(span, 'data-seg', seg.id);
       span.style.width = `${seg.pct}%`;
-      bar.appendChild(span);
+      ap(bar, span);
     }
 
     const list = makeEl('div', 'sv2-ov-ctx-list');
-    for (let i = 0; i < segments.length; i += 1) {
-      const seg = segments[i];
-      if (!seg) continue;
+    for (const seg of segments) {
       const row = makeEl('div', 'sv2-ov-ctx-row');
-
       const dot = makeEl('span', 'sv2-ov-ctx-dot');
-      dot.setAttribute('data-seg', seg.id);
-      dot.setAttribute('aria-hidden', 'true');
-
-      const labelEl = makeEl('span', 'sv2-ov-ctx-label');
-      labelEl.textContent = t(lang, SEG_LABEL_KEYS[seg.id]);
-
-      const tokensEl = makeEl('span', 'sv2-ov-ctx-tokens');
-      tokensEl.textContent = formatTokenCount(seg.tokens, { lower: true });
-
-      const pctEl = makeEl('span', 'sv2-ov-ctx-pct');
-      pctEl.textContent = `${Math.round(seg.pct)}%`;
-
-      row.appendChild(dot);
-      row.appendChild(labelEl);
-      row.appendChild(tokensEl);
-      row.appendChild(pctEl);
-      list.appendChild(row);
+      sat(dot, { 'data-seg': seg.id, 'aria-hidden': 'true' });
+      ap(
+        row,
+        dot,
+        makeEl('span', 'sv2-ov-ctx-label', t(lang, SEG_LABEL_KEYS[seg.id])),
+        makeEl('span', 'sv2-ov-ctx-tokens', fmtTok(seg.tokens)),
+        makeEl('span', 'sv2-ov-ctx-pct', `${Math.round(seg.pct)}%`),
+      );
+      ap(list, row);
     }
 
     ctxEmbed.body.replaceChildren(bar, list);
@@ -535,8 +510,7 @@ export function createSidebarOverviewModule(): SlateModule {
         : snap.totalTasks > 0
           ? `${snap.doneTasks}/${snap.totalTasks}`
           : '';
-    swarmEmbed.trigger.setAttribute('aria-expanded', swarmExpanded ? 'true' : 'false');
-    swarmEmbed.body.hidden = !swarmExpanded;
+    syncExp(swarmEmbed, swarmExpanded);
 
     const children: Node[] = [];
     const activeWorkers = snap.workers.filter(
@@ -545,80 +519,58 @@ export function createSidebarOverviewModule(): SlateModule {
 
     if (activeWorkers.length > 0) {
       const workersWrap = makeEl('div', 'sv2-ov-swm-workers');
-      for (let i = 0; i < activeWorkers.length; i += 1) {
-        const w = activeWorkers[i];
-        if (!w) continue;
+      for (const w of activeWorkers) {
         const item = makeEl('div', 'sv2-ov-swm-worker');
-        item.setAttribute('data-state', w.state);
+        sa(item, 'data-state', w.state);
 
         const top = makeEl('div', 'sv2-ov-swm-worker-top');
-
-        const nameEl = makeEl('span', 'sv2-ov-swm-name');
-        nameEl.setAttribute('data-state', w.state);
-        nameEl.textContent = w.name;
-
-        top.appendChild(nameEl);
+        const nameEl = makeEl('span', 'sv2-ov-swm-name', w.name);
+        sa(nameEl, 'data-state', w.state);
+        ap(top, nameEl);
 
         if (w.model) {
           const shortModel = formatShortSwarmModel(w.model);
           if (shortModel) {
-            const modelEl = makeEl('span', 'sv2-ov-swm-model');
-            modelEl.textContent = shortModel;
-            if (shortModel !== w.model) {
-              modelEl.title = w.model;
-            }
-            top.appendChild(modelEl);
+            const modelEl = makeEl('span', 'sv2-ov-swm-model', shortModel);
+            if (shortModel !== w.model) modelEl.title = w.model;
+            ap(top, modelEl);
           }
         }
-        item.appendChild(top);
+        ap(item, top);
 
-        if (w.summary) {
-          const sumEl = makeEl('div', 'sv2-ov-swm-summary');
-          sumEl.textContent = w.summary;
-          item.appendChild(sumEl);
-        }
-        workersWrap.appendChild(item);
+        if (w.summary) ap(item, makeEl('div', 'sv2-ov-swm-summary', w.summary));
+        ap(workersWrap, item);
       }
       children.push(workersWrap);
     }
 
     if (snap.groups.length > 0) {
       const groupsWrap = makeEl('div', 'sv2-ov-swm-groups');
-      for (let i = 0; i < snap.groups.length; i += 1) {
-        const g = snap.groups[i];
+      for (const g of snap.groups) {
         if (!g) continue;
         const row = makeEl('div', 'sv2-ov-swm-group');
-
-        const gTitle = makeEl('span', 'sv2-ov-swm-group-title');
-        gTitle.textContent = g.title;
-
-        const gCount = makeEl('span', 'sv2-ov-swm-group-count');
-        gCount.textContent = `${g.done}/${g.total}`;
-
-        row.appendChild(gTitle);
-        row.appendChild(gCount);
-        groupsWrap.appendChild(row);
+        ap(
+          row,
+          makeEl('span', 'sv2-ov-swm-group-title', g.title),
+          makeEl('span', 'sv2-ov-swm-group-count', `${g.done}/${g.total}`),
+        );
+        ap(groupsWrap, row);
       }
       children.push(groupsWrap);
     }
 
     if (children.length === 0) {
-      const empty = makeEl('div', 'sv2-ov-empty');
-      empty.textContent = snap.title || '—';
-      children.push(empty);
+      children.push(makeEl('div', 'sv2-ov-empty', snap.title || '—'));
     }
 
     swarmEmbed.body.replaceChildren(...children);
   };
 
-  const ensureContextEmbed = (): ContextEmbedRefs => {
+  const ensureContextEmbed = (): EmbedRefs => {
     if (ctxEmbed) return ctxEmbed;
     const shell = createEmbedShell('context', ctxExpanded, () => {
       ctxExpanded = !ctxExpanded;
-      if (ctxEmbed) {
-        ctxEmbed.trigger.setAttribute('aria-expanded', ctxExpanded ? 'true' : 'false');
-        ctxEmbed.body.hidden = !ctxExpanded;
-      }
+      if (ctxEmbed) syncExp(ctxEmbed, ctxExpanded);
       if (ctxExpanded && !pulseSnapshot?.context) {
         void ctx?.pulseStore.refresh(true);
       }
@@ -627,15 +579,12 @@ export function createSidebarOverviewModule(): SlateModule {
     return shell;
   };
 
-  const ensureSwarmEmbed = (): SwarmEmbedRefs => {
+  const ensureSwarmEmbed = (): EmbedRefs => {
     if (swarmEmbed) return swarmEmbed;
     const shell = createEmbedShell('swarm', swarmExpanded, () => {
       swarmUserToggled = true;
       swarmExpanded = !swarmExpanded;
-      if (swarmEmbed) {
-        swarmEmbed.trigger.setAttribute('aria-expanded', swarmExpanded ? 'true' : 'false');
-        swarmEmbed.body.hidden = !swarmExpanded;
-      }
+      if (swarmEmbed) syncExp(swarmEmbed, swarmExpanded);
     });
     shell.root.hidden = swarmSnapshot === null;
     swarmEmbed = shell;
@@ -643,17 +592,13 @@ export function createSidebarOverviewModule(): SlateModule {
   };
 
   const detachContextEmbed = (): void => {
-    if (ctxEmbed) {
-      ctxEmbed.root.remove();
-      ctxEmbed = null;
-    }
+    ctxEmbed?.root.remove();
+    ctxEmbed = null;
   };
 
   const detachSwarmEmbed = (): void => {
-    if (swarmEmbed) {
-      swarmEmbed.root.remove();
-      swarmEmbed = null;
-    }
+    swarmEmbed?.root.remove();
+    swarmEmbed = null;
   };
 
   const detachPulseStore = (): void => {
@@ -681,7 +626,7 @@ export function createSidebarOverviewModule(): SlateModule {
   };
 
   const scheduleNextSwarmPoll = (): void => {
-    clearSwarmPollTimer();
+    swarmPollTimer = stopT(swarmPollTimer);
     if (!mounted || !ctx || !config?.flatOverview) return;
     if (!overviewVisible || !ctx.isWindowActive() || !activeCid) return;
     const delay =
@@ -717,13 +662,13 @@ export function createSidebarOverviewModule(): SlateModule {
   const fetchSwarmOverview = async (): Promise<void> => {
     if (!mounted || !ctx || !config?.flatOverview) return;
     if (!overviewVisible || !ctx.isWindowActive()) {
-      clearSwarmPollTimer();
+      swarmPollTimer = stopT(swarmPollTimer);
       return;
     }
     const cid = syncActiveCid();
     const reqKey = activeCid;
     if (!cid || !reqKey) {
-      clearSwarmPollTimer();
+      swarmPollTimer = stopT(swarmPollTimer);
       return;
     }
     if (swarmInFlight) return;
@@ -758,7 +703,7 @@ export function createSidebarOverviewModule(): SlateModule {
   };
 
   const stopSwarmPoll = (): void => {
-    clearSwarmPollTimer();
+    swarmPollTimer = stopT(swarmPollTimer);
     swarmReqSeq += 1;
     swarmInFlight = false;
   };
@@ -768,16 +713,12 @@ export function createSidebarOverviewModule(): SlateModule {
     ctx.scheduler.schedule<RowsMeasure>({
       id: JOB_ROWS,
       read: () => {
-        const rows = document.querySelectorAll<HTMLElement>(HOST_SEL.sidebarRow);
         const plans: RowPlan[] = [];
         const now = Date.now();
         let nextHoldDelayMs = 0;
 
-        for (let i = 0; i < rows.length; i += 1) {
-          const row = rows[i];
-          if (!row) continue;
-
-          const cid = row.getAttribute('data-cascade-id') ?? '';
+        for (const row of qsa<HTMLElement>(HOST_SEL.sidebarRow)) {
+          const cid = ga(row, 'data-cascade-id') ?? '';
           const prevCid = lastRowCid.get(row);
           if (prevCid !== undefined && prevCid !== cid) {
             lastRunningAt.delete(row);
@@ -805,19 +746,14 @@ export function createSidebarOverviewModule(): SlateModule {
           }
 
           const hide = isMemoryWorkerRow(row);
-          const curState = row.getAttribute(ROW_ATTR);
-          const curHidden = row.getAttribute(HIDDEN_ATTR) === '1';
-          if (curState !== next || curHidden !== hide || row.hidden !== hide) {
+          if (ga(row, ROW_ATTR) !== next || (ga(row, HIDDEN_ATTR) === '1') !== hide || row.hidden !== hide) {
             plans.push({ el: row, next, hide });
           }
         }
 
-        const indexedNodes = document.querySelectorAll<HTMLElement>(`${HOST_SEL.sidebar} [data-index]`);
         const entries: Array<{ el: HTMLElement; idx: number; isChild: boolean }> = [];
-        for (let i = 0; i < indexedNodes.length; i += 1) {
-          const item = indexedNodes[i];
-          if (!item) continue;
-          const idxRaw = item.getAttribute('data-index');
+        for (const item of qsa<HTMLElement>(`${HOST_SEL.sidebar} [data-index]`)) {
+          const idxRaw = ga(item, 'data-index');
           const idx = idxRaw !== null && idxRaw.trim() !== '' ? Number(idxRaw) : Number.NaN;
           if (!Number.isFinite(idx)) continue;
           const first = item.firstElementChild;
@@ -825,8 +761,8 @@ export function createSidebarOverviewModule(): SlateModule {
           const isChild =
             !item.hidden &&
             first instanceof HTMLElement &&
-            !first.matches('[data-testid="project-header-container"], [data-testid$="section-header"]') &&
-            (item.classList.contains('pl-5') || PROJ_INDENT_CLASS_RE.test(cls));
+            !mt(first, '[data-testid="project-header-container"], [data-testid$="section-header"]') &&
+            (hasCls(item, 'pl-5') || PROJ_INDENT_CLASS_RE.test(cls));
           entries.push({ el: item, idx, isChild });
         }
         entries.sort((a, b) => a.idx - b.idx);
@@ -839,9 +775,10 @@ export function createSidebarOverviewModule(): SlateModule {
           const isLast =
             entry.isChild &&
             (!nextEntry || !nextEntry.isChild || nextEntry.idx !== entry.idx + 1);
-          const curChild = entry.el.getAttribute(PROJ_CHILD_ATTR) === '1';
-          const curLast = entry.el.getAttribute(PROJ_CHILD_LAST_ATTR) === '1';
-          if (curChild !== entry.isChild || curLast !== isLast) {
+          if (
+            (ga(entry.el, PROJ_CHILD_ATTR) === '1') !== entry.isChild ||
+            (ga(entry.el, PROJ_CHILD_LAST_ATTR) === '1') !== isLast
+          ) {
             projPlans.push({ el: entry.el, isChild: entry.isChild, isLast });
           }
         }
@@ -850,47 +787,23 @@ export function createSidebarOverviewModule(): SlateModule {
       },
       write: ({ plans, projPlans, nextHoldDelayMs }) => {
         if (!mounted || !config?.sidebarPolish) return;
-        for (let i = 0; i < plans.length; i += 1) {
-          const plan = plans[i];
-          if (!plan || !plan.el.isConnected) continue;
-          if (plan.next === null) {
-            if (plan.el.hasAttribute(ROW_ATTR)) {
-              plan.el.removeAttribute(ROW_ATTR);
-            }
-          } else if (plan.el.getAttribute(ROW_ATTR) !== plan.next) {
-            plan.el.setAttribute(ROW_ATTR, plan.next);
-          }
+        for (const plan of plans) {
+          if (!plan.el.isConnected) continue;
+          setAttr(plan.el, ROW_ATTR, plan.next);
           if (plan.hide) {
-            if (plan.el.getAttribute(HIDDEN_ATTR) !== '1') {
-              plan.el.setAttribute(HIDDEN_ATTR, '1');
-            }
-            if (!plan.el.hidden) {
-              plan.el.hidden = true;
-            }
-          } else if (plan.el.hasAttribute(HIDDEN_ATTR)) {
+            setAttr(plan.el, HIDDEN_ATTR, '1');
+            if (!plan.el.hidden) plan.el.hidden = true;
+          } else if (ha(plan.el, HIDDEN_ATTR)) {
             plan.el.hidden = false;
-            plan.el.removeAttribute(HIDDEN_ATTR);
+            ra(plan.el, HIDDEN_ATTR);
           }
         }
-        for (let i = 0; i < projPlans.length; i += 1) {
-          const plan = projPlans[i];
-          if (!plan || !plan.el.isConnected) continue;
-          if (plan.isChild) {
-            if (plan.el.getAttribute(PROJ_CHILD_ATTR) !== '1') {
-              plan.el.setAttribute(PROJ_CHILD_ATTR, '1');
-            }
-          } else if (plan.el.hasAttribute(PROJ_CHILD_ATTR)) {
-            plan.el.removeAttribute(PROJ_CHILD_ATTR);
-          }
-          if (plan.isLast) {
-            if (plan.el.getAttribute(PROJ_CHILD_LAST_ATTR) !== '1') {
-              plan.el.setAttribute(PROJ_CHILD_LAST_ATTR, '1');
-            }
-          } else if (plan.el.hasAttribute(PROJ_CHILD_LAST_ATTR)) {
-            plan.el.removeAttribute(PROJ_CHILD_LAST_ATTR);
-          }
+        for (const plan of projPlans) {
+          if (!plan.el.isConnected) continue;
+          setAttr(plan.el, PROJ_CHILD_ATTR, plan.isChild ? '1' : null);
+          setAttr(plan.el, PROJ_CHILD_LAST_ATTR, plan.isLast ? '1' : null);
         }
-        clearRunHoldTimer();
+        runHoldTimer = stopT(runHoldTimer);
         if (nextHoldDelayMs > 0) {
           runHoldTimer = window.setTimeout(() => {
             runHoldTimer = 0;
@@ -910,12 +823,12 @@ export function createSidebarOverviewModule(): SlateModule {
         const iconPlans: OverviewIconPlan[] = [];
         const shells: Element[] = [];
         const covered = new Set<HTMLElement>();
-        const hosts = document.querySelectorAll(HOST_SEL.overviewPanelHost);
+        const hosts = qsa(HOST_SEL.overviewPanelHost);
 
         const pushPlan = (cv: HTMLElement, width: number): void => {
           covered.add(cv);
           const prev = lastOvWidths.get(cv) ?? 0;
-          const hasAttr = cv.getAttribute(OV_PAD_ATTR) === '1';
+          const hasAttr = ga(cv, OV_PAD_ATTR) === '1';
           if (width >= 1) {
             if (!hasAttr || Math.abs(width - prev) >= 1) {
               padPlans.push({ cv, width });
@@ -926,58 +839,42 @@ export function createSidebarOverviewModule(): SlateModule {
         };
 
         if (hosts.length > 0) {
-          for (let i = 0; i < hosts.length; i += 1) {
-            const host = hosts[i];
-            if (!host) continue;
-            const cv = host.querySelector<HTMLElement>(HOST_SEL.conversationView);
+          for (const host of hosts) {
+            const cv = qs<HTMLElement>(HOST_SEL.conversationView, host);
             if (!cv) continue;
-            const gutter = host.querySelector(HOST_SEL.overviewGutter);
-            pushPlan(cv, measureGutterWidth(gutter));
+            pushPlan(cv, measureGutterWidth(qs(HOST_SEL.overviewGutter, host)));
           }
         } else {
-          const gutter = document.querySelector(HOST_SEL.overviewGutter);
-          const cv = document.querySelector<HTMLElement>(HOST_SEL.conversationView);
-          if (cv) {
-            pushPlan(cv, measureGutterWidth(gutter));
-          }
+          const cv = qs<HTMLElement>(HOST_SEL.conversationView);
+          if (cv) pushPlan(cv, measureGutterWidth(qs(HOST_SEL.overviewGutter)));
         }
 
-        const stamped = document.querySelectorAll<HTMLElement>(`[${OV_PAD_ATTR}]`);
-        for (let i = 0; i < stamped.length; i += 1) {
-          const el = stamped[i];
-          if (!el || covered.has(el)) continue;
-          padPlans.push({ cv: el, width: 0 });
+        for (const el of qsa<HTMLElement>(`[${OV_PAD_ATTR}]`)) {
+          if (!covered.has(el)) padPlans.push({ cv: el, width: 0 });
         }
 
-        const panels = document.querySelectorAll<HTMLElement>(HOST_SEL.overviewPanel);
         let activePanel: HTMLElement | null = null;
         let divideY: HTMLElement | null = null;
 
-        for (let i = 0; i < panels.length; i += 1) {
-          const panel = panels[i];
-          if (!panel) continue;
+        for (const panel of qsa<HTMLElement>(HOST_SEL.overviewPanel)) {
           const parent = panel.parentElement;
           if (
             parent &&
             parent.tagName === 'DIV' &&
-            parent !== document.body &&
+            parent !== doc().body &&
             parent.childElementCount === 1 &&
-            !parent.matches(OV_SHELL_EXCLUDED_SEL) &&
-            parent.getAttribute(OV_SHELL_ATTR) !== '1'
+            !mt(parent, OV_SHELL_EXCLUDED_SEL) &&
+            ga(parent, OV_SHELL_ATTR) !== '1'
           ) {
             shells.push(parent);
           }
-          const buttons = panel.querySelectorAll('.p-1 > button');
-          for (let j = 0; j < buttons.length; j += 1) {
-            const btn = buttons[j];
-            if (!btn || btn.classList.contains('sv2-ov-trigger')) continue;
+          for (const btn of qsa('.p-1 > button', panel)) {
+            if (hasCls(btn, TRIG_CLS)) continue;
             const key = resolveOverviewIconKey(btn);
-            if (key && btn.getAttribute(OV_ICO_ATTR) !== key) {
-              iconPlans.push({ btn, key });
-            }
+            if (key && ga(btn, OV_ICO_ATTR) !== key) iconPlans.push({ btn, key });
           }
           if (!activePanel && isPanelVisible(panel)) {
-            const inner = panel.querySelector<HTMLElement>(':scope > .divide-y');
+            const inner = qs<HTMLElement>(':scope > .divide-y', panel);
             if (inner) {
               activePanel = panel;
               divideY = inner;
@@ -985,47 +882,33 @@ export function createSidebarOverviewModule(): SlateModule {
           }
         }
 
-        const allEmbeds = document.querySelectorAll(`[${OV_EMBED_ATTR}]`);
         const staleEmbeds: Element[] = [];
-        for (let i = 0; i < allEmbeds.length; i += 1) {
-          const node = allEmbeds[i];
-          if (!node) continue;
-          const isOwned = node === ctxEmbed?.root || node === swarmEmbed?.root;
-          if (!isOwned) {
-            staleEmbeds.push(node);
-          }
+        for (const node of qsa(`[${OV_EMBED_ATTR}]`)) {
+          if (node !== ctxEmbed?.root && node !== swarmEmbed?.root) staleEmbeds.push(node);
         }
 
         return { padPlans, iconPlans, shells, activePanel, divideY, staleEmbeds };
       },
       write: ({ padPlans, iconPlans, shells, divideY, staleEmbeds }) => {
         if (!mounted || !config?.flatOverview) return;
-        for (let i = 0; i < staleEmbeds.length; i += 1) {
-          staleEmbeds[i]?.remove();
-        }
+        for (const node of staleEmbeds) node.remove();
         for (const plan of padPlans) {
           if (!plan.cv.isConnected) continue;
           if (plan.width >= 1) {
             plan.cv.style.setProperty(OV_PAD_VAR, `${plan.width}px`);
-            if (plan.cv.getAttribute(OV_PAD_ATTR) !== '1') {
-              plan.cv.setAttribute(OV_PAD_ATTR, '1');
-            }
+            setAttr(plan.cv, OV_PAD_ATTR, '1');
             lastOvWidths.set(plan.cv, plan.width);
           } else {
             plan.cv.style.removeProperty(OV_PAD_VAR);
-            plan.cv.removeAttribute(OV_PAD_ATTR);
+            ra(plan.cv, OV_PAD_ATTR);
             lastOvWidths.delete(plan.cv);
           }
         }
         for (const shell of shells) {
-          if (shell.isConnected && shell.getAttribute(OV_SHELL_ATTR) !== '1') {
-            shell.setAttribute(OV_SHELL_ATTR, '1');
-          }
+          if (shell.isConnected) setAttr(shell, OV_SHELL_ATTR, '1');
         }
         for (const plan of iconPlans) {
-          if (plan.btn.isConnected && plan.btn.getAttribute(OV_ICO_ATTR) !== plan.key) {
-            plan.btn.setAttribute(OV_ICO_ATTR, plan.key);
-          }
+          if (plan.btn.isConnected) setAttr(plan.btn, OV_ICO_ATTR, plan.key);
         }
 
         const nextVisible = Boolean(divideY && divideY.isConnected);
@@ -1039,18 +922,14 @@ export function createSidebarOverviewModule(): SlateModule {
 
         if (config.pulse) {
           const contextEl = ensureContextEmbed();
-          if (contextEl.root.parentElement !== divideY) {
-            divideY.appendChild(contextEl.root);
-          }
+          if (contextEl.root.parentElement !== divideY) ap(divideY, contextEl.root);
           renderContextEmbed();
         } else {
           detachContextEmbed();
         }
 
         const swarmEl = ensureSwarmEmbed();
-        if (swarmEl.root.parentElement !== divideY) {
-          divideY.appendChild(swarmEl.root);
-        }
+        if (swarmEl.root.parentElement !== divideY) ap(divideY, swarmEl.root);
         renderSwarmEmbed();
 
         syncActiveCid(true);
@@ -1071,17 +950,14 @@ export function createSidebarOverviewModule(): SlateModule {
     let needRows = false;
     let needOv = false;
 
-    for (let i = 0; i < records.length; i += 1) {
-      const record = records[i];
-      if (!record) continue;
+    for (const record of records) {
       const el = record.target instanceof Element ? record.target : record.target.parentElement;
-      if (!el) continue;
-      if (el.closest('.sv2-ov-embed') || el.closest(STREAM_CHAT_IGNORE_SEL)) continue;
-      if (el.closest(HOST_SEL.baseUiPortal)) {
+      if (!el || cl(el, '.sv2-ov-embed') || cl(el, STREAM_CHAT_IGNORE_SEL)) continue;
+      if (cl(el, HOST_SEL.baseUiPortal)) {
         if (
           config.flatOverview &&
           !needOv &&
-          (el.closest(HOST_SEL.overviewPanel) !== null ||
+          (cl(el, HOST_SEL.overviewPanel) !== null ||
             (record.type === 'childList' && mutationNodesTouch(record, HOST_SEL.overviewPanel)))
         ) {
           needOv = true;
@@ -1089,12 +965,12 @@ export function createSidebarOverviewModule(): SlateModule {
         continue;
       }
 
-      const inSidebar = el.closest(HOST_SEL.sidebar) !== null;
+      const inSidebar = cl(el, HOST_SEL.sidebar) !== null;
       const inOverview =
-        el.matches(HOST_SEL.overviewPanelHost) ||
-        el.closest(HOST_SEL.overviewPanel) !== null ||
-        el.closest(HOST_SEL.overviewGutter) !== null;
-      const inConversation = el.closest(HOST_SEL.conversationView) !== null;
+        mt(el, HOST_SEL.overviewPanelHost) ||
+        cl(el, HOST_SEL.overviewPanel) !== null ||
+        cl(el, HOST_SEL.overviewGutter) !== null;
+      const inConversation = cl(el, HOST_SEL.conversationView) !== null;
 
       if (config.sidebarPolish && !needRows) {
         if (inSidebar) {
@@ -1112,7 +988,7 @@ export function createSidebarOverviewModule(): SlateModule {
       if (config.flatOverview && !needOv) {
         if (
           inOverview ||
-          (el.matches(HOST_SEL.conversationView) &&
+          (mt(el, HOST_SEL.conversationView) &&
             (record.type !== 'attributes' || record.attributeName !== 'style'))
         ) {
           needOv = true;
@@ -1197,7 +1073,7 @@ export function createSidebarOverviewModule(): SlateModule {
         scheduleRows();
       } else if (prev.sidebarPolish && !nextConfig.sidebarPolish) {
         ctx?.scheduler.cancel(JOB_ROWS);
-        clearRunHoldTimer();
+        runHoldTimer = stopT(runHoldTimer);
         lastRunningAt = new WeakMap<Element, number>();
         lastRowCid = new WeakMap<Element, string>();
         clearRowAttrs();
@@ -1236,7 +1112,7 @@ export function createSidebarOverviewModule(): SlateModule {
       unsubActive = null;
       ctx?.scheduler.cancel(JOB_ROWS);
       ctx?.scheduler.cancel(JOB_OV);
-      clearRunHoldTimer();
+      runHoldTimer = stopT(runHoldTimer);
       stopSwarmPoll();
       resetGutterObserver();
       detachPulseStore();
