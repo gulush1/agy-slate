@@ -320,7 +320,7 @@ const BASE_SNAPSHOT_EXPR = `(() => {
     ctxNormal: [resolveColor('var(--sl-ctx-1)'), resolveColor('var(--sl-ctx-2)'), resolveColor('var(--sl-ctx-3)')],
     ctxWarn: [resolveColor('var(--sl-ctx-warn-1)'), resolveColor('var(--sl-ctx-warn-2)'), resolveColor('var(--sl-ctx-warn-3)')],
     ctxCrit: [resolveColor('var(--sl-ctx-crit-1)'), resolveColor('var(--sl-ctx-crit-2)'), resolveColor('var(--sl-ctx-crit-3)')],
-    scrollHoverRuleUsesPopupHover: /agy-scroll-bottom[\\s\\S]{0,450}--sl-popup-hover/.test(allCssText),
+    scrollHoverRuleUsesPopupHover: /agy-scroll-bottom[\\s\\S]{0,450}--sl-popup-hover/.test(allCssText) || (/--_ph:\\s*var\\(--sl-popup-hover\\)/.test(allCssText) && /agy-scroll-bottom[\\s\\S]{0,450}--_ph/.test(allCssText)),
     tablistRuleUnified: /\\[role="?tablist"?\\][\\s\\S]{0,450}--sl-r-md/.test(allCssText),
   };
 
