@@ -687,7 +687,7 @@ describe('perf-guard chat-switch unfold & veil', () => {
     assert.equal(isChatVeiled(), false);
   });
 
-  it('unfolds near-viewport and tail triggers in one veiled pass even when buttons report 0x0 rects', () => {
+  it('unfolds near-viewport and tail triggers across veiled frame slices even when buttons report 0x0 rects', () => {
     const env = createPerfGuardTestEnv('/c/11111111-1111-1111-1111-111111111111');
     const mod = createPerfGuardModule();
     try {
@@ -704,10 +704,17 @@ describe('perf-guard chat-switch unfold & veil', () => {
       env.triggerRoute('/c/22222222-2222-2222-2222-222222222222');
       assert.equal(env.isVeiled(), true);
 
-      env.flushJob('perf-guard:unfold');
+      let frames = 0;
+      while (env.jobs.has('perf-guard:unfold') && frames < 10) {
+        assert.equal(env.isVeiled(), true);
+        env.flushJob('perf-guard:unfold');
+        frames += 1;
+      }
+      assert.equal(frames >= 2 && frames <= 6, true, `expected 2..6 veiled unfold frames, got ${frames}`);
+      assert.equal(env.jobs.has('perf-guard:unfold'), false, 'all veiled unfold frames should drain');
 
       for (let i = 3; i < 30; i += 1) {
-        assert.equal(btns[i].getAttribute('aria-expanded'), 'true', `trigger ${i} should unfold in single veiled pass`);
+        assert.equal(btns[i].getAttribute('aria-expanded'), 'true', `trigger ${i} should unfold across veiled frame slices`);
         assert.equal(btns[i].clicks, 1, `trigger ${i} should be clicked once`);
       }
       for (let i = 0; i < 3; i += 1) {
@@ -737,7 +744,10 @@ describe('perf-guard chat-switch unfold & veil', () => {
 
       env.triggerRoute('/c/22222222-2222-2222-2222-222222222222');
       assert.equal(env.isVeiled(), true);
-      env.flushJob('perf-guard:unfold');
+      for (let f = 0; f < 10 && env.jobs.has('perf-guard:unfold'); f += 1) {
+        env.flushJob('perf-guard:unfold');
+      }
+      assert.equal(env.jobs.has('perf-guard:unfold'), false, 'veiled unfold should drain within 10 frames');
 
       env.advanceNow(20);
       assert.equal(env.runNextTimer(), true);

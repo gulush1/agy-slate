@@ -12,6 +12,7 @@ export interface PulseStore {
 }
 
 const POLL_INTERVAL_MS = 12000;
+const ROUTE_REFRESH_DELAY_MS = 350;
 const ROUTE_LISTENER_ID = 'pulse-store:route';
 const EMPTY_SNAPSHOT: PulseSnapshot = {
   context: null,
@@ -104,7 +105,10 @@ export function createPulseStore(
       missingRetries = 0;
       clearTimer();
       if (!isWindowActive()) return;
-      void refresh(false);
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        void refresh(false);
+      }, ROUTE_REFRESH_DELAY_MS);
     });
     if (isWindowActive()) {
       void refresh(false);

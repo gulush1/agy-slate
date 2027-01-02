@@ -49,10 +49,10 @@ const CHAT_STEP_SEL = `${tidSel('user-input-step')}, ${S_AR}, ${S_PR}, ${S_WF}, 
 const SIDEBAR_PREARM_EXCLUDE_SEL = `${tidSel('conversation-kebab')}, .agy-row-actions, input, textarea, [contenteditable="true"]`;
 
 const WF_PRIORITY_TAIL = 24;
-const WF_BATCH_LIMIT_VEIL = 28;
+const WF_BATCH_LIMIT_VEIL = 6;
 const WF_BATCH_LIMIT_LIVE = 4;
 const WF_SLICE_BUDGET_MS = 8;
-const WF_SLICE_BUDGET_VEIL_MS = 45;
+const WF_SLICE_BUDGET_VEIL_MS = 10;
 const WF_BATCH_COOLDOWN_MS = 16;
 const WF_CLICK_COOLDOWN_MS = 250;
 const WF_MAX_CLICKS = 8;
@@ -62,8 +62,7 @@ const VEIL_MAX_MS = 1200;
 const WHEEL_GUARD_MS = 135;
 const SCROLL_QUIET_MS = 140;
 const WHEEL_GUARD_MOVE_PX = 2;
-const SIDEBAR_OVERSCAN_FULL_MAX = 160;
-const SIDEBAR_OVERSCAN_LARGE = 45;
+const SIDEBAR_OVERSCAN = 14;
 const SIDEBAR_FIBER_MAX_DEPTH = 18;
 const SIDEBAR_HYDRATE_DELAY_MS = 120;
 const PASSIVE_OPT: AddEventListenerOptions = { passive: true };
@@ -353,9 +352,7 @@ export function createPerfGuardModule(): SlateModule {
       if (!isObj(opts)) return orig.call(inst, opts);
       const raw = opts === inst.options ? entry.raw : isNum(opts.overscan) ? opts.overscan : 10;
       entry.raw = raw;
-      const count = isNum(opts.count) ? opts.count : 0;
-      const target = count > 0 && count <= SIDEBAR_OVERSCAN_FULL_MAX ? count : SIDEBAR_OVERSCAN_LARGE;
-      const next = raw >= target ? raw : target;
+      const next = raw >= SIDEBAR_OVERSCAN ? raw : SIDEBAR_OVERSCAN;
       return orig.call(inst, next !== opts.overscan ? { ...opts, overscan: next } : opts);
     };
     patchedSidebar = entry;

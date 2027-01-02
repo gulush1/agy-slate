@@ -22,6 +22,8 @@ const RPC_MISSING_MIN_MS = 800;
 const QUOTA_CACHE_MS = 60000;
 const MAX_CONTEXT_CACHE = 16;
 const MAX_TELEMETRY_CACHE = 32;
+const GM_TAIL_WINDOW = 6;
+const COLD_SKIP_STEP_THRESHOLD = 80;
 const MAX_REASONABLE_TPS = 2000;
 const MAX_REASONABLE_TTFT_SEC = 600;
 
@@ -78,7 +80,7 @@ interface RawLsLike {
   getCascadeTrajectoryGeneratorMetadata(args: {
     cascadeId: string;
     generatorMetadataOffset: number;
-    includeMessages: boolean;
+    includeMessages?: boolean;
   }): Promise<Record<string, unknown> | null | undefined>;
   getUserStatus?: () => unknown;
   retrieveUserQuotaSummary?: (arg: boolean | { forceRefresh: boolean }) => Promise<unknown>;
@@ -739,6 +741,8 @@ export class PulseCollector {
   private contextByCid = new Map<string, PulseContextSnapshot>();
   private cachedQuotas: PulseQuotaPool[] = [];
   private telemetryByCid = new Map<string, GmTelemetry>();
+  private gmCountByCid = new Map<string, number>();
+  private fetchedGmCountByCid = new Map<string, number>();
   private lastQuotaAt = 0;
   private lastRpcAt = 0;
   private lastRpcGlobalAt = 0;
@@ -767,6 +771,8 @@ export class PulseCollector {
     this.contextByCid.clear();
     this.cachedQuotas = [];
     this.telemetryByCid.clear();
+    this.gmCountByCid.clear();
+    this.fetchedGmCountByCid.clear();
     this.lastQuotaAt = 0;
     this.lastRpcAt = 0;
     this.lastRpcGlobalAt = 0;
@@ -826,27 +832,35 @@ export class PulseCollector {
     const subagentCount = readSubagentCountFromDom();
 
     let context = this.readContextFromPeek(cid, domModel, now, subagentCount);
-    if (cid) {
-      const rpcContext = await this.readContextFromRpc(
-        cid,
-        domModel,
-        now,
-        forceQuota,
-        subagentCount,
-        !context,
-      );
-      if (!context && rpcContext) {
-        context = rpcContext;
-      } else if (context) {
-        const latest = this.getTelemetry(cid);
-        context = {
-          ...context,
-          model: context.model ?? rpcContext?.model ?? latest?.model ?? null,
-          tps: latest?.tps ?? context.tps ?? null,
-          ttftSeconds: latest?.ttftSeconds ?? context.ttftSeconds ?? null,
-          cacheHitRate: latest?.cacheHitRate ?? context.cacheHitRate ?? null,
+    if (cid && cidKey) {
+      const knownCount = this.gmCountByCid.get(cidKey) ?? null;
+      const fetchedCount = this.fetchedGmCountByCid.get(cidKey) ?? null;
+      const hasTel = this.telemetryByCid.has(cidKey);
+      const telemetryFresh =
+        hasTel && knownCount !== null && fetchedCount !== null && knownCount <= fetchedCount;
+      if (!context || !telemetryFresh) {
+        const rpcContext = await this.readContextFromRpc(
+          cid,
+          domModel,
+          now,
+          !context && forceQuota,
           subagentCount,
-        };
+          !context,
+          knownCount,
+        );
+        if (!context && rpcContext) {
+          context = rpcContext;
+        } else if (context) {
+          const latest = this.getTelemetry(cid);
+          context = {
+            ...context,
+            model: context.model ?? rpcContext?.model ?? latest?.model ?? null,
+            tps: latest?.tps ?? context.tps ?? null,
+            ttftSeconds: latest?.ttftSeconds ?? context.ttftSeconds ?? null,
+            cacheHitRate: latest?.cacheHitRate ?? context.cacheHitRate ?? null,
+            subagentCount,
+          };
+        }
       }
     }
     if (!context && cidKey) {
@@ -1006,6 +1020,14 @@ export class PulseCollector {
       const seen = new Set<FiberNode>();
       let head = 0;
       let visited = 0;
+      let found: RawLsLike | null = null;
+      const recordFound = (hit: RawLsLike): RawLsLike | null => {
+        if (!found) {
+          found = hit;
+          this.rawLsRef = makeRef(hit);
+        }
+        return this.storeRef?.deref() ? found : null;
+      };
       while (head < queue.length && visited < MAX_BFS_FIBER_NODES) {
         const f = queue[head];
         head += 1;
@@ -1013,19 +1035,20 @@ export class PulseCollector {
         seen.add(f);
         visited += 1;
         this.captureStoreFromFiber(f);
+        if (found && this.storeRef?.deref()) return found;
         const direct =
           extractRawLs(f.memoizedProps?.value) ??
           extractRawLs(f.memoizedProps) ??
           extractRawLs(f.stateNode);
         if (direct) {
-          this.rawLsRef = makeRef(direct);
-          return direct;
+          const done = recordFound(direct);
+          if (done) return done;
         }
         for (let dep = f.dependencies?.firstContext ?? null; dep; dep = dep.next ?? null) {
           const hit = extractRawLs(dep.memoizedValue);
           if (hit) {
-            this.rawLsRef = makeRef(hit);
-            return hit;
+            const done = recordFound(hit);
+            if (done) return done;
           }
         }
         for (let ms = f.memoizedState ?? null; ms; ms = ms.next ?? null) {
@@ -1033,15 +1056,17 @@ export class PulseCollector {
             ? ms.memoizedState.current
             : ms.memoizedState;
           this.captureStore(cur);
+          if (found && this.storeRef?.deref()) return found;
           const hit = extractRawLs(cur);
           if (hit) {
-            this.rawLsRef = makeRef(hit);
-            return hit;
+            const done = recordFound(hit);
+            if (done) return done;
           }
         }
         if (f.child) queue.push(f.child);
         if (f.sibling) queue.push(f.sibling);
       }
+      if (found) return found;
     } catch {
       return null;
     }
@@ -1145,6 +1170,25 @@ export class PulseCollector {
     return null;
   }
 
+  private getSummaryStepCount(cid: string): number | null {
+    try {
+      let store = this.storeRef?.deref();
+      if (!store || !isReduxStore(store)) {
+        this.findRawLs(true);
+        store = this.storeRef?.deref();
+      }
+      if (!store || !isReduxStore(store)) return null;
+      const state = store.getState();
+      const traj = isRecord(state?.trajectorySummaries) ? state.trajectorySummaries : null;
+      const summaries = traj && isRecord(traj.summaries) ? traj.summaries : null;
+      if (!summaries) return null;
+      const entry = summaries[cid] ?? summaries[cid.toLowerCase()];
+      return isRecord(entry) ? nonNegNum(entry.stepCount) : null;
+    } catch {
+      return null;
+    }
+  }
+
   private readContextFromPeek(
     cid: string | null,
     domModel: string | null,
@@ -1155,12 +1199,32 @@ export class PulseCollector {
     try {
       const mgr = this.findAgentManager();
       if (!mgr) return null;
-      const provider = mgr.peek(cid) ?? mgr.peek(cid.toLowerCase());
+      const cidKey = cid.toLowerCase();
+      const provider = mgr.peek(cid) ?? mgr.peek(cidKey);
       const state = provider?.getState?.();
       if (!isRecord(state)) return null;
+      const ts = isRecord(state.trajectorySlice) ? state.trajectorySlice : null;
+      const cwu = isRecord(state.contextWindowUsage) ? state.contextWindowUsage : null;
+      const totalGm = ts ? nonNegNum(ts.totalGeneratorMetadataLength) : null;
+      const cwuIdx = cwu ? nonNegNum(cwu.generatorMetadataIndex) : null;
+      const cwuCount = cwuIdx !== null ? Math.floor(cwuIdx) + 1 : null;
+      const knownCount =
+        totalGm !== null && totalGm > 0
+          ? Math.max(Math.floor(totalGm), cwuCount ?? 0)
+          : (cwuCount ?? (totalGm !== null ? 0 : null));
+      if (knownCount !== null) {
+        lruSet(this.gmCountByCid, cidKey, knownCount, MAX_TELEMETRY_CACHE);
+      }
+      const slice = ts?.generatorMetadatasInSlice;
+      if (Array.isArray(slice) && slice.length > 0 && !this.telemetryByCid.has(cidKey)) {
+        const parsed = parseGmTelemetry(slice);
+        if (parsed.tps !== null || parsed.ttftSeconds !== null || parsed.cacheHitRate !== null) {
+          lruSet(this.telemetryByCid, cidKey, parsed, MAX_TELEMETRY_CACHE);
+        }
+      }
       const cached = this.getTelemetry(cid);
       const base = buildContextSnapshot(
-        state.contextWindowUsage,
+        cwu,
         cid,
         domModel ?? cached?.model ?? null,
         'peek',
@@ -1181,8 +1245,10 @@ export class PulseCollector {
     force = false,
     subagentCount = readSubagentCountFromDom(),
     needContext = false,
+    knownCount: number | null = null,
   ): Promise<PulseContextSnapshot | null> {
     const cidKey = cid.toLowerCase();
+    const cachedCount = knownCount ?? this.gmCountByCid.get(cidKey) ?? null;
     const sameCid = cidKey === this.lastRpcCid;
     const sameMissing = cidKey === this.lastMissingRpcCid;
     const allowed = force
@@ -1198,11 +1264,20 @@ export class PulseCollector {
     let rawLs = this.findRawLs(false) ?? this.findRawLs(true);
     if (!rawLs) return null;
 
+    if (cachedCount === null) {
+      const stepCount = this.getSummaryStepCount(cid);
+      if (stepCount !== null && stepCount > COLD_SKIP_STEP_THRESHOLD) {
+        return null;
+      }
+    }
+
+    const baseCount = cachedCount ?? 0;
+    const offset = baseCount > GM_TAIL_WINDOW ? Math.max(0, Math.floor(baseCount - GM_TAIL_WINDOW)) : 0;
+
     const invoke = (client: RawLsLike) =>
       client.getCascadeTrajectoryGeneratorMetadata({
         cascadeId: cid,
-        generatorMetadataOffset: 0,
-        includeMessages: false,
+        generatorMetadataOffset: offset,
       });
 
     let res: Record<string, unknown> | null | undefined;
@@ -1223,6 +1298,11 @@ export class PulseCollector {
 
     if (isRecord(res)) {
       const gms = extractGmList(res);
+      const nextCount = Math.max(baseCount, offset + gms.length);
+      if (nextCount > 0) {
+        lruSet(this.gmCountByCid, cidKey, nextCount, MAX_TELEMETRY_CACHE);
+        lruSet(this.fetchedGmCountByCid, cidKey, nextCount, MAX_TELEMETRY_CACHE);
+      }
       const parsed = parseGmTelemetry(gms);
       let telemetry = this.getTelemetry(cid);
       if (gms.length > 0 || !telemetry) {
@@ -1248,6 +1328,9 @@ export class PulseCollector {
           subagentCount,
         };
       }
+      this.lastRpcCid = cidKey;
+      this.lastRpcAt = now;
+      this.lastRpcGlobalAt = now;
     }
     this.lastMissingRpcCid = cidKey;
     this.lastMissingRpcAt = now;
