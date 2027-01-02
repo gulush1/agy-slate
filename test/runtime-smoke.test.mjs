@@ -242,6 +242,18 @@ describe('DomScheduler', () => {
       assert.equal(received.length, 1);
       assert.equal(received[0], modelLabelRec);
 
+      received.length = 0;
+      const inputHost = new MockElement({
+        closest: (sel) => (sel.includes('agent-input-box') ? inputHost : null),
+      });
+      const takeoverNode = new MockElement({
+        matches: (sel) => sel.includes('interaction-takeover-card'),
+      });
+      const takeoverRec = { type: 'childList', target: inputHost, addedNodes: [takeoverNode], removedNodes: [] };
+      observerCallback([takeoverRec]);
+      assert.equal(received.length, 1, 'DomScheduler must forward interaction-takeover-card mounts inside agent-input-box');
+      assert.equal(received[0], takeoverRec);
+
       scheduler.stop();
     } finally {
       Object.assign(globalThis, saved);

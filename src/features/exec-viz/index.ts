@@ -34,6 +34,7 @@ const MEM_RECALL_RE = /^(Вспомнил|Recalled)\s*[·•]/i;
 const MEM_HOOK_EXCLUDE_INNER_SEL = `${HOST_SEL.plannerResponse}, ${HOST_SEL.agentResponse}, ${HOST_SEL.toolGroup}, [data-testid="user-input-step"]`;
 const QCARD_TAKEOVER_SEL = '[data-testid="interaction-takeover-card"]';
 const QCARD_READONLY_ENTRY_SEL = '[data-testid="ask-question-entry-readonly"]';
+const QCARD_ANY_SEL = `${QCARD_TAKEOVER_SEL},${QCARD_READONLY_ENTRY_SEL}`;
 const QCARD_READONLY_FORBIDDEN_SEL = `${HOST_SEL.autoscrollViewport}, ${HOST_SEL.conversationView}`;
 const CONV_OR_TAKEOVER_SEL = `${HOST_SEL.conversationView}, ${QCARD_TAKEOVER_SEL}`;
 const DOM_STREAMING_SEL = `${HOST_SEL.inputCancelButton}:not([hidden]), ${HOST_SEL.stopButton}:not([hidden]), ${HOST_SEL.conversationView} ${RUNNING_STATUS_SEL}, ${HOST_SEL.sidebarRow}[data-selected="true"] ${RUNNING_STATUS_SEL}`;
@@ -91,11 +92,6 @@ interface MemHookPlan {
   kind: 'session' | 'recall';
 }
 
-interface QCardPlan {
-  el: HTMLElement;
-  kind: 'takeover' | 'readonly';
-}
-
 interface LiveSpinPlan {
   el: HTMLElement;
   active: boolean;
@@ -121,8 +117,6 @@ interface ScanSnapshot {
   sparks: SparkPlan[];
   memCards: MemCardPlan[];
   memHooks: MemHookPlan[];
-  qcards: QCardPlan[];
-  staleQcardEntries: HTMLElement[];
   liveSpins: LiveSpinPlan[];
   tgLabels: TgLabelPlan[];
   hasLiveToolGroup: boolean;
@@ -814,6 +808,23 @@ function resolveReadonlyQuestionCard(entry: HTMLElement): HTMLElement | null {
   return card && isSafeReadonlyQcardContainer(card) ? card : null;
 }
 
+function stampQcardEl(el: Element): void {
+  if (mt(el, QCARD_TAKEOVER_SEL)) {
+    if (ga(el, ATTR_QCARD) !== 'takeover') sa(el, ATTR_QCARD, 'takeover');
+    return;
+  }
+  if (isHtml(el)) {
+    if (ha(el, ATTR_QCARD)) ra(el, ATTR_QCARD);
+    const outer = resolveReadonlyQuestionCard(el);
+    if (outer && ga(outer, ATTR_QCARD) !== 'readonly') sa(outer, ATTR_QCARD, 'readonly');
+  }
+}
+
+export function stampQcardsIn(root: Element | Document): void {
+  if (isEl(root) && mt(root, QCARD_ANY_SEL)) stampQcardEl(root);
+  for (const el of qsa(root, QCARD_ANY_SEL)) stampQcardEl(el);
+}
+
 function recordTouchesConversation(rec: MutationRecord): boolean {
   const target = isEl(rec.target) ? rec.target : pe(rec.target);
   if (hitsSel(target, CONV_OR_TAKEOVER_SEL)) return true;
@@ -894,9 +905,6 @@ export function createExecVizModule(): SlateModule {
     const liveSpins: LiveSpinPlan[] = [];
     const tgLabels: TgLabelPlan[] = [];
     const memHooks: MemHookPlan[] = [];
-    const qcards: QCardPlan[] = [];
-    const staleQcardEntries: HTMLElement[] = [];
-    const seenQcards = new Set<HTMLElement>();
     const pushSpark = (trigger: HTMLElement, spStreaming: boolean): void => {
       sparks.push({ trigger, brand: modelBrand, streaming: spStreaming });
     };
@@ -905,12 +913,6 @@ export function createExecVizModule(): SlateModule {
     };
     let hasLiveToolGroup = false;
     let newChangedFilesCount = 0;
-
-    for (const card of qsa(D, QCARD_TAKEOVER_SEL)) {
-      if (seenQcards.has(card)) continue;
-      seenQcards.add(card);
-      if (ga(card, ATTR_QCARD) !== 'takeover') qcards.push({ el: card, kind: 'takeover' });
-    }
 
     if (cv) {
       const eligible: HTMLElement[] = [];
@@ -1046,15 +1048,6 @@ export function createExecVizModule(): SlateModule {
         }
       }
 
-      for (const entry of qsa(cv, QCARD_READONLY_ENTRY_SEL)) {
-        if (ha(entry, ATTR_QCARD)) staleQcardEntries.push(entry);
-        const outer = resolveReadonlyQuestionCard(entry);
-        if (outer && !seenQcards.has(outer)) {
-          seenQcards.add(outer);
-          if (ga(outer, ATTR_QCARD) !== 'readonly') qcards.push({ el: outer, kind: 'readonly' });
-        }
-      }
-
       for (const header of qsa(cv, HOST_SEL.changedFilesHeader)) {
         if (seenChangedFiles.has(header)) continue;
         seenChangedFiles.add(header);
@@ -1077,8 +1070,6 @@ export function createExecVizModule(): SlateModule {
       sparks,
       memCards,
       memHooks,
-      qcards,
-      staleQcardEntries,
       liveSpins,
       tgLabels,
       hasLiveToolGroup,
@@ -1132,8 +1123,7 @@ export function createExecVizModule(): SlateModule {
       bindMemoryTarget(el);
     }
 
-    for (const el of snap.staleQcardEntries) ra(el, ATTR_QCARD);
-    for (const { el, kind } of snap.qcards) if (ic(el)) sa(el, ATTR_QCARD, kind);
+    stampQcardsIn(D);
     for (const { el, active } of snap.liveSpins) if (ic(el)) syncFlagAttr(el, ATTR_LIVE_SPIN, active);
 
     for (const { toolGroup, label, shimmer } of snap.tgLabels) {
@@ -1206,10 +1196,18 @@ export function createExecVizModule(): SlateModule {
       const isChild = rec.type === 'childList';
       if (relevant && !isChild) continue;
       const recTarget = isEl(rec.target) ? rec.target : pe(rec.target);
-      if (recTarget && seenChildTargets && relevant && hookScanDirty && seenChildTargets.has(recTarget)) continue;
       if (recTarget && (hc(recTarget, TG_LABEL_CLASS) || clst(recTarget, `.${TG_LABEL_CLASS}`))) continue;
       if (!recordTouchesConversation(rec)) continue;
       const { addedNodes, removedNodes } = rec;
+      if (isChild && addedNodes.length > 0) {
+        for (let i = 0; i < addedNodes.length; i += 1) {
+          const n = addedNodes[i];
+          if (isEl(n) && (ha(n, 'data-testid') || (n.childElementCount > 0 && (n.tagName === 'DIV' || n.tagName === 'SECTION')))) {
+            stampQcardsIn(n);
+          }
+        }
+      }
+      if (recTarget && seenChildTargets && relevant && hookScanDirty && seenChildTargets.has(recTarget)) continue;
       if (isChild && addedNodes.length + removedNodes.length > 0 && isEmptyOrOwn(removedNodes) && isEmptyOrOwn(addedNodes)) {
         continue;
       }
@@ -1244,6 +1242,7 @@ export function createExecVizModule(): SlateModule {
 
   const handleRouteChange = (): void => {
     resetScanFlags(isHostStreaming());
+    stampQcardsIn(D);
     requestScan(true);
   };
 
@@ -1259,6 +1258,7 @@ export function createExecVizModule(): SlateModule {
       ctx = nextCtx;
       mounted = true;
       resetScanFlags(isHostStreaming());
+      stampQcardsIn(D);
       requestScan(true);
       unsubMutation = nextCtx.scheduler.onMutation(MUTATION_ID, handleMutations);
       unsubRoute = nextCtx.scheduler.onRouteChange(ROUTE_ID, handleRouteChange);
